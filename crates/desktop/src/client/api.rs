@@ -889,7 +889,14 @@ impl ApiClient {
     }
 
     pub async fn post_version_check(&self) -> Result<UpdateStatusSnapshot, ApiError> {
-        self.post_json("/api/version/check", None).await
+        // This endpoint also downloads and stages the server binary.
+        self.send_json_with_timeout(
+            Method::POST,
+            "/api/version/check",
+            None,
+            Some(Duration::from_secs(180)),
+        )
+        .await
     }
 
     pub async fn post_version_retry(&self) -> Result<UpdateStatusSnapshot, ApiError> {

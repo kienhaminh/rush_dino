@@ -18,7 +18,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Video: adapt review checks to the picture and sound available to each model
 
-* Desktop: recheck the connected server before offering Update Both
+* Desktop: Show failed checks and verify server upgrades before updating the app.
 
 * Bots: check assumptions and results without a separate verify-work skill
 

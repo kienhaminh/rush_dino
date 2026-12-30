@@ -1,8 +1,11 @@
 //! Independent stable desktop release discovery and verified asset downloads.
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::updates::{DesktopChecker, ServerFetcher, releases::latest_server};
+
 use anyhow::{Context, bail, ensure};
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt, future::WeakShared};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -191,38 +194,72 @@ fn select_release(
     }))
 }
 
-/// Find the newest stable desktop release with an asset for this platform.
-pub async fn check() -> anyhow::Result<Option<DesktopRelease>> {
-    let (name, suffix) = platform_asset()?;
+async fn fetch_page(client: &reqwest::Client, page: usize) -> anyhow::Result<Vec<u8>> {
+    let response = client
+        .get(API)
+        .header("Accept", "application/vnd.github+json")
+        .query(&[("per_page", PAGE_SIZE), ("page", page)])
+        .send()
+        .await
+        .context("Could not check releases")?
+        .error_for_status()
+        .context("Release check failed")?;
+    if let Some(size) = response.content_length() {
+        ensure!(
+            size <= MAX_METADATA as u64,
+            "Release metadata exceeds the size limit"
+        );
+    }
+    let mut stream = response.bytes_stream();
+    let mut data = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("Could not read release metadata")?;
+        ensure!(
+            data.len().saturating_add(chunk.len()) <= MAX_METADATA,
+            "Release metadata exceeds the size limit"
+        );
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+// Server discovery only reads the first 100 entries. Keep the raw pages so the
+// two consumers can validate their own schemas independently.
+const SERVER_PAGES: usize = 100 / PAGE_SIZE;
+
+struct Listing {
+    client: reqwest::Client,
+    pages: Vec<Vec<u8>>,
+}
+
+async fn fetch_listing() -> anyhow::Result<Listing> {
     let client = client(Duration::from_secs(30))?;
+    let mut pages = Vec::new();
+    for page in 1..=SERVER_PAGES {
+        let data = fetch_page(&client, page).await?;
+        let entries: Vec<serde::de::IgnoredAny> =
+            serde_json::from_slice(&data).context("Invalid release list")?;
+        pages.push(data);
+        if entries.len() < PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(Listing { client, pages })
+}
+
+async fn check_listing(listing: &Listing) -> anyhow::Result<Option<DesktopRelease>> {
+    let (name, suffix) = platform_asset()?;
     let mut releases = Vec::new();
     for page in 1..=MAX_PAGES {
-        let response = client
-            .get(API)
-            .query(&[("per_page", PAGE_SIZE), ("page", page)])
-            .send()
-            .await
-            .context("Could not check desktop releases")?
-            .error_for_status()
-            .context("Desktop release check failed")?;
-        if let Some(size) = response.content_length() {
-            ensure!(
-                size <= MAX_METADATA as u64,
-                "Desktop release metadata exceeds the size limit"
-            );
-        }
-        let mut stream = response.bytes_stream();
-        let mut data = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.context("Could not read desktop release metadata")?;
-            ensure!(
-                data.len().saturating_add(chunk.len()) <= MAX_METADATA,
-                "Desktop release metadata exceeds the size limit"
-            );
-            data.extend_from_slice(&chunk);
-        }
+        let extra;
+        let data = if let Some(data) = listing.pages.get(page - 1) {
+            data
+        } else {
+            extra = fetch_page(&listing.client, page).await?;
+            &extra
+        };
         let page_releases: Vec<Release> =
-            serde_json::from_slice(&data).context("Invalid desktop release metadata")?;
+            serde_json::from_slice(data).context("Invalid desktop release metadata")?;
         let complete = page_releases.len() < PAGE_SIZE;
         releases.extend(page_releases);
         if complete {
@@ -230,6 +267,60 @@ pub async fn check() -> anyhow::Result<Option<DesktopRelease>> {
         }
     }
     bail!("Desktop release history exceeds the page limit")
+}
+
+/// Find the newest stable desktop release with an asset for this platform.
+pub async fn check() -> anyhow::Result<Option<DesktopRelease>> {
+    platform_asset()?;
+    check_listing(&fetch_listing().await?).await
+}
+
+pub(crate) fn shared_checkers() -> (DesktopChecker, ServerFetcher) {
+    checkers_with(fetch_listing)
+}
+
+fn checkers_with<F>(
+    fetch: impl Fn() -> F + Send + Sync + 'static,
+) -> (DesktopChecker, ServerFetcher)
+where
+    F: Future<Output = anyhow::Result<Listing>> + Send + 'static,
+{
+    // A weak handle lets the last cancelled waiter drop the request. A slow
+    // waiter may still hold a completed future, so skip those explicitly.
+    let pending = Mutex::new(None::<WeakShared<_>>);
+    let listing = Arc::new(move || {
+        let mut pending = pending.lock().map_err(|_| "Release lookup interrupted")?;
+        if let Some(active) = pending.as_ref().and_then(WeakShared::upgrade)
+            && active.peek().is_none()
+        {
+            return Ok::<_, String>(active);
+        }
+        let request = fetch()
+            .map(|result| result.map(Arc::new).map_err(|e| format!("{e:#}")))
+            .shared();
+        *pending = request.downgrade();
+        Ok(request)
+    });
+    let desktop = listing.clone();
+    (
+        Arc::new(move || {
+            let listing = desktop.clone();
+            Box::pin(async move {
+                platform_asset().map_err(|e| e.to_string())?;
+                let data = listing()?.await?;
+                check_listing(&data).await.map_err(|e| format!("{e:#}"))
+            })
+        }),
+        Arc::new(move || {
+            let listing = listing.clone();
+            Box::pin(async move {
+                let data = tokio::time::timeout(Duration::from_secs(20), listing()?)
+                    .await
+                    .map_err(|_| "Release lookup timed out")??;
+                latest_server(&data.pages)
+            })
+        }),
+    )
 }
 
 async fn write_verified<S, B, E>(release: &DesktopRelease, stream: S) -> anyhow::Result<TempPath>

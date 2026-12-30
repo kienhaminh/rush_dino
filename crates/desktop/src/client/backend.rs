@@ -761,8 +761,9 @@ pub enum CompatIssue {
 
 const MSG_NEEDS_NEWER_APP: &str =
     "This server needs a newer RushDino Desktop. Update the app, then connect again.";
-const MSG_NO_DEVICE_KEYS: &str = "This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino upgrade), then connect again.";
-const MSG_SERVER_OLDER: &str = "This server runs an older RushDino. Update RushDino on the server (rushdino upgrade), then connect again.";
+const MSG_NO_DEVICE_KEYS: &str = "This server runs an older RushDino that does not know device keys. Update RushDino on its host, then connect again.";
+const MSG_SERVER_OLDER: &str =
+    "This server runs an older RushDino. Update RushDino on its host, then connect again.";
 
 impl CompatIssue {
     /// The message the connection error page shows.

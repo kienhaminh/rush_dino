@@ -6,13 +6,9 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 use semver::Version;
 use serde::Deserialize;
-
-const RELEASES_API: &str =
-    "https://api.github.com/repos/kienhaminh/rush_dino/releases?per_page=100";
 
 pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Option<Version>, String>> + Send>>;
 
@@ -21,7 +17,7 @@ pub type ServerFetcher = Arc<dyn Fn() -> FetchFuture + Send + Sync>;
 
 /// The unauthenticated GitHub lookup.
 pub fn github_fetcher() -> ServerFetcher {
-    Arc::new(|| Box::pin(fetch_github()))
+    crate::desktop_updates::shared_checkers().1
 }
 
 #[derive(Deserialize)]
@@ -33,23 +29,13 @@ struct GhRelease {
     prerelease: bool,
 }
 
-async fn fetch_github() -> Result<Option<Version>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("RushDino-Desktop/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Could not look up releases: {e}"))?;
-    let releases: Vec<GhRelease> = response
-        .json()
-        .await
-        .map_err(|e| format!("Could not read the release list: {e}"))?;
+pub(crate) fn latest_server(pages: &[Vec<u8>]) -> Result<Option<Version>, String> {
+    let mut releases = Vec::new();
+    for page in pages {
+        let entries: Vec<GhRelease> = serde_json::from_slice(page)
+            .map_err(|e| format!("Could not read the release list: {e}"))?;
+        releases.extend(entries);
+    }
     Ok(latest_server_from(&releases))
 }
 

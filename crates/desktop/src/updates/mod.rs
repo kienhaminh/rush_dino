@@ -11,6 +11,7 @@
 
 pub mod decide;
 pub mod releases;
+pub(crate) mod verify;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -54,6 +55,30 @@ pub fn github_desktop_checker() -> DesktopChecker {
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ServerWork {
+    #[default]
+    Idle,
+    Checking,
+    Downloading,
+    SavingMode,
+    Retrying,
+    Installing,
+}
+
+impl ServerWork {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Checking => "Checking for updates",
+            Self::Downloading => "Downloading update",
+            Self::SavingMode => "Saving update settings",
+            Self::Retrying => "Requesting retry",
+            Self::Installing => "Updating server",
+        }
+    }
+}
+
 /// What `AppState` knows about updates.
 pub struct UpdatesState {
     /// The footer popover is open.
@@ -75,14 +100,12 @@ pub struct UpdatesState {
     /// Why the last desktop lookup failed.
     pub desktop_check_error: Option<String>,
     pub app: AppPhase,
-    /// A server request (check, install, retry, mode) is in flight.
-    pub server_busy: bool,
+    pub work: ServerWork,
+    pub server_check_error: Option<String>,
     /// Changes when the operator selects a different server.
     pub server_scope_revision: u64,
     /// Prevent a slower background lookup from restoring a pre-deployment snapshot.
     pub(crate) status_revision: u64,
-    /// A check the operator asked for is running.
-    pub checking: bool,
     /// The last note or error from a server action, for Settings › Server.
     pub feedback: Option<(String, bool)>,
     pub server_fetcher: ServerFetcher,
@@ -95,6 +118,40 @@ pub struct UpdatesState {
 }
 
 impl UpdatesState {
+    // A reconnect invalidates reads. An installation can span a reconnect to
+    // the same profile, but must never continue into another server.
+    pub(crate) fn invalidate_server(&mut self, switched: bool) {
+        self.server_status = None;
+        self.server_host = None;
+        self.server_check_error = None;
+        self.feedback = None;
+        if switched {
+            self.server_scope_revision = self.server_scope_revision.wrapping_add(1);
+        }
+        if switched || self.work != ServerWork::Installing {
+            self.status_revision = self.status_revision.wrapping_add(1);
+            self.work = ServerWork::Idle;
+        }
+    }
+
+    pub(crate) fn begin(&mut self, work: ServerWork) -> Option<u64> {
+        if self.work != ServerWork::Idle {
+            return None;
+        }
+        self.status_revision = self.status_revision.wrapping_add(1);
+        self.work = work;
+        self.feedback = None;
+        Some(self.status_revision)
+    }
+
+    pub(crate) fn finish(&mut self, revision: u64) -> bool {
+        if revision != self.status_revision || self.work == ServerWork::Idle {
+            return false;
+        }
+        self.work = ServerWork::Idle;
+        true
+    }
+
     /// The newer desktop version, when one is installable.
     pub fn desktop_version(&self) -> Option<semver::Version> {
         semver::Version::parse(&self.desktop_release.as_ref()?.version).ok()
@@ -115,6 +172,7 @@ impl UpdatesState {
 
 impl Default for UpdatesState {
     fn default() -> Self {
+        let (desktop_checker, server_fetcher) = crate::desktop_updates::shared_checkers();
         Self {
             open: false,
             server_status: None,
@@ -125,13 +183,13 @@ impl Default for UpdatesState {
             desktop_checking: false,
             desktop_check_error: None,
             app: AppPhase::Idle,
-            server_busy: false,
+            work: ServerWork::Idle,
+            server_check_error: None,
             server_scope_revision: 0,
             status_revision: 0,
-            checking: false,
             feedback: None,
-            server_fetcher: github_fetcher(),
-            desktop_checker: github_desktop_checker(),
+            server_fetcher,
+            desktop_checker,
             placement_override: None,
             loop_started: false,
         }
@@ -146,6 +204,25 @@ pub fn app_version() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_reads_cannot_finish_a_new_request_or_clear_its_busy_state() {
+        let mut u = UpdatesState::default();
+        let old = u.begin(ServerWork::Checking).unwrap();
+        u.invalidate_server(true);
+        let new = u.begin(ServerWork::Checking).unwrap();
+        assert!(!u.finish(old));
+        assert_eq!(u.work, ServerWork::Checking);
+        assert!(u.finish(new));
+        let install = u.begin(ServerWork::Installing).unwrap();
+        u.invalidate_server(false);
+        assert!(u.begin(ServerWork::Checking).is_none());
+        assert!(u.finish(install));
+        let old_install = u.begin(ServerWork::Installing).unwrap();
+        u.invalidate_server(true);
+        assert!(!u.finish(old_install));
+        assert_eq!(u.work, ServerWork::Idle);
+    }
 
     #[test]
     fn settings_feedback_follows_the_update_phase() {

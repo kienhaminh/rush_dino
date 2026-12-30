@@ -56,7 +56,7 @@ fn a_server_must_speak_api_version_3() {
         true,
     )
     .unwrap_err();
-    assert!(old.contains("rushdino upgrade"), "{old}");
+    assert!(old.contains("Update RushDino on its host"), "{old}");
     let newer = check_server_compat(
         &health(
             serde_json::json!({ "status": "ok", "api_version": 4, "min_client_api_version": 4 }),

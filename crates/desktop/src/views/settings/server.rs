@@ -12,7 +12,8 @@ use crate::models::UpdateMode;
 use crate::state::ServerStatus;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, grouped_rows, kv_row, secondary_button};
-use crate::updates::decide::{ServerPlacement, server_offer};
+use crate::updates::ServerWork;
+use crate::updates::decide::{Action, ServerPlacement, server_offer};
 
 pub(super) mod devices;
 pub(super) mod export_chats;
@@ -293,33 +294,25 @@ fn render_update_rows(
     let managed = inputs.placement == Some(ServerPlacement::Managed);
     let offer = server_offer(&inputs);
     let updates = &state.updates;
-    let status_owned = updates.server_status.clone();
-    let status = status_owned.as_ref();
-    let (update_busy, update_checking) = (updates.server_busy, updates.checking);
+    let status = inputs.server_status.as_ref();
+    let update_busy = updates.work != ServerWork::Idle || inputs.server_pending();
     let update_feedback = updates.feedback.clone();
+    let problem = inputs.server_problem();
+    let bound = inputs.placement == Some(ServerPlacement::AppBound);
+    let recovery = inputs.recovery();
 
     let (tone, summary) = match status {
-        _ if update_checking => (DotTone::Live, "Checking for updates"),
-        Some(s)
-            if s.hosted_update.as_ref().is_some_and(|h| h.pending)
-                || (s.hosted_update.is_some() && update_busy) =>
-        {
-            (DotTone::Live, "Updating server")
+        _ if updates.work != ServerWork::Idle => (DotTone::Live, updates.work.label()),
+        _ if bound && updates.desktop_checking => (DotTone::Live, "Checking for updates"),
+        _ if inputs.server_pending() => (DotTone::Live, "Updating server"),
+        Some(s) if recovery.is_some() && s.interrupted_install.is_some() => {
+            (DotTone::Bad, "Repair required")
         }
-        // A deploy integration offers Update now only for a newer release; otherwise the server
-        // already runs the latest one. Old failure receipts don't apply to a hosted deploy.
-        Some(s) if s.hosted_update.is_some() && offer.is_some() => {
-            (DotTone::Live, "Update available")
-        }
-        Some(s) if s.hosted_update.is_some() => (DotTone::Ok, "Up to date"),
-        Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
-        Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
-        Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
-        Some(_) if offer.as_ref().is_some_and(|o| o.ready) => (DotTone::Live, "Update ready"),
-        Some(_) if offer.is_some() => (DotTone::Live, "Update available"),
-        Some(_) => (DotTone::Ok, "Up to date"),
-        None if has_api && view.loading_data => (DotTone::Live, "Checking status"),
-        None => (DotTone::Idle, "Status unavailable"),
+        _ if recovery.is_some() => (DotTone::Bad, "Update failed"),
+        _ if offer.as_ref().is_some_and(|o| o.ready) => (DotTone::Live, "Update ready"),
+        _ if offer.is_some() => (DotTone::Live, "Update available"),
+        _ if problem.is_some() => (DotTone::Bad, "Status unavailable"),
+        _ => (DotTone::Ok, "Up to date"),
     };
 
     let current_version = status.map(|s| s.current_version.clone()).or(health_version);
@@ -332,11 +325,16 @@ fn render_update_rows(
     // At rest the row says only what someone can act on: how a newer version gets installed, a
     // failed check. The hold, receipts, dates and install layout are for Developer mode.
     let mut detail_parts: Vec<String> = Vec::new();
+    if let Some(problem) = problem
+        && inputs.server_error.is_none()
+    {
+        detail_parts.push(problem);
+    }
     if let Some(hint) = offer.as_ref().and_then(|o| o.hint.clone()) {
         detail_parts.push(hint);
     }
     if let Some(check) = status
-        .filter(|s| s.hosted_update.is_none())
+        .filter(|s| !managed && s.hosted_update.is_none())
         .and_then(|s| s.last_check.as_ref())
         && let Some(err) = check.error.as_deref()
     {
@@ -361,81 +359,35 @@ fn render_update_rows(
         }
     }
 
-    let can_install = managed && status.is_some_and(|s| s.hosted_update.is_none());
     let mut actions: Vec<AnyElement> = Vec::new();
-    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref())
-        && offer.is_some()
-    {
+    if let Some(spec) = recovery.or_else(|| offer.as_ref().and_then(|o| o.action.clone())) {
         let app_state = view.app_state.clone();
-        actions.push(
-            secondary_button("settings-hosted-update")
-                .label("Update Now")
-                .disabled(update_busy || update_checking || !has_api || hosted.pending)
-                .on_click(move |_, window, cx| {
-                    crate::shell::updates::confirm_hosted_update(
-                        app_state.clone(),
-                        false,
-                        window,
-                        cx,
-                    )
-                })
-                .into_any_element(),
-        );
-    }
-    if let Some(s) = status
-        && can_install
-        && s.interrupted_install.is_none()
-    {
-        if s.failure.is_some() {
-            actions.push(
-                secondary_button("settings-updates-retry")
-                    .label("Retry Update")
-                    .disabled(update_busy || !has_api)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_state.update(cx, |s, cx| s.retry_server_update(cx))
-                    }))
-                    .into_any_element(),
-            );
-        } else if offer.is_some() && !s.apply_requested {
-            actions.push(
-                secondary_button("settings-updates-install")
-                    .label("Update Now")
-                    .disabled(update_busy || !has_api)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |s, cx| s.install_server_update(false, cx))
-                    }))
-                    .into_any_element(),
-            );
-        }
-    }
-    // Every other placement: the offer's one action (Update app, or what to copy for its host).
-    // A hosted deploy and a service already have theirs above.
-    if !managed
-        && status.is_some_and(|s| s.hosted_update.is_none())
-        && let Some(spec) = offer.as_ref().and_then(|o| o.action.clone())
-    {
-        let action = spec.action.clone();
-        let busy = inputs.app == crate::updates::AppPhase::Working;
+        let busy = update_busy || !has_api || inputs.app == crate::updates::AppPhase::Working;
         actions.push(
             secondary_button("settings-updates-offer")
                 .label(spec.label)
                 .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let action = action.clone();
-                    this.app_state
-                        .update(cx, |s, cx| s.run_update_action(action, cx))
-                }))
+                .on_click(move |_, window, cx| {
+                    if spec.action == Action::DeployServer {
+                        crate::shell::updates::confirm_hosted_update(
+                            app_state.clone(),
+                            false,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        app_state.update(cx, |s, cx| s.run_update_action(spec.action.clone(), cx));
+                    }
+                })
                 .into_any_element(),
         );
     }
-
     let app_state = view.app_state.clone();
     // Only a service installs on its own, so only a service offers how updates arrive.
     let active_mode = status
         .filter(|s| managed && s.hosted_update.is_none())
         .map(|s| s.mode.unwrap_or(s.effective_mode));
-    let can_check = has_api && !update_busy && !update_checking;
+    let can_check = has_api && !update_busy;
     actions.push(
         crate::theme::action_icon("settings-updates-more", KitIcon::Ellipsis, "Updates")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -444,7 +396,7 @@ fn render_update_rows(
                     MenuItem::new("Check for Updates")
                         .disabled(!can_check)
                         .on_click(move |_, _, cx| {
-                            state.update(cx, |s, cx| s.check_for_updates(false, cx));
+                            state.update(cx, |s, cx| s.check_server_update(cx));
                         }),
                 );
                 if let Some(active) = active_mode {
@@ -455,11 +407,14 @@ fn render_update_rows(
                         (UpdateMode::Off, "Off"),
                     ] {
                         let state = app_state.clone();
-                        menu = menu.item(MenuItem::new(label).checked(mode == active).on_click(
-                            move |_, _, cx| {
-                                state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
-                            },
-                        ));
+                        menu = menu.item(
+                            MenuItem::new(label)
+                                .disabled(!can_check)
+                                .checked(mode == active)
+                                .on_click(move |_, _, cx| {
+                                    state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
+                                }),
+                        );
                     }
                 }
                 menu

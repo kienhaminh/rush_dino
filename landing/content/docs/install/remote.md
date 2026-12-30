@@ -51,9 +51,17 @@ Desktop connects over HTTPS on port `28843` and signs requests with its own devi
 
 With `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`, RushDino keeps up to three automatic pre-migration copies in `backups/db/` beside the database. The server expires these copies after 14 days. Keep manual backups outside this folder. Startup and scheduled cleanup leave older data folders and backups beside the original database intact.
 
-## Railway
+## Check for updates
 
-When you open the updates panel, Desktop checks the running server again. If Railway already installed the latest release, you can update Desktop separately.
+Open **Check for Updates** from the app menu or open the updates panel to check both Desktop and the running server. **Settings → App** checks only Desktop. **Settings → Server** checks the connected server. A bundled server updates with Desktop.
+
+Checking does not download a server binary. On a managed service, choose **Download Update** to prepare a release, then **Update Now** to install it. The service can also download or install releases automatically according to its update settings.
+
+If Railway already installed the latest release, you can update Desktop separately. **Update Both** starts with the server. Desktop waits up to two minutes for the server to report the requested version or newer and pass compatibility checks before downloading the app. If verification fails, check the server before retrying.
+
+A failed check leaves the other component's verified update available. Use **Retry Check** to refresh an incomplete result. If a development build needs server features beyond the latest release, connect to a compatible server or use a matching Desktop build.
+
+## Railway
 
 Before upgrading from 0.1.10, back up the entire volume and test the upgrade on a copy. The original 0.2.0 image cannot open a 0.1.10 database. Use a build with the 0.1.10 migration and pin its tested image digest until the next upgrade is verified. Bot duties move into instructions. Older Board tasks, notes, reviews and evidence remain in SQLite in `board_history`. They do not appear on the new Board or restart automatically. Recreate any work you still need. To roll back, restore the matching volume backup and previous image together.
 

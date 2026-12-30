@@ -150,3 +150,69 @@ async fn verifies_bytes_before_returning_temporary_file() {
     drop(path);
     assert!(!saved.exists());
 }
+
+#[tokio::test]
+async fn overlapping_checks_share_the_listing_but_parse_metadata_independently() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let (desktop, server) = checkers_with(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        async {
+            tokio::task::yield_now().await;
+            Ok(Listing {
+                client: client(Duration::from_secs(30))?,
+                pages: vec![
+                    br#"[
+                    {"tag_name":"desktop-v9.0.0","draft":false,"prerelease":false,"assets":"bad"},
+                    {"tag_name":"v2.3.4","draft":false,"prerelease":false,"assets":[]}
+                ]"#
+                    .to_vec(),
+                ],
+            })
+        }
+    });
+
+    let mut slow = server();
+    assert!(futures::poll!(&mut slow).is_pending());
+    if platform_asset().is_ok() {
+        assert!(
+            desktop()
+                .await
+                .unwrap_err()
+                .contains("Invalid desktop release metadata")
+        );
+    } else {
+        assert_eq!(server().await.unwrap(), Some(Version::new(2, 3, 4)));
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // Even while one caller still owns the completed result, a new check must refresh.
+    assert_eq!(server().await.unwrap(), Some(Version::new(2, 3, 4)));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(slow.await.unwrap(), Some(Version::new(2, 3, 4)));
+}
+
+#[tokio::test]
+async fn cancelled_and_failed_release_requests_can_be_retried() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let (_, server) = checkers_with(move || {
+        let attempt = counter.fetch_add(1, Ordering::Relaxed);
+        async move {
+            tokio::task::yield_now().await;
+            bail!("failed attempt {attempt}")
+        }
+    });
+    let mut cancelled = server();
+    assert!(futures::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let (first, second) = tokio::join!(server(), server());
+    assert_eq!(first.unwrap_err(), "failed attempt 1");
+    assert_eq!(second.unwrap_err(), "failed attempt 1");
+    assert_eq!(server().await.unwrap_err(), "failed attempt 2");
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+}

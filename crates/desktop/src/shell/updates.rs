@@ -286,7 +286,7 @@ pub(crate) fn confirm_hosted_update(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
-    let (identity, revision, deployment) = {
+    let (identity, revision, deployment, target, app) = {
         let s = state.read(cx);
         (
             s.server_identity(),
@@ -296,6 +296,8 @@ pub(crate) fn confirm_hosted_update(
                 .as_ref()
                 .and_then(|s| s.hosted_update.as_ref())
                 .map(|h| h.deployment_id.clone()),
+            s.updates.latest_server.clone(),
+            s.updates.desktop_version(),
         )
     };
     let (title, body, action) = if then_app {
@@ -322,6 +324,8 @@ pub(crate) fn confirm_hosted_update(
             state.update(cx, |s, cx| {
                 if s.server_identity() == identity
                     && s.updates.server_scope_revision == revision
+                    && s.updates.latest_server == target
+                    && (!then_app || s.updates.desktop_version() == app)
                     && s.updates
                         .server_status
                         .as_ref()

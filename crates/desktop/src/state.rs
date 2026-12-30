@@ -1292,11 +1292,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.server_identity() != previous_server {
-            self.updates.server_busy = false;
-            self.updates.server_scope_revision = self.updates.server_scope_revision.wrapping_add(1);
-            self.updates.feedback = None;
-            self.updates.server_status = None;
-            self.updates.server_host = None;
+            self.updates.invalidate_server(true);
             self.attachments_queued = false;
             self.attachments_revision = self.attachments_revision.wrapping_add(1);
         }
@@ -1340,6 +1336,7 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.updates.invalidate_server(false);
         self.board = Default::default();
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
@@ -1671,6 +1668,7 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.updates.invalidate_server(false);
         self.board = Default::default();
         if let Some(old_api) = self.api.take() {
             old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);

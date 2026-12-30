@@ -515,8 +515,7 @@ impl Render for RootShell {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
-                this.app_state
-                    .update(cx, |s, cx| s.check_for_updates(true, cx));
+                this.app_state.update(cx, |s, cx| s.check_for_updates(cx));
             }))
             // Menu items and shortcuts that open the app's pages, none while the gate is up.
             .when(!gated, |root| {

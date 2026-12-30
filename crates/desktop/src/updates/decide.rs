@@ -3,7 +3,7 @@
 
 use semver::Version;
 
-use super::AppPhase;
+use super::{AppPhase, ServerWork};
 use crate::client::backend::CompatIssue;
 use crate::models::UpdateStatusSnapshot;
 use crate::models::chat::ServerHost;
@@ -45,9 +45,10 @@ pub fn placement_for(
     if status.managed_service && status.install_supported {
         return Some(ServerPlacement::Managed);
     }
-    let image = host
-        .and_then(|h| h.platform.as_deref())
-        .is_some_and(|p| p.eq_ignore_ascii_case("railway") || p.eq_ignore_ascii_case("docker"));
+    let image = status.hosted_update.is_some()
+        || host
+            .and_then(|h| h.platform.as_deref())
+            .is_some_and(|p| p.eq_ignore_ascii_case("railway") || p.eq_ignore_ascii_case("docker"));
     if !image && !status.install_supported {
         return Some(ServerPlacement::Source);
     }
@@ -65,7 +66,9 @@ pub const REPAIR_COMMAND: &str = "rushdino updates repair";
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub app_version: String,
-    /// The newer desktop release that can be installed here, when known.
+    pub app_error: Option<String>,
+    pub server_check_error: Option<String>,
+    pub server_work: ServerWork,
     pub app_latest: Option<Version>,
     /// The newest stable server release, when known.
     pub server_latest: Option<Version>,
@@ -80,8 +83,6 @@ pub struct Inputs {
     /// Bots at work now, for the note about the restart.
     pub working_bots: usize,
     pub app: AppPhase,
-    /// A server install request is in flight.
-    pub server_installing: bool,
     /// Why the last server request did not go through (a busy server declines an update).
     pub server_error: Option<String>,
 }
@@ -113,6 +114,8 @@ pub enum RowStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Later,
+    Check,
+    DownloadServer,
     UpdateApp,
     InstallServer,
     DeployServer,
@@ -186,9 +189,9 @@ fn parse(version: &str) -> Option<Version> {
 }
 
 /// `candidate` is a newer version than `current` (an unreadable version never is).
-fn newer(candidate: &str, current: &str) -> bool {
+pub(crate) fn newer(candidate: &str, current: &str) -> bool {
     match (parse(candidate), parse(current)) {
-        (Some(c), Some(cur)) => c > cur,
+        (Some(c), Some(cur)) => c.cmp_precedence(&cur).is_gt(),
         _ => false,
     }
 }
@@ -255,36 +258,6 @@ fn app_target(inputs: &Inputs) -> Option<String> {
         .filter(|latest| newer(latest, &inputs.app_version))
 }
 
-/// The version the server would move to: its staged update when it installs itself, the
-/// latest release when it cannot.
-fn server_target(inputs: &Inputs) -> Option<String> {
-    let current = inputs.server_version.as_deref()?;
-    match inputs.placement.as_ref()? {
-        // Nothing here can install it: the app updates with its server, a source build where
-        // it was built.
-        ServerPlacement::AppBound | ServerPlacement::Source => None,
-        ServerPlacement::Managed => inputs
-            .server_status
-            .as_ref()
-            .and_then(|s| s.staged.as_ref())
-            .map(|s| s.version.clone())
-            .filter(|staged| newer(staged, current)),
-        ServerPlacement::Hosted { .. }
-            if inputs
-                .server_status
-                .as_ref()
-                .is_some_and(|s| s.hosted_update.is_some()) =>
-        {
-            None
-        }
-        ServerPlacement::Hosted { .. } => inputs
-            .server_latest
-            .as_ref()
-            .map(Version::to_string)
-            .filter(|latest| newer(latest, current)),
-    }
-}
-
 fn app_row(inputs: &Inputs, to: Option<String>, status: RowStatus) -> RowSpec {
     let hint = match &inputs.app {
         AppPhase::Failed(message) => Some(message.clone()),
@@ -337,61 +310,138 @@ pub struct ServerOffer {
     pub action: Option<ButtonSpec>,
 }
 
-/// The newer version for Settings › Server and the way to install it, or `None` when the server
-/// is current or its version or placement is unknown.
-pub fn server_offer(inputs: &Inputs) -> Option<ServerOffer> {
-    let current = inputs.server_version.as_deref()?;
-    // The latest release, or when it couldn't be looked up, the one the server's own check
-    // downloaded although it can't install it.
-    let latest = || {
-        inputs
-            .server_latest
+impl Inputs {
+    pub fn server_problem(&self) -> Option<String> {
+        if self.placement == Some(ServerPlacement::AppBound) {
+            return self.app_error.clone();
+        }
+        if self.server_work != ServerWork::Idle {
+            return None;
+        }
+        if let Some(e) = self
+            .server_error
             .as_ref()
-            .map(Version::to_string)
-            .or_else(|| {
-                inputs
-                    .server_status
+            .or(self.server_check_error.as_ref())
+        {
+            return Some(e.clone());
+        }
+        if self.server_status.is_none() || self.server_version.as_deref().and_then(parse).is_none()
+        {
+            return Some("Server version unavailable.".into());
+        }
+        if self.placement == Some(ServerPlacement::Managed)
+            && let Some(error) = self
+                .server_status
+                .as_ref()
+                .and_then(|s| s.last_check.as_ref())
+                .and_then(|c| c.error.as_ref())
+        {
+            return Some(format!("The server's last download check failed. {error}"));
+        }
+        if self.server_latest.is_none() {
+            return Some("Could not verify the latest server release.".into());
+        }
+        None
+    }
+
+    pub fn server_pending(&self) -> bool {
+        self.server_work == ServerWork::Installing
+            || self.server_status.as_ref().is_some_and(|s| {
+                s.hosted_update
                     .as_ref()
-                    .and_then(|s| s.staged.as_ref())
-                    .map(|s| s.version.clone())
+                    .map_or(s.apply_requested, |h| h.pending)
             })
-            .filter(|latest| newer(latest, current))
-    };
-    let deploys = inputs
-        .server_status
+    }
+
+    pub fn offers(&self, action: &Action) -> bool {
+        server_offer(self)
+            .and_then(|o| o.action)
+            .is_some_and(|a| a.action == *action)
+    }
+
+    pub fn recovery(&self) -> Option<ButtonSpec> {
+        if self.server_work != ServerWork::Idle
+            || self.server_pending()
+            || self.server_error.is_some()
+            || self.server_check_error.is_some()
+            || self.placement != Some(ServerPlacement::Managed)
+        {
+            return None;
+        }
+        let s = self.server_status.as_ref()?;
+        if s.interrupted_install.is_some() {
+            Some(button(
+                "Copy Repair Command",
+                Action::Copy(REPAIR_COMMAND.into()),
+                true,
+            ))
+        } else if s.failure.is_some() {
+            Some(button("Retry Update", Action::RetryServer, true))
+        } else {
+            None
+        }
+    }
+}
+
+/// A single offer for Settings, the popover, the compatibility gate and execution.
+pub fn server_offer(inputs: &Inputs) -> Option<ServerOffer> {
+    if inputs.server_work != ServerWork::Idle
+        || inputs.server_pending()
+        || inputs.recovery().is_some()
+        || inputs.server_error.is_some()
+        || inputs.server_check_error.is_some()
+    {
+        return None;
+    }
+    let placement = inputs.placement.as_ref()?;
+    if *placement == ServerPlacement::AppBound {
+        return Some(ServerOffer {
+            to: app_target(inputs)?,
+            ready: true,
+            hint: Some("Its server updates with the app.".into()),
+            action: Some(button("Update Now", Action::UpdateApp, false)),
+        });
+    }
+    let status = inputs.server_status.as_ref()?;
+    let current = inputs.server_version.as_deref()?;
+    let staged = status
+        .staged
         .as_ref()
-        .is_some_and(|s| s.hosted_update.is_some());
-    let offer = |to: String, ready: bool, hint: Option<String>, action: Option<ButtonSpec>| {
-        Some(ServerOffer {
-            to,
-            ready,
-            hint,
-            action,
-        })
-    };
-    match inputs.placement.as_ref()? {
-        ServerPlacement::AppBound => offer(
-            app_target(inputs)?,
-            true,
-            Some("Its server updates with the app.".to_owned()),
-            Some(button("Update Now", Action::UpdateApp, false)),
-        ),
-        ServerPlacement::Managed => offer(
-            server_target(inputs)?,
-            true,
-            None,
-            Some(button("Update Now", Action::InstallServer, false)),
-        ),
-        ServerPlacement::Hosted { .. } if deploys => offer(
-            latest()?,
+        .map(|s| s.version.clone())
+        .filter(|v| newer(v, current));
+    let latest = inputs
+        .server_latest
+        .as_ref()
+        .map(Version::to_string)
+        .filter(|v| newer(v, current));
+    let (to, ready, hint, action) = match placement {
+        ServerPlacement::AppBound => return None,
+        ServerPlacement::Managed => {
+            if let Some(to) = staged {
+                (
+                    to,
+                    true,
+                    None,
+                    Some(button("Update Now", Action::InstallServer, false)),
+                )
+            } else {
+                (
+                    latest?,
+                    false,
+                    None,
+                    Some(button("Download Update", Action::DownloadServer, false)),
+                )
+            }
+        }
+        ServerPlacement::Hosted { .. } if status.hosted_update.is_some() => (
+            latest?,
             false,
             None,
             Some(button("Update Now", Action::DeployServer, false)),
         ),
-        // Its host deploys the new image (Railway follows `latest` on its own): only the news.
-        ServerPlacement::Hosted { image: true } => offer(latest()?, false, None, None),
-        ServerPlacement::Hosted { image: false } => offer(
-            latest()?,
+        ServerPlacement::Hosted { image: true } => (latest?, false, None, None),
+        ServerPlacement::Hosted { image: false } => (
+            latest?,
             false,
             Some(format!(
                 "Run {UPDATE_COMMAND} on the host, then restart the server."
@@ -402,12 +452,22 @@ pub fn server_offer(inputs: &Inputs) -> Option<ServerOffer> {
                 false,
             )),
         ),
-        ServerPlacement::Source => offer(latest()?, false, Some(SOURCE_HINT.to_owned()), None),
-    }
+        ServerPlacement::Source => (latest.or(staged)?, false, Some(SOURCE_HINT.into()), None),
+    };
+    Some(ServerOffer {
+        to,
+        ready,
+        hint,
+        action,
+    })
 }
 
 /// The update view for an actionable situation, or `None` when there is nothing to do.
 pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
+    build_view(inputs, false)
+}
+
+fn build_view(inputs: &Inputs, open: bool) -> Option<UpdateView> {
     if let Some(issue) = inputs.compat {
         return Some(mismatch(inputs, issue));
     }
@@ -418,7 +478,13 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
     let status = inputs.server_status.as_ref();
     let placement = inputs.placement.as_ref();
     let app_bound = placement == Some(&ServerPlacement::AppBound);
-    let managed = placement == Some(&ServerPlacement::Managed);
+    let offer = server_offer(inputs);
+    let server_action = offer
+        .as_ref()
+        .and_then(|o| o.action.as_ref())
+        .map(|b| &b.action);
+    let deploy = server_action == Some(&Action::DeployServer);
+    let download = server_action == Some(&Action::DownloadServer);
     let hosted = status.is_some_and(|s| s.hosted_update.is_some());
     let interrupted = !hosted && status.is_some_and(|s| s.interrupted_install.is_some());
 
@@ -426,7 +492,7 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
 
     // The app (alone, or with its built-in server).
     let app_to = app_target(inputs);
-    let app_failed = matches!(inputs.app, AppPhase::Failed(_));
+    let app_failed = matches!(inputs.app, AppPhase::Failed(_)) && app_to.is_some();
     if app_to.is_some() || app_failed || inputs.app == AppPhase::Working {
         let row_status = match &inputs.app {
             AppPhase::Working => RowStatus::Installing,
@@ -438,48 +504,40 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
 
     // The server, when it updates apart from the app.
     if !app_bound {
-        if let Some(i) = status
-            .filter(|_| !hosted)
-            .and_then(|s| s.interrupted_install.as_ref())
-        {
-            let hint = format!(
-                "Interrupted during {}. Run `{REPAIR_COMMAND}` on the host.",
-                i.phase
-            );
-            rows.push(server_row(
-                inputs,
-                Some(i.version.clone()),
-                Some(hint),
-                RowStatus::Failed,
-            ));
-        } else if let Some(f) = status.filter(|_| !hosted).and_then(|s| s.failure.as_ref()) {
-            rows.push(server_row(
-                inputs,
-                Some(f.version.clone()),
-                Some(f.message.clone()),
-                RowStatus::Failed,
-            ));
-        } else if status.is_some_and(|s| {
-            (!hosted && s.apply_requested) || s.hosted_update.as_ref().is_some_and(|h| h.pending)
-        }) || inputs.server_installing
-        {
-            let to = server_target(inputs).or_else(|| {
-                if hosted {
-                    return None;
-                }
-                status
-                    .and_then(|s| s.staged.as_ref())
-                    .map(|s| s.version.clone())
-            });
+        if inputs.server_pending() {
+            let to = status
+                .and_then(|s| s.staged.as_ref())
+                .map(|s| s.version.clone());
             rows.push(server_row(inputs, to, None, RowStatus::Installing));
-        } else if let Some(to) = server_target(inputs) {
-            let hint = match placement {
-                Some(ServerPlacement::Hosted { image: false }) => {
-                    Some(format!("Run `{UPDATE_COMMAND}` on the host"))
-                }
-                _ => None,
-            };
-            rows.push(server_row(inputs, Some(to), hint, RowStatus::Ready));
+        } else if inputs.recovery().is_some() {
+            if let Some(i) = status.and_then(|s| s.interrupted_install.as_ref()) {
+                rows.push(server_row(
+                    inputs,
+                    Some(i.version.clone()),
+                    Some(format!(
+                        "Interrupted during {}. Run `{REPAIR_COMMAND}` on the host.",
+                        i.phase
+                    )),
+                    RowStatus::Failed,
+                ));
+            } else if let Some(f) = status.and_then(|s| s.failure.as_ref()) {
+                rows.push(server_row(
+                    inputs,
+                    Some(f.version.clone()),
+                    Some(f.message.clone()),
+                    RowStatus::Failed,
+                ));
+            }
+        } else if let Some(o) = &offer
+            && (open || (!deploy && placement != Some(&ServerPlacement::Source)))
+            && !(deploy && (app_failed || inputs.app == AppPhase::Working))
+        {
+            rows.push(server_row(
+                inputs,
+                Some(o.to.clone()),
+                o.hint.clone(),
+                RowStatus::Ready,
+            ));
         }
     }
 
@@ -497,38 +555,23 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
     };
 
     let ready_count = rows.iter().filter(|r| r.status == RowStatus::Ready).count();
-    let hosted_copy: Option<ButtonSpec> = (|| {
-        rows.iter()
-            .find(|r| r.part == Part::Server && r.status == RowStatus::Ready)?;
-        match placement? {
-            ServerPlacement::Hosted { image: false } => Some(button(
-                "Copy Command",
-                Action::Copy(UPDATE_COMMAND.to_owned()),
-                true,
-            )),
-            _ => None,
-        }
-    })();
-
+    let hosted_copy = offer
+        .as_ref()
+        .and_then(|o| o.action.clone())
+        .filter(|b| matches!(b.action, Action::Copy(_)))
+        .map(|mut b| {
+            b.primary = true;
+            b
+        });
     let bots = inputs.working_bots;
     let (title, note, buttons) = match footer {
         FooterState::Failed => {
             let primary = rows
                 .iter()
                 .find(|r| r.status == RowStatus::Failed)
-                .map(|failed| match failed.part {
-                    Part::App => button("Try Again", Action::UpdateApp, true),
-                    Part::Server if interrupted => button(
-                        "Copy Repair Command",
-                        Action::Copy(REPAIR_COMMAND.to_owned()),
-                        true,
-                    ),
-                    Part::Server if managed => button("Retry Update", Action::RetryServer, true),
-                    Part::Server => button(
-                        "Copy Command",
-                        Action::Copy(UPDATE_COMMAND.to_owned()),
-                        true,
-                    ),
+                .and_then(|failed| match failed.part {
+                    Part::App => Some(button("Try Again", Action::UpdateApp, true)),
+                    Part::Server => inputs.recovery(),
                 });
             let title = if interrupted {
                 "Repair required"
@@ -557,7 +600,28 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                 ],
             )
         }
-        _ if ready_count >= 2 && managed => {
+        _ if download => {
+            let to = rows
+                .last()
+                .and_then(|r| r.to.as_deref())
+                .unwrap_or_default();
+            let title = format!("Server {to} is available");
+            if ready_count >= 2 {
+                rows[0].action = Some(button("Update", Action::UpdateApp, false));
+            }
+            (
+                title,
+                None,
+                vec![
+                    button("Later", Action::Later, false),
+                    button("Download Update", Action::DownloadServer, true),
+                ],
+            )
+        }
+        _ if ready_count >= 2 && deploy => {
+            both_updates(&mut rows, Action::DeployServer, Action::DeployBoth, bots)
+        }
+        _ if ready_count >= 2 && server_action == Some(&Action::InstallServer) => {
             both_updates(&mut rows, Action::InstallServer, Action::UpdateBoth, bots)
         }
         _ if ready_count >= 2 => {
@@ -586,6 +650,11 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     format!("RushDino {to} is ready"),
                     Some(restart_note("The app restarts.", bots)),
                     Some(button("Update App", Action::UpdateApp, true)),
+                ),
+                (Part::Server, _) if deploy => (
+                    format!("Server {to} is available"),
+                    Some(restart_note("The server restarts.", bots)),
+                    Some(button("Update Server", Action::DeployServer, true)),
                 ),
                 (Part::Server, Some(ServerPlacement::Managed)) => (
                     format!("Server {to} is ready"),
@@ -618,29 +687,27 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
 
 fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
     let (title, row, note, primary) = match issue {
-        CompatIssue::ServerNeedsNewerApp => (
-            "Server needs a newer app",
-            app_row(inputs, app_target(inputs), RowStatus::Failed),
-            format!("This server no longer talks to app {}.", inputs.app_version),
-            button("Update App", Action::UpdateApp, true),
-        ),
+        CompatIssue::ServerNeedsNewerApp => {
+            let target = app_target(inputs);
+            let action = target
+                .as_ref()
+                .map(|_| button("Update App", Action::UpdateApp, true));
+            (
+                "Server needs a newer app",
+                app_row(inputs, target, RowStatus::Failed),
+                inputs.app_error.clone().unwrap_or_else(|| {
+                    format!("This server no longer talks to app {}.", inputs.app_version)
+                }),
+                action,
+            )
+        }
+        // The handshake can fail before we know the installation type. Never
+        // suggest a CLI command based on another connection's cached status.
         CompatIssue::ServerTooOld => (
             "App needs a newer server",
-            server_row(
-                inputs,
-                inputs.server_latest.as_ref().map(Version::to_string),
-                None,
-                RowStatus::Failed,
-            ),
-            format!(
-                "This server is older than app {}. Update it on its host, then connect again.",
-                inputs.app_version
-            ),
-            button(
-                "Copy Command",
-                Action::Copy(UPDATE_COMMAND.to_owned()),
-                true,
-            ),
+            server_row(inputs, None, None, RowStatus::Failed),
+            "Update the server on its host, then connect again.".into(),
+            None,
         ),
     };
     UpdateView {
@@ -650,7 +717,9 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
             title: title.to_owned(),
             rows: vec![row],
             note: Some(note),
-            buttons: vec![button("Later", Action::Later, false), primary],
+            buttons: std::iter::once(button("Later", Action::Later, false))
+                .chain(primary)
+                .collect(),
         },
     }
 }
@@ -658,72 +727,54 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
 /// The server is behind this app: one way to update it, the one its placement allows. The app
 /// shows none of the server's data until then ([`crate::shell::updates::render_server_gate`]).
 fn server_behind(inputs: &Inputs) -> UpdateView {
-    let current = inputs.server_version.as_deref();
-    let latest = inputs
-        .server_latest
-        .as_ref()
-        .map(Version::to_string)
-        .filter(|latest| current.is_none_or(|current| newer(latest, current)));
-    let deploys = inputs
-        .server_status
-        .as_ref()
-        .is_some_and(|s| s.hosted_update.is_some());
-    let hosted = matches!(inputs.placement, Some(ServerPlacement::Hosted { .. }));
-    let updating = inputs.server_installing
-        || inputs.server_status.as_ref().is_some_and(|s| {
-            (!hosted && s.apply_requested) || s.hosted_update.as_ref().is_some_and(|h| h.pending)
-        });
-    let (to, hint, primary) = match inputs.placement.as_ref() {
-        _ if updating => (
-            latest,
+    let offer = server_offer(inputs);
+    let updating = inputs.server_pending();
+    let (hint, primary) = if updating {
+        (
             Some("Updating. The server restarts, then this page closes.".to_owned()),
             None,
-        ),
-        Some(ServerPlacement::AppBound) => (
+        )
+    } else if inputs.server_work != ServerWork::Idle {
+        (Some(inputs.server_work.label().into()), None)
+    } else if inputs.placement == Some(ServerPlacement::AppBound) {
+        (
+            Some("Reinstall RushDino to update its built-in server.".into()),
             None,
-            Some("Reinstall RushDino to update its built-in server.".to_owned()),
+        )
+    } else if let Some(recovery) = inputs.recovery() {
+        (
+            Some("The previous installation needs attention.".into()),
+            Some(recovery),
+        )
+    } else if let Some(offer) = &offer {
+        let hint = offer.hint.clone().or_else(|| {
+            offer
+                .action
+                .is_none()
+                .then(|| "This page closes once the server runs the new release.".into())
+        });
+        (
+            hint,
+            offer.action.clone().map(|mut b| {
+                b.primary = true;
+                if b.action == Action::InstallServer {
+                    b.label = "Update Server".into();
+                }
+                b
+            }),
+        )
+    } else if let Some(problem) = inputs.server_problem() {
+        (
+            Some(problem),
+            Some(button("Retry Check", Action::Check, true)),
+        )
+    } else {
+        (
+            Some("No server release has what this app needs yet.".into()),
             None,
-        ),
-        Some(ServerPlacement::Managed) => {
-            let staged = inputs
-                .server_status
-                .as_ref()
-                .and_then(|s| s.staged.as_ref())
-                .map(|s| s.version.clone());
-            (
-                staged.or(latest),
-                None,
-                Some(button("Update Server", Action::InstallServer, true)),
-            )
-        }
-        Some(ServerPlacement::Hosted { .. }) if deploys => (
-            latest,
-            None,
-            Some(button("Update Now", Action::DeployServer, true)),
-        ),
-        Some(ServerPlacement::Hosted { image: true }) => match latest {
-            Some(latest) => (
-                Some(latest),
-                Some("This page closes once the server runs the new release.".to_owned()),
-                None,
-            ),
-            None => (
-                None,
-                Some("No server release has what this app needs yet.".to_owned()),
-                None,
-            ),
-        },
-        Some(ServerPlacement::Source) => (latest, Some(SOURCE_HINT.to_owned()), None),
-        Some(ServerPlacement::Hosted { image: false }) | None => (
-            latest,
-            Some(format!("Run `{UPDATE_COMMAND}` on the host.")),
-            Some(button(
-                "Copy Command",
-                Action::Copy(UPDATE_COMMAND.to_owned()),
-                true,
-            )),
-        ),
+        )
     };
+    let to = offer.map(|o| o.to);
     let mut buttons = vec![button("Later", Action::Later, false)];
     buttons.extend(primary);
     UpdateView {
@@ -750,62 +801,48 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
     }
 }
 
-/// [`decide`], plus what only shows while the popover is open: the two quiet states after Check
-/// for Updates… (a check running, and "up to date"), the update of a server with a deploy
-/// integration, and why the last server request did not go through. Such a server (Railway with
-/// a deploy token) never moves the footer on its own, since its host follows the image anyway.
-/// Its update reads like a managed server's: alone it is the main button, beside an app update
-/// the main button does both.
+/// Checks and failures are independent. Keep a verified update for either
+/// component actionable even if the other release could not be checked.
 pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView> {
+    let view = build_view(inputs, open);
     if !open {
-        return decide(inputs);
+        return view;
     }
-    let deploy_to = (!checking && !inputs.server_installing)
-        .then(|| hosted_deploy_target(inputs))
-        .flatten();
-    let mut view = match (decide(inputs), deploy_to) {
-        (Some(mut view), Some(to))
-            if view.footer == FooterState::Ready
-                && view.popover.rows.iter().all(|r| r.part == Part::App) =>
-        {
-            let popover = &mut view.popover;
-            popover
-                .rows
-                .push(server_row(inputs, Some(to), None, RowStatus::Ready));
-            (popover.title, popover.note, popover.buttons) = both_updates(
-                &mut popover.rows,
-                Action::DeployServer,
-                Action::DeployBoth,
-                inputs.working_bots,
-            );
-            view
+    let busy = checking || inputs.server_work != ServerWork::Idle;
+    let mut view = view.unwrap_or_else(|| quiet(inputs, busy));
+    if view.footer == FooterState::Mismatch || view.footer == FooterState::Installing {
+        return Some(view);
+    }
+    if inputs.server_work != ServerWork::Idle && view.footer == FooterState::Checking {
+        view.popover.title = inputs.server_work.label().into();
+    }
+    let mut errors = [inputs.app_error.clone(), inputs.server_problem()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    errors.dedup();
+    if !errors.is_empty() && !busy {
+        if view.footer == FooterState::UpToDate {
+            view.footer = FooterState::Failed;
+            view.popover.title = "Could not verify updates".into();
+            view.popover.tone = Tone::Danger;
+            view.popover
+                .buttons
+                .push(button("Retry Check", Action::Check, true));
         }
-        (Some(view), _) => view,
-        (None, Some(to)) => UpdateView {
-            footer: FooterState::Ready,
-            popover: PopoverSpec {
-                tone: Tone::Accent,
-                title: format!("Server {to} is available"),
-                rows: vec![server_row(inputs, Some(to), None, RowStatus::Ready)],
-                note: Some(restart_note("The server restarts.", inputs.working_bots)),
-                buttons: vec![
-                    button("Later", Action::Later, false),
-                    button("Update Server", Action::DeployServer, true),
-                ],
-            },
-        },
-        (None, None) => quiet(inputs, checking),
-    };
-    if let Some(error) = &inputs.server_error
-        && let Some(row) = view.popover.rows.iter_mut().find(|r| {
-            r.part == Part::Server
-                && r.status == RowStatus::Ready
-                && r.to.is_some()
-                && r.hint.is_none()
-        })
-    {
-        row.hint = Some(error.clone());
-        row.status = RowStatus::Failed;
+        if !view
+            .popover
+            .buttons
+            .iter()
+            .any(|b| b.action == Action::Check)
+        {
+            view.popover
+                .buttons
+                .insert(1, button("Retry Check", Action::Check, false));
+        }
+        let mut notes = errors;
+        notes.extend(view.popover.note.take());
+        view.popover.note = Some(notes.join(" "));
     }
     Some(view)
 }
@@ -839,23 +876,6 @@ fn quiet(inputs: &Inputs, checking: bool) -> UpdateView {
             buttons: vec![button("Close", Action::Later, false)],
         },
     }
-}
-
-/// The newer release a server with a deploy integration can be moved to now, or `None` when it
-/// already runs the latest release, has no integration, or is deploying.
-fn hosted_deploy_target(inputs: &Inputs) -> Option<String> {
-    let hosted = inputs.server_status.as_ref()?.hosted_update.as_ref()?;
-    if hosted.pending {
-        return None;
-    }
-    server_offer(inputs)
-        .filter(|offer| {
-            offer
-                .action
-                .as_ref()
-                .is_some_and(|a| a.action == Action::DeployServer)
-        })
-        .map(|offer| offer.to)
 }
 
 #[cfg(test)]
@@ -893,6 +913,9 @@ mod tests {
     fn base() -> Inputs {
         Inputs {
             app_version: "0.2.0".to_owned(),
+            app_error: None,
+            server_check_error: None,
+            server_work: ServerWork::Idle,
             app_latest: Some(Version::new(0, 2, 0)),
             server_latest: Some(Version::new(0, 2, 0)),
             server_version: Some("0.2.0".to_owned()),
@@ -902,7 +925,6 @@ mod tests {
             server_behind: false,
             working_bots: 2,
             app: AppPhase::Idle,
-            server_installing: false,
             server_error: None,
         }
     }
@@ -1032,13 +1054,17 @@ mod tests {
             ]
         );
 
-        // A server that declined says why on its row, and both can be tried again.
+        // A failed request invalidates the server offer, but the app remains available.
         hosted.server_error = Some("The server is busy.".to_owned());
         let view = present(&hosted, true, false).unwrap();
-        let server = &view.popover.rows[1];
-        assert_eq!(server.hint.as_deref(), Some("The server is busy."));
-        assert_eq!(server.status, RowStatus::Failed);
-        assert_eq!(labels(&view), ["Later", "Update Both"]);
+        assert!(
+            view.popover
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("The server is busy.")
+        );
+        assert_eq!(labels(&view), ["Later", "Retry Check", "Update App"]);
 
         // While the app installs or failed, the server waits its turn.
         hosted.app = AppPhase::Working;
@@ -1065,11 +1091,10 @@ mod tests {
     }
 
     #[test]
-    fn nothing_to_show_before_a_managed_server_staged_its_update() {
+    fn managed_server_downloads_before_installing() {
         let mut i = base();
         set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
-        // A managed server fetches and stages its own update; until then there is no button.
-        assert_eq!(decide(&i), None);
+        assert_eq!(labels(&decide(&i).unwrap()), ["Later", "Download Update"]);
     }
 
     #[test]
@@ -1182,7 +1207,7 @@ mod tests {
         assert_eq!(labels(&view), ["Close"]);
 
         let mut i = base();
-        i.server_installing = true;
+        i.server_work = ServerWork::Installing;
         i.server_status = Some(status(true, Some("0.2.1")));
         assert_eq!(decide(&i).unwrap().footer, FooterState::Installing);
 
@@ -1262,18 +1287,14 @@ mod tests {
     }
 
     #[test]
-    fn an_app_that_needs_a_newer_server_offers_the_server_command() {
+    fn incompatible_handshake_does_not_assume_a_cli_install() {
         let mut i = base();
         i.compat = Some(CompatIssue::ServerTooOld);
         i.placement = None;
         let view = decide(&i).unwrap();
         assert_eq!(view.footer, FooterState::Mismatch);
-        assert_eq!(view.popover.title, "App needs a newer server");
         assert_eq!(view.popover.rows[0].part, Part::Server);
-        assert_eq!(
-            view.popover.buttons[1].action,
-            Action::Copy("rushdino upgrade".to_owned())
-        );
+        assert_eq!(labels(&view), ["Later"]);
     }
 
     #[test]
@@ -1287,8 +1308,8 @@ mod tests {
         assert_eq!(view.popover.rows.len(), 1);
         assert_eq!(view.popover.rows[0].part, Part::Server);
         assert_eq!(view.popover.rows[0].to.as_deref(), Some("0.2.1"));
-        assert_eq!(labels(&view), ["Later", "Update Server"]);
-        assert_eq!(view.popover.buttons[1].action, Action::InstallServer);
+        assert_eq!(labels(&view), ["Later", "Download Update"]);
+        assert_eq!(view.popover.buttons[1].action, Action::DownloadServer);
 
         // A hosted image server: it runs the release once its host deploys it.
         i.placement = Some(ServerPlacement::Hosted { image: true });
@@ -1326,7 +1347,7 @@ mod tests {
         assert_eq!(view.popover.rows[0].status, RowStatus::Installing);
         assert_eq!(labels(&view), ["Later"]);
         i.server_status = Some(status(true, None));
-        i.server_installing = true;
+        i.server_work = ServerWork::Installing;
         assert_eq!(
             decide(&i).unwrap().popover.rows[0].status,
             RowStatus::Installing
@@ -1432,10 +1453,9 @@ mod tests {
             action(&managed),
             Some(("Update Now".into(), Action::InstallServer))
         );
-        // Nothing staged yet: nothing to install, although a release is out.
         assert_eq!(
-            offer_for(ServerPlacement::Managed, status(true, None)),
-            None
+            action(&offer_for(ServerPlacement::Managed, status(true, None))),
+            Some(("Download Update".into(), Action::DownloadServer))
         );
 
         // The app's own server comes with the app.

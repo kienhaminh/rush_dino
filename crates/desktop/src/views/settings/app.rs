@@ -220,7 +220,7 @@ fn render_version_row(
     let updates = &view.app_state.read(cx).updates;
     let downloading = updates.app == AppPhase::Working;
     let checking = updates.desktop_checking;
-    let busy = checking || downloading;
+    let busy = checking || downloading || updates.work == crate::updates::ServerWork::Installing;
     let release = updates.desktop_release.is_some();
     let failed = updates.desktop_feedback().is_some_and(|(_, error)| error);
     let checked = updates.desktop_checked;
@@ -228,7 +228,7 @@ fn render_version_row(
         .desktop_release
         .as_ref()
         .map(|release| format!("v{}", release.version));
-    let (tone, status) = if busy {
+    let (tone, status) = if checking || downloading {
         (
             DotTone::Live,
             if downloading {
