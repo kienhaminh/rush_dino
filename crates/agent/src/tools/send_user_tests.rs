@@ -375,6 +375,7 @@ async fn rich_messages_respect_turn_and_telegram_restrictions() {
     ] {
         for args in [
             json!({"text":"hello", "ui":{"blocks":[{"type":"text","text":"Hi"}]}}),
+            json!({"text":"Which?", "choices":["A","B"]}),
             json!({"text":"hello", "attachments":[{"path":"report.txt"}]}),
         ] {
             let err = tool.execute_with_context(&ctx, args).await.unwrap_err();
@@ -681,4 +682,48 @@ async fn main_progress_widget_and_markdown_ui_keep_separate_presentations() {
         .unwrap()
         .rich_content;
     assert_eq!(rich.markdown(), text);
+}
+
+#[tokio::test]
+async fn choices_send_literal_chat_replies_without_a_session_or_pending_request() {
+    let tool = SendUserTool::new(widget_pool().await);
+    let sent = tool.execute_with_context(&context(),json!({
+        "text":"Bạn muốn chọn dự án nào?",
+        "choices":[" A ",{"label":"Dự án mới","description":"Tạo từ đầu","recommended":true}],
+        "final":true
+    })).await.unwrap();
+    let reply = PresentMessageResult::decode(&sent).unwrap().unwrap();
+    let receipt: serde_json::Value = serde_json::from_str(&reply.output).unwrap();
+    assert_eq!(receipt["status"], "sent");
+    assert_eq!(receipt["final"], true);
+    let Some(RichContentBlock::UiWidget { spec, .. }) = reply.rich_content.blocks.last() else {
+        panic!("missing choices")
+    };
+    assert_eq!(spec["blocks"][0]["action"], json!({"send":"A"}));
+    assert_eq!(spec["blocks"][1]["action"], json!({"send":"Dự án mới"}));
+    assert_eq!(spec["blocks"][1]["style"], "primary");
+    assert_eq!(spec["blocks"][2]["text"], "Tạo từ đầu");
+}
+
+#[tokio::test]
+async fn invalid_choices_never_publish_a_question() {
+    let pool = widget_pool().await;
+    let tool = SendUserTool::new(pool.clone());
+    for args in [
+        json!({"choices":["A","B"]}),
+        json!({"text":"Which?","choices":["A"]}),
+        json!({"text":"Which?","choices":["A","B","C","D","E","F","G"]}),
+        json!({"text":"Which?","choices":["A"," "]}),
+        json!({"text":"Which?","choices":["A","{{x}}"]}),
+        json!({"text":"Which?","choices":[{"label":"A","recommended":true},{"label":"B","recommended":true}]}),
+        json!({"text":"Which?","choices":["A","B"],"ui":{"blocks":[]}}),
+    ] {
+        assert!(
+            tool.execute_with_context(&context(), args.clone())
+                .await
+                .is_err(),
+            "{args}"
+        );
+    }
+    assert_no_notifications(&pool).await;
 }

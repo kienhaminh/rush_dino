@@ -19,7 +19,9 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bots can create or use a shared thread when several teammates need to coordinate — see [Groups](groups.md).
 
-Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table. For a decision with clear alternatives on Desktop, a bot can offer choices. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table.
+
+In a direct Desktop chat, a bot can include two to six choices in a message. Tap a choice to send its label as a new message, or type your own reply. The bot can continue independent work while you decide.
 
 Direct desktop requests use the same permission checks for every bot. A title never grants access to another bot’s schedules or unrestricted chat history. Use Settings to recover a paused bot.
 

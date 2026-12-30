@@ -3,6 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use crate::{
     engine::present_message::PresentMessageResult,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    user_input::{prepare_spec, supports_user_input, ChoiceInput, UserInputAsk},
 };
 use async_trait::async_trait;
 use rushdino_common::{
@@ -60,6 +61,9 @@ pub struct SendUserArgs {
     #[schemars(length(max = 20000))]
     pub text: String,
     #[serde(default)]
+    #[schemars(length(min = 2, max = 6))]
+    pub choices: Option<Vec<ChoiceInput>>,
+    #[serde(default)]
     pub ui: Option<SendUserUi>,
     #[serde(default)]
     pub(crate) attachments: Vec<super::send_attachments::Attachment>,
@@ -98,12 +102,12 @@ impl TypedTool for SendUserTool {
                 "Return the heartbeat result for notification review.".into(),
             ));
         }
-        if (args.ui.is_some() || !args.attachments.is_empty())
+        if (args.ui.is_some() || args.choices.is_some() || !args.attachments.is_empty())
             && crate::channel_turn::serves_telegram(ctx)
         {
             return Err(AppError::forbidden(
                 "send_user_not_available",
-                "Telegram accepts text only. Omit ui and attachments.",
+                "Telegram accepts text only. Omit ui, choices and attachments.",
             ));
         }
         if args.is_final {
@@ -118,10 +122,20 @@ impl TypedTool for SendUserTool {
                 }
             }
         }
-        let ui_widget = args
-            .ui
-            .map(|ui| build_ui_widget(ui, &args.text))
-            .transpose()?;
+        let ui_widget = match (args.ui, args.choices) {
+            (Some(_), Some(_)) => {
+                return Err(AppError::Validation("Use either choices or ui".into()))
+            }
+            (_, Some(_)) if !supports_user_input(ctx) => {
+                return Err(AppError::forbidden(
+                    "send_user_not_available",
+                    "Choices require a desktop conversation.",
+                ))
+            }
+            (None, Some(choices)) => Some(choice_widget(&args.text, choices)?),
+            (Some(ui), None) => Some(build_ui_widget(ui, &args.text)?),
+            (None, None) => None,
+        };
         let sent = crate::bot_messages::send(
             self.pool.as_ref(),
             ctx,
@@ -143,6 +157,44 @@ impl TypedTool for SendUserTool {
         .to_string();
         PresentMessageResult::with_output(output, sent.content).encode()
     }
+}
+
+/// Each button sends its visible label as a new chat message. No pending input request.
+fn choice_widget(text: &str, choices: Vec<ChoiceInput>) -> Result<RichContentBlock> {
+    let question = prepare_spec(UserInputAsk {
+        prompt: text.to_owned(),
+        description: None,
+        choices,
+        multiple: false,
+    })?;
+    let mut blocks = Vec::new();
+    let mut labels = Vec::new();
+    for option in &question.fields[0].options {
+        // Widgets expand expressions in labels and actions. Choices must stay literal.
+        if option.label.contains("{{")
+            || option
+                .description
+                .as_deref()
+                .is_some_and(|d| d.contains("{{"))
+        {
+            return Err(AppError::Validation("Use literal text in choices".into()));
+        }
+        labels.push(option.label.as_str());
+        blocks.push(json!({
+            "type":"button",
+            "label":option.label,
+            "action":{"send":option.label},
+            "style":if option.recommended {"primary"} else {"secondary"}
+        }));
+        if let Some(description) = &option.description {
+            blocks.push(json!({"type":"text","style":"muted","text":description}));
+        }
+    }
+    let spec = Map::from_iter([
+        ("title".into(), json!("Choices")),
+        ("blocks".into(), json!(blocks)),
+    ]);
+    build_ui_widget(SendUserUi::Spec(spec), &labels.join(", "))
 }
 
 fn invalid_spec(message: impl Into<String>) -> AppError {

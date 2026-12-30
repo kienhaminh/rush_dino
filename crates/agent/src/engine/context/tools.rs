@@ -178,6 +178,14 @@ pub(crate) fn narrow_schema(
         "artifact" if ctx.trigger == RunTrigger::TaskCoordinator => {
             describe(def, catalog::ARTIFACT_COORDINATOR)
         }
+        "send_user"
+            if !crate::channel_turn::serves_telegram(ctx)
+                && !crate::user_input::supports_user_input(ctx) =>
+        {
+            if let Some(fields) = def.parameters["properties"].as_object_mut() {
+                fields.remove("choices");
+            }
+        }
         "channel_send" => channel_send(def, ctx, outside, group_operator),
         "send_user" if crate::channel_turn::serves_telegram(ctx) => {
             retain_fields(def, &["text", "final"]);

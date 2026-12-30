@@ -1,7 +1,11 @@
 name: send_user
 description: >-
-  Reply here. Text beside calls stays internal. Batch ready messages in order.
+  Reply on Desktop or pause to ask the user to pick or confirm. Returns message_id. Text beside calls stays internal.
+  Batch ready messages in order. Telegram accepts text and final only.
 fields:
+  choices: >-
+    Desktop only, excludes ui. Ask in text with 2–6 labels or {label, description, recommended} objects.
+    Recommend at most one. Returns immediately. Taps send a new message. Set final to wait.
   final: True ends the turn. Last message only.
   text: Markdown.
   ui: >-

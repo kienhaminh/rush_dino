@@ -72,6 +72,42 @@ async fn main_keeps_tool_preambles_internal_and_uses_plain_text_as_fallback() {
 }
 
 #[tokio::test]
+async fn choice_message_completes_the_run_and_accepts_a_new_chat_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let effect = rushdino_common::init::work_dir(home.path()).join("draft.txt");
+    // The signed client waits for a terminal run without sending an input resolution.
+    h.api.turn("desktop", &json!({"calls":[
+        {"tool":"bash","args":{"command":format!("printf draft > '{}'", effect.display())}},
+        {"tool":"send_user","args":{"text":"Which version?","choices":["Short","Detailed"],"final":true}}
+    ]}).to_string()).await;
+    assert_eq!(std::fs::read_to_string(effect).unwrap(), "draft");
+    let detail = h.api.get("/api/conversations/desktop").await;
+    assert!(detail["activeRun"].is_null(), "{detail}");
+    let question = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| {
+            m["role"] == "assistant"
+                && m["content"] == "Which version?"
+                && m["tool_calls"].is_null()
+        })
+        .expect("visible question")
+        .to_string();
+    assert!(question.contains("ui_widget"), "{question}");
+    for label in ["Short", "Detailed"] {
+        assert!(
+            question.contains(&json!({"send":label}).to_string()),
+            "{question}"
+        );
+    }
+    let response = h.api.turn("desktop", "Detailed").await;
+    assert_eq!(response["content"], "done");
+    h.stop().await;
+}
+
+#[tokio::test]
 async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     let home = tempfile::tempdir().expect("home");
     let notes = home.path().join("notes.txt");

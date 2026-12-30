@@ -219,6 +219,7 @@ async fn telegram_omits_widgets_and_attachments_from_send_user() {
             vec!["send_user".into()],
             vec![
                 "attachments".into(),
+                "choices".into(),
                 "final".into(),
                 "text".into(),
                 "ui".into()

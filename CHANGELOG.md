@@ -14,6 +14,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Connectors: MCP servers now require Streamable HTTP instead of legacy HTTP+SSE.
 
+* Chat: Answer optional choices whenever you like without blocking the bot.
+
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
 
 * Desktop: removed the pointer above the macOS menu bar panel.
