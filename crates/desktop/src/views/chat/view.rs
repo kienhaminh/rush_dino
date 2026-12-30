@@ -198,7 +198,7 @@ impl ChatView {
                 window,
                 cx,
             )
-            .hold_until_sent();
+            .optimistic_text();
             composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
             composer
         });

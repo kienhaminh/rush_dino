@@ -548,6 +548,22 @@ fn retire_submitted_draft(
     true
 }
 
+struct PendingText {
+    message: ComposerMessage,
+    // A chat may have no draft store. Even then, never restore into another chat.
+    connection: u64,
+    conversation: String,
+    bot: Option<String>,
+}
+
+impl PendingText {
+    fn belongs_to(&self, state: &AppState) -> bool {
+        self.connection == state.connection_generation
+            && self.conversation == state.active_conversation_id
+            && self.bot == state.active_bot_id
+    }
+}
+
 pub struct Composer {
     app_state: Entity<AppState>,
     pub(crate) input: Entity<TextareaState>,
@@ -564,6 +580,10 @@ pub struct Composer {
     /// The host clears the box itself once the server took the message (`finish_send_for`), so a
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
+    /// Direct chats show text in the transcript immediately. Keep each submission
+    /// separate from the next edit until its acknowledgement arrives.
+    optimistic_text: bool,
+    pending_text: HashMap<String, PendingText>,
     /// The text of the send that is out, when the host holds the box.
     in_flight: Option<ComposerMessage>,
     retry_draft: Option<(String, Vec<Attachment>, String)>,
@@ -663,6 +683,8 @@ impl Composer {
             mention: None,
             group_members: Vec::new(),
             hold_until_sent: false,
+            optimistic_text: false,
+            pending_text: HashMap::new(),
             in_flight: None,
             retry_draft: None,
             draft_scope: None,
@@ -710,6 +732,12 @@ impl Composer {
         self.input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx)
         });
+    }
+
+    /// Use when the host inserts outgoing text into the transcript on dispatch.
+    pub fn optimistic_text(mut self) -> Self {
+        self.optimistic_text = true;
+        self
     }
 
     /// Keep the text until the host calls [`Self::finish_send_for`].
@@ -780,7 +808,19 @@ impl Composer {
                 self.draft_error = Some(error);
             }
         }
+        // Returning to a chat before the server replies must not redisplay the send.
+        let draft = draft.filter(|(draft, _)| !self.pending_text.contains_key(&draft.request_id));
         let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
+        self.show_draft(&draft, ordered, window, cx);
+    }
+
+    fn show_draft(
+        &mut self,
+        draft: &ComposerDraft,
+        ordered: Option<Vec<Attachment>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.legacy_note_draft = draft.group_note;
         self.question = draft.question.clone();
         let mut content = InputContent::new(draft.text.clone());
@@ -882,6 +922,7 @@ impl Composer {
             || draft.attachments != old.attachments
             || draft.question != old.question
             || old.request_id.is_empty()
+            || self.pending_text.contains_key(&old.request_id)
         {
             draft.request_id = uuid::Uuid::new_v4().to_string();
         }
@@ -985,6 +1026,46 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(sent) = self.pending_text.remove(request_id) {
+            if let Some((scope, expected)) = sent.message.draft {
+                if ok {
+                    // A fast acknowledgement may beat the background save. Make
+                    // sure the compare-and-clear sees the latest manifest.
+                    flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
+                    let _io = self.draft_io_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    retire_submitted_draft(
+                        &self.draft_state,
+                        &ComposerDraftStore::default(),
+                        &scope,
+                        &expected,
+                    );
+                } else {
+                    let unchanged = {
+                        let state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                        draft_is_unchanged(&state, self.draft_scope.as_deref(), &scope, &expected)
+                    };
+                    if unchanged
+                        && self.input.read(cx).value().is_empty()
+                        && self.attachments.is_empty()
+                    {
+                        self.show_draft(&expected, None, window, cx);
+                    }
+                }
+            } else if !ok
+                && sent.belongs_to(self.app_state.read(cx))
+                && self.draft_scope.is_none()
+                && self.attachments.is_empty()
+                && self.input.read(cx).value().is_empty()
+                && self.pending_text.is_empty()
+            {
+                self.input.update(cx, |input, cx| {
+                    input.set_value(sent.message.text, window, cx)
+                });
+                self.has_text = true;
+            }
+            cx.notify();
+            return;
+        }
         if self
             .in_flight
             .as_ref()
@@ -1423,7 +1504,10 @@ impl Composer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
+        let optimistic = self.optimistic_text && self.attachments.is_empty();
+        if !optimistic {
+            flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
+        }
         self.sync_draft_save_error_silent();
         if self.draft_error.is_some() && !self.draft_load_failed {
             self.persist_draft_sync(cx);
@@ -1472,7 +1556,29 @@ impl Composer {
             request_id,
             draft,
         };
-        if self.hold_until_sent || !self.attachments.is_empty() {
+        if optimistic {
+            let state = self.app_state.read(cx);
+            self.pending_text.insert(
+                message.request_id.clone(),
+                PendingText {
+                    message: message.clone(),
+                    connection: state.connection_generation,
+                    conversation: state.active_conversation_id.clone(),
+                    bot: state.active_bot_id.clone(),
+                },
+            );
+            // set_value is silent. Leave the durable draft intact until success
+            // or a new edit, and never clear the next edit on acknowledgement.
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.has_text = false;
+            self.mention = None;
+            self.question = None;
+            self.legacy_note_draft = false;
+            self.retry_draft = None;
+            cx.emit(ComposerEvent::Send(message));
+            cx.notify();
+        } else if self.hold_until_sent || !self.attachments.is_empty() {
             self.in_flight = Some(message.clone());
             cx.emit(ComposerEvent::Send(message));
             cx.notify();

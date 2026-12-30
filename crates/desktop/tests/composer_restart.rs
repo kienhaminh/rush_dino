@@ -46,6 +46,7 @@ mod native {
     }
 
     fn phase(root: PathBuf, mode: &str) {
+        let optimistic = mode == "optimistic";
         let store = ComposerDraftStore::default();
         let _lease = store.open_session().unwrap();
         let events: Arc<Mutex<Vec<ComposerMessage>>> = Arc::new(Mutex::new(Vec::new()));
@@ -59,15 +60,28 @@ mod native {
             gpui_component::init(app);
             theme::init_theme(app);
             app.bind_keys(rushdino_desktop::app_menu::key_bindings());
-            app.new(|_| AppState::new_idle())
+            app.new(|_| {
+                let mut state = AppState::new_idle();
+                if optimistic {
+                    state.server_status = rushdino_desktop::state::ServerStatus::Ready(
+                        serde_json::from_value(serde_json::json!({"status":"ok","chatReady":true}))
+                            .unwrap(),
+                    );
+                }
+                state
+            })
         });
         let saved = slot.clone();
         let captured = events.clone();
         let window: gpui::AnyWindowHandle = cx
             .open_offscreen_window(size(px(800.0), px(300.0)), move |window, app| {
                 let composer = app.new(|cx| {
-                    Composer::new(state, "restart-composer", "Message", window, cx)
-                        .hold_until_sent()
+                    let composer = Composer::new(state, "restart-composer", "Message", window, cx);
+                    if optimistic {
+                        composer.optimistic_text()
+                    } else {
+                        composer.hold_until_sent()
+                    }
                 });
                 *saved.lock().unwrap() = Some(composer.clone());
                 let host = app.new(|cx| {
@@ -96,6 +110,52 @@ mod native {
             .unwrap();
             cx.run_until_parked();
         };
+        if optimistic {
+            set_scope(&mut cx, "instant");
+            let send = |cx: &mut VisualTestAppContext| {
+                cx.dispatch_action(
+                    window,
+                    gpui_component::input::Enter {
+                        secondary: false,
+                        shift: false,
+                    },
+                );
+                cx.run_until_parked();
+            };
+            let finish = |cx: &mut VisualTestAppContext, index, ok| {
+                let sent = events_for(&events, index);
+                cx.update_window(window, |_, window, app| {
+                    composer.update(app, |view, cx| {
+                        view.finish_send_for(&sent.request_id, ok, window, cx)
+                    })
+                })
+                .unwrap();
+                cx.run_until_parked();
+            };
+            cx.simulate_input(window, "first");
+            send(&mut cx);
+            send(&mut cx);
+            assert_eq!(
+                events.lock().unwrap().len(),
+                1,
+                "Enter must clear the field before acknowledgement"
+            );
+            set_scope(&mut cx, "other");
+            set_scope(&mut cx, "instant");
+            cx.simulate_input(window, "second");
+            send(&mut cx);
+            assert_eq!(events_for(&events, 1).text, "second");
+            finish(&mut cx, 0, true);
+            finish(&mut cx, 1, false);
+            send(&mut cx);
+            assert_eq!(events_for(&events, 1), events_for(&events, 2));
+            cx.simulate_input(window, "third");
+            finish(&mut cx, 2, true);
+            send(&mut cx);
+            assert_eq!(events_for(&events, 3).text, "third");
+            finish(&mut cx, 3, true);
+            return;
+        }
         set_scope(&mut cx, "chat-a");
         if mode == "create" {
             cx.simulate_input(window, "Bản nháp A");
@@ -354,6 +414,7 @@ mod native {
                 .unwrap();
             assert!(status.success(), "{stage} child failed");
         };
+        run("optimistic");
         run("create");
         std::fs::write(root.join("attachment.txt"), b"BETA-912\n").unwrap();
         run("keyboard");
