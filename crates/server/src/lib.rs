@@ -62,7 +62,7 @@ mod operator;
 pub mod parent_lifeline;
 mod pending_map;
 mod pending_oauth;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 mod process_group;
 mod provider_catalog;
 pub(crate) use provider_catalog::{
