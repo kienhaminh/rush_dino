@@ -1,4 +1,5 @@
 [workspace]
+members = ["realtime"]
 
 [package]
 name = "rushdino-desktop"
@@ -152,6 +153,7 @@ keyring = { version = "3", features = ["windows-native", "sync-secret-service"] 
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rushdino-realtime = { path = "realtime" }
 # Frame-accurate stills from a local editor preview while the playback stream seeks.
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "objc2-core-graphics", "objc2-core-media"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime"] }
