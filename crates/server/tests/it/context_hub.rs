@@ -859,7 +859,7 @@ async fn send_user_files_and_widgets_survive_main_and_peer_delivery() {
             .as_array()?
             .iter()
             .find(|t| t["function"]["name"] == "send_user")?;
-        let batching = "When multiple messages are ready, emit all send_user calls in the same response, in delivery order.";
+        let batching = "Batch ready messages in order.";
         assert_eq!(
             send["function"]["description"]
                 .as_str()?
