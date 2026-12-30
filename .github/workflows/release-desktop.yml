@@ -165,7 +165,14 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
+          # Only this job owns the metadata. Keep it out of binary uploads on retries.
+          if [[ -e dist/rushdino-compatibility.json ]]; then
+            echo "Unexpected compatibility asset in build output" >&2
+            exit 1
+          fi
+          python3 scripts/release_compatibility.py "$TAG" > rushdino-compatibility.json
           if gh release view "$TAG" >/dev/null 2>&1; then
+            bash scripts/upload-release-compatibility.sh "$TAG"
             # A Mac may have published this release with scripts/local-desktop-release.sh.
             # Keep the files it verified and add only the missing ones.
             published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
@@ -192,13 +199,13 @@ jobs:
                 cat changelog-notes.md
                 printf '\n## Downloads\n\n%s\n' "$notes"
               } > release-notes.md
-              gh release create "$TAG" dist/* \
+              gh release create "$TAG" dist/* rushdino-compatibility.json \
                 --verify-tag \
                 --title "RushDino Desktop $DISPLAY_VERSION" \
                 --notes-file release-notes.md \
                 "${extra_args[@]}"
             else
-              gh release create "$TAG" dist/* \
+              gh release create "$TAG" dist/* rushdino-compatibility.json \
                 --verify-tag \
                 --title "RushDino Desktop $DISPLAY_VERSION" \
                 --notes "$notes" \

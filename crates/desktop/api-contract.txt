@@ -1767,6 +1767,7 @@ struct SpacesCache in src/client/app_cache.rs
 struct WorkspaceCache in src/client/app_cache.rs
 # GitHub releases.
 struct Asset in src/desktop_updates/mod.rs
+struct CompatibilityManifest in src/desktop_updates/mod.rs
 struct GhRelease in src/updates/releases.rs
 struct Release in src/desktop_updates/mod.rs
 # Formats of Space files and message content, which bots write and the app draws.

@@ -2,12 +2,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::updates::{DesktopChecker, ServerFetcher, releases::latest_server};
+use crate::updates::{
+    Compatibility, DesktopChecker, ServerFetcher, ServerRelease, releases::latest_server,
+};
 
 use anyhow::{Context, bail, ensure};
 use futures::{FutureExt, Stream, StreamExt, future::WeakShared};
 use semver::Version;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, TempPath};
 use tokio::io::AsyncWriteExt;
@@ -19,9 +22,13 @@ const MAX_ASSET: u64 = 1024 * 1024 * 1024;
 const PAGE_SIZE: usize = 50;
 const MAX_PAGES: usize = 10;
 
-#[derive(Clone, Debug)]
+const COMPATIBILITY_ASSET: &str = "rushdino-compatibility.json";
+const MAX_COMPATIBILITY: u64 = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopRelease {
     pub version: String,
+    pub compatibility: Option<Compatibility>,
     url: String,
     digest: [u8; 32],
     size: u64,
@@ -34,6 +41,7 @@ impl DesktopRelease {
     pub fn fixture(version: &str) -> Self {
         Self {
             version: version.to_owned(),
+            compatibility: None,
             url: String::new(),
             digest: [0; 32],
             size: 0,
@@ -47,15 +55,120 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
-    assets: Vec<Asset>,
+    // Parse each selected asset independently so a malformed manifest cannot hide an update.
+    assets: Vec<Value>,
 }
 
 #[derive(Deserialize)]
 struct Asset {
-    name: String,
     browser_download_url: String,
     digest: Option<String>,
     size: u64,
+}
+
+fn trusted_asset(
+    assets: &[Value],
+    tag: &str,
+    name: &str,
+    limit: u64,
+) -> anyhow::Result<(Asset, [u8; 32])> {
+    let mut matches = assets.iter().filter(|asset| asset["name"] == name);
+    let asset = matches.next().context("Missing release asset")?;
+    ensure!(matches.next().is_none(), "Duplicate release asset");
+    let asset = Asset::deserialize(asset)?;
+    ensure!(
+        asset.browser_download_url == format!("{RELEASE_BASE}/{tag}/{name}"),
+        "Untrusted release asset URL"
+    );
+    ensure!(
+        (1..=limit).contains(&asset.size),
+        "Invalid release asset size"
+    );
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .context("Missing release SHA-256 digest")?;
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(digest, &mut bytes).context("Invalid release SHA-256 digest")?;
+    Ok((asset, bytes))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CompatibilityManifest {
+    schema: u32,
+    kind: String,
+    version: String,
+    api_version: u32,
+    api_level: u32,
+    #[serde(default, deserialize_with = "present_minimum")]
+    min_client_api_version: Option<u32>,
+}
+
+// An omitted desktop minimum is valid, but an explicit null is not.
+fn present_minimum<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(d).map(Some)
+}
+
+fn verified_compatibility(data: &[u8], digest: [u8; 32], tag: &str) -> Option<Compatibility> {
+    if Sha256::digest(data).as_slice() != digest || !data.trim_ascii_start().starts_with(b"{") {
+        return None;
+    }
+    let manifest: CompatibilityManifest = serde_json::from_slice(data).ok()?;
+    let (version, minimum) = match manifest.kind.as_str() {
+        "desktop" => (
+            tag.strip_prefix("desktop-v")?,
+            manifest.min_client_api_version.unwrap_or(1),
+        ),
+        "server" => (tag.strip_prefix('v')?, manifest.min_client_api_version?),
+        _ => return None,
+    };
+    (manifest.schema == 1
+        && manifest.version == version
+        && manifest.api_level > 0
+        && (1..=manifest.api_version).contains(&minimum))
+    .then_some(Compatibility {
+        api_version: manifest.api_version,
+        api_level: manifest.api_level,
+        min_client_api_version: minimum,
+    })
+}
+
+// Only a verified manifest can authorize an install. Keep the selected release
+// visible on older feeds, malformed assets and transient download failures.
+async fn compatibility(
+    client: &reqwest::Client,
+    tag: &str,
+    assets: &[Value],
+) -> Option<Compatibility> {
+    let (asset, digest) =
+        trusted_asset(assets, tag, COMPATIBILITY_ASSET, MAX_COMPATIBILITY).ok()?;
+    let mut response = client
+        .get(asset.browser_download_url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    if response
+        .content_length()
+        .is_some_and(|size| size != asset.size)
+    {
+        return None;
+    }
+    let mut data = Vec::with_capacity(asset.size as usize);
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if data.len().saturating_add(chunk.len()) > asset.size as usize {
+            return None;
+        }
+        data.extend_from_slice(&chunk);
+    }
+    if data.len() as u64 != asset.size {
+        return None;
+    }
+    verified_compatibility(&data, digest, tag)
 }
 
 fn platform_asset() -> anyhow::Result<(&'static [&'static str], &'static str)> {
@@ -126,17 +239,18 @@ fn select_release(
     current: &str,
     asset_names: &[&str],
     suffix: &'static str,
-) -> anyhow::Result<Option<DesktopRelease>> {
+) -> anyhow::Result<Option<(DesktopRelease, Release)>> {
     let current = Version::parse(current).context("Invalid installed desktop version")?;
     let selected = releases
         .into_iter()
         .filter_map(|release| {
             if release.draft
                 || release.prerelease
-                || !release
-                    .assets
-                    .iter()
-                    .any(|a| asset_names.contains(&a.name.as_str()))
+                || !release.assets.iter().any(|a| {
+                    a["name"]
+                        .as_str()
+                        .is_some_and(|name| asset_names.contains(&name))
+                })
             {
                 return None;
             }
@@ -157,41 +271,20 @@ fn select_release(
     let asset_name = asset_names
         .iter()
         .copied()
-        .find(|name| release.assets.iter().any(|asset| asset.name == *name))
+        .find(|name| release.assets.iter().any(|asset| asset["name"] == *name))
         .context("Desktop release has no asset for this platform")?;
-    let mut matches = release.assets.into_iter().filter(|a| a.name == asset_name);
-    let asset = matches
-        .next()
-        .context("Desktop release has no asset for this platform")?;
-    ensure!(
-        matches.next().is_none(),
-        "Desktop release has duplicate assets for this platform"
-    );
-    let expected_url = format!("{RELEASE_BASE}/{}/{asset_name}", release.tag_name);
-    ensure!(
-        asset.browser_download_url == expected_url,
-        "Desktop asset URL is not the trusted release URL"
-    );
-    ensure!(
-        asset.size > 0 && asset.size <= MAX_ASSET,
-        "Desktop asset size is invalid or exceeds the limit"
-    );
-    let digest = asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .context("Desktop release asset is missing a SHA-256 digest")?;
-    let digest: [u8; 32] = hex::decode(digest)
-        .context("Invalid desktop asset SHA-256 digest")?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Invalid desktop asset SHA-256 digest length"))?;
-    Ok(Some(DesktopRelease {
-        version: version.to_string(),
-        url: expected_url,
-        digest,
-        size: asset.size,
-        suffix,
-    }))
+    let (asset, digest) = trusted_asset(&release.assets, &release.tag_name, asset_name, MAX_ASSET)?;
+    Ok(Some((
+        DesktopRelease {
+            version: version.to_string(),
+            compatibility: None,
+            url: asset.browser_download_url,
+            digest,
+            size: asset.size,
+            suffix,
+        },
+        release,
+    )))
 }
 
 async fn fetch_page(client: &reqwest::Client, page: usize) -> anyhow::Result<Vec<u8>> {
@@ -263,7 +356,14 @@ async fn check_listing(listing: &Listing) -> anyhow::Result<Option<DesktopReleas
         let complete = page_releases.len() < PAGE_SIZE;
         releases.extend(page_releases);
         if complete {
-            return select_release(releases, env!("CARGO_PKG_VERSION"), name, suffix);
+            let Some((mut desktop, release)) =
+                select_release(releases, env!("CARGO_PKG_VERSION"), name, suffix)?
+            else {
+                return Ok(None);
+            };
+            desktop.compatibility =
+                compatibility(&listing.client, &release.tag_name, &release.assets).await;
+            return Ok(Some(desktop));
         }
     }
     bail!("Desktop release history exceeds the page limit")
@@ -317,7 +417,19 @@ where
                 let data = tokio::time::timeout(Duration::from_secs(20), listing()?)
                     .await
                     .map_err(|_| "Release lookup timed out")??;
-                latest_server(&data.pages)
+                let Some((version, assets)) = latest_server(&data.pages)? else {
+                    return Ok(None);
+                };
+                let compatibility = match assets.as_array() {
+                    Some(assets) => {
+                        compatibility(&data.client, &format!("v{version}"), assets).await
+                    }
+                    None => None,
+                };
+                Ok(Some(ServerRelease {
+                    version,
+                    compatibility,
+                }))
             })
         }),
     )
@@ -370,6 +482,10 @@ where
 
 /// Download into a private temporary file, verifying size and GitHub's SHA-256 digest.
 pub async fn download(release: &DesktopRelease) -> anyhow::Result<TempPath> {
+    ensure!(
+        release.compatibility.is_some(),
+        "Desktop release compatibility is unknown"
+    );
     let response = client(Duration::from_secs(600))?
         .get(&release.url)
         .send()

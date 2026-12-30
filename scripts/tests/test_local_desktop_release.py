@@ -21,6 +21,9 @@ class LocalDesktopReleaseTests(unittest.TestCase):
         self.run_git('config', 'user.email', 'test@example.invalid')
         self.run_git('config', 'user.name', 'Test')
         self.write('Cargo.toml', '[workspace.package]\nversion = "0.1.4"\n')
+        self.write('crates/desktop/src/client/backend.rs',
+                   'pub const DESKTOP_API_VERSION: u32 = 3;\npub const DESKTOP_API_LEVEL: u32 = 22;\n')
+        self.write('scripts/release_compatibility.py', (SCRIPT.parent / 'release_compatibility.py').read_text())
         self.write('crates/desktop/Cargo.toml', '[package]\nversion = "0.1.4"\n')
         self.write('crates/desktop/assets/macos/Info.plist', '''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -118,11 +121,16 @@ else: sys.exit('Unexpected gh action')
                               env=self.env, text=True, capture_output=True)
 
     def test_create_promote_and_resume_using_release_id(self):
+        self.write('crates/desktop/src/client/backend.rs', 'dirty local checkout')
         first = self.run_release()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         release = json.loads(self.state.read_text())
         self.assertFalse(release['draft'])
-        self.assertEqual(len(release['assets']), 4)
+        self.assertEqual(len(release['assets']), 5)
+        metadata = self.state.parent / 'asset-rushdino-compatibility.json'
+        self.assertEqual(json.loads(metadata.read_bytes()), {
+            'schema': 1, 'kind': 'desktop', 'version': '0.1.4', 'apiVersion': 3, 'apiLevel': 22,
+        })
         before = self.log.read_text()
         self.assertIn('repos/owner/repo/releases/17', before)
         self.assertIn('--draft=false --latest=false', before)
@@ -131,7 +139,7 @@ else: sys.exit('Unexpected gh action')
         after = self.log.read_text()[len(before):]
         self.assertNotIn('release upload', after)
         self.assertNotIn('release create', after)
-        self.assertEqual(after.count('release download'), 4)
+        self.assertEqual(after.count('release download'), 5)
 
     def test_resume_draft_after_interrupted_upload(self):
         self.env['GH_FAIL_UPLOAD'] = '1'
@@ -144,7 +152,7 @@ else: sys.exit('Unexpected gh action')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         release = json.loads(self.state.read_text())
         self.assertFalse(release['draft'])
-        self.assertEqual(len(release['assets']), 4)
+        self.assertEqual(len(release['assets']), 5)
 
     def test_version_mismatch_fails_before_publication(self):
         result = self.run_release('v0.1.5')

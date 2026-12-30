@@ -361,7 +361,7 @@ pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyE
         .and_then(|row| row.from.as_deref())
         .map(|from| format!("Server {from}, app {}.", crate::updates::app_version()));
     let detail = [
-        Some("This app reads data the server doesn't send yet.".to_owned()),
+        popover.note.clone(),
         versions,
         row.and_then(|row| row.hint.clone()),
     ]

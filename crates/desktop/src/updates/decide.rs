@@ -65,6 +65,9 @@ pub const REPAIR_COMMAND: &str = "rushdino updates repair";
 /// Everything the decision reads.
 #[derive(Debug, Clone)]
 pub struct Inputs {
+    pub running: Option<super::Compatibility>,
+    pub target_app: Option<super::Compatibility>,
+    pub target_server: Option<super::Compatibility>,
     pub app_version: String,
     pub app_error: Option<String>,
     pub server_check_error: Option<String>,
@@ -311,9 +314,64 @@ pub struct ServerOffer {
 }
 
 impl Inputs {
+    pub fn app_block(&self) -> Option<String> {
+        let version = app_target(self)?;
+        let Some(app) = self.target_app else {
+            return Some(format!(
+                "Desktop {version} has no verified compatibility information. Check again later."
+            ));
+        };
+        if self.placement == Some(ServerPlacement::AppBound) {
+            return None;
+        }
+        if self.compat.is_some() || self.running.is_none() {
+            return Some("Connect to a server to verify this desktop update.".into());
+        }
+        if !self.running.is_some_and(|server| server.supports(app)) {
+            return Some(format!(
+                "Desktop {version} requires API {} at level {}. Update the server first or use a compatible server.",
+                app.api_version, app.api_level
+            ));
+        }
+        None
+    }
+
+    pub fn can_pair(&self) -> bool {
+        app_target(self).is_some()
+            && self.compat.is_none()
+            && self
+                .target_server
+                .zip(self.target_app)
+                .is_some_and(|(server, app)| server.supports(app))
+            && server_offer(self)
+                .and_then(|offer| offer.action)
+                .is_some_and(|b| matches!(b.action, Action::DeployServer | Action::InstallServer))
+    }
+
+    fn verified_server(&self, version: &str) -> bool {
+        self.server_latest.is_some()
+            && parse(version) == self.server_latest
+            && self
+                .target_server
+                .is_some_and(|s| s.supports(super::Compatibility::desktop()))
+    }
+
+    fn release_problem(&self, offer: &ServerOffer) -> Option<String> {
+        if self.placement == Some(ServerPlacement::AppBound) {
+            return self.app_block();
+        }
+        if parse(&offer.to) != self.server_latest || self.target_server.is_none() {
+            return Some(format!(
+                "Cannot verify compatibility for server {}. Check again or ask the server administrator.",
+                offer.to
+            ));
+        }
+        (!self.verified_server(&offer.to)).then(||format!("Server {} does not support this app. Ask the administrator for a compatible server.",offer.to))
+    }
+
     pub fn server_problem(&self) -> Option<String> {
         if self.placement == Some(ServerPlacement::AppBound) {
-            return self.app_error.clone();
+            return self.app_error.clone().or_else(|| self.app_block());
         }
         if self.server_work != ServerWork::Idle {
             return None;
@@ -338,10 +396,13 @@ impl Inputs {
         {
             return Some(format!("The server's last download check failed. {error}"));
         }
+        if let Some(offer) = raw_offer(self) {
+            return self.release_problem(&offer);
+        }
         if self.server_latest.is_none() {
             return Some("Could not verify the latest server release.".into());
         }
-        None
+        self.server_behind.then(||"The latest stable server does not meet this app’s requirements. Use a compatible Desktop build or ask the server administrator.".into())
     }
 
     pub fn server_pending(&self) -> bool {
@@ -375,7 +436,10 @@ impl Inputs {
                 Action::Copy(REPAIR_COMMAND.into()),
                 true,
             ))
-        } else if s.failure.is_some() {
+        } else if let Some(failure) = &s.failure {
+            if !self.verified_server(&failure.version) {
+                return Some(button("Check Again", Action::Check, true));
+            }
             Some(button("Retry Update", Action::RetryServer, true))
         } else {
             None
@@ -385,6 +449,11 @@ impl Inputs {
 
 /// A single offer for Settings, the popover, the compatibility gate and execution.
 pub fn server_offer(inputs: &Inputs) -> Option<ServerOffer> {
+    let offer = raw_offer(inputs)?;
+    inputs.release_problem(&offer).is_none().then_some(offer)
+}
+
+fn raw_offer(inputs: &Inputs) -> Option<ServerOffer> {
     if inputs.server_work != ServerWork::Idle
         || inputs.server_pending()
         || inputs.recovery().is_some()
@@ -491,12 +560,15 @@ fn build_view(inputs: &Inputs, open: bool) -> Option<UpdateView> {
     let mut rows: Vec<RowSpec> = Vec::new();
 
     // The app (alone, or with its built-in server).
-    let app_to = app_target(inputs);
-    let app_failed = matches!(inputs.app, AppPhase::Failed(_)) && app_to.is_some();
+    let blocked = inputs.app_block();
+    let pair = inputs.can_pair();
+    let app_to = app_target(inputs).filter(|_| blocked.is_none() || pair);
+    let app_failed =
+        matches!(inputs.app, AppPhase::Failed(_)) && app_to.is_some() && blocked.is_none();
     if app_to.is_some() || app_failed || inputs.app == AppPhase::Working {
         let row_status = match &inputs.app {
             AppPhase::Working => RowStatus::Installing,
-            AppPhase::Failed(_) => RowStatus::Failed,
+            AppPhase::Failed(_) if app_failed => RowStatus::Failed,
             _ => RowStatus::Ready,
         };
         rows.push(app_row(inputs, app_to, row_status));
@@ -542,6 +614,23 @@ fn build_view(inputs: &Inputs, open: bool) -> Option<UpdateView> {
     }
 
     if rows.is_empty() {
+        if let Some(reason) =
+            blocked.or_else(|| raw_offer(inputs).and_then(|o| inputs.release_problem(&o)))
+        {
+            return Some(UpdateView {
+                footer: FooterState::Failed,
+                popover: PopoverSpec {
+                    title: "Update unavailable".into(),
+                    tone: Tone::Danger,
+                    rows: vec![],
+                    note: Some(reason),
+                    buttons: vec![
+                        button("Later", Action::Later, false),
+                        button("Check Again", Action::Check, true),
+                    ],
+                },
+            });
+        }
         return None;
     }
 
@@ -564,7 +653,7 @@ fn build_view(inputs: &Inputs, open: bool) -> Option<UpdateView> {
             b
         });
     let bots = inputs.working_bots;
-    let (title, note, buttons) = match footer {
+    let (title, mut note, mut buttons) = match footer {
         FooterState::Failed => {
             let primary = rows
                 .iter()
@@ -673,6 +762,18 @@ fn build_view(inputs: &Inputs, open: bool) -> Option<UpdateView> {
         }
     };
 
+    if !pair {
+        buttons.retain(|b| !matches!(b.action, Action::DeployBoth | Action::UpdateBoth));
+    }
+    if let Some(reason) = blocked {
+        for row in rows.iter_mut().filter(|r| r.part == Part::App) {
+            row.action = None;
+        }
+        note = Some(reason);
+    } else if !pair && ready_count >= 2 && (deploy || server_action == Some(&Action::InstallServer))
+    {
+        note = Some("These versions cannot be installed together.".into());
+    }
     Some(UpdateView {
         footer,
         popover: PopoverSpec {
@@ -691,6 +792,7 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
             let target = app_target(inputs);
             let action = target
                 .as_ref()
+                .filter(|_| inputs.app_block().is_none())
                 .map(|_| button("Update App", Action::UpdateApp, true));
             (
                 "Server needs a newer app",
@@ -751,7 +853,7 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
             offer
                 .action
                 .is_none()
-                .then(|| "This page closes once the server runs the new release.".into())
+                .then(|| "Ask the server administrator to deploy the compatible release.".into())
         });
         (
             hint,
@@ -774,6 +876,15 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
             None,
         )
     };
+    let unavailable = offer.is_none() && !updating && inputs.recovery().is_none();
+    let primary = if inputs.server_work == ServerWork::Idle
+        && !updating
+        && primary.as_ref().is_none_or(|b| b.action == Action::Check)
+    {
+        Some(button("Check Again", Action::Check, true))
+    } else {
+        primary
+    };
     let to = offer.map(|o| o.to);
     let mut buttons = vec![button("Later", Action::Later, false)];
     buttons.extend(primary);
@@ -781,7 +892,12 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
         footer: FooterState::Mismatch,
         popover: PopoverSpec {
             tone: Tone::Danger,
-            title: "Server needs an update".to_owned(),
+            title: if unavailable {
+                "Server compatibility issue"
+            } else {
+                "Server needs an update"
+            }
+            .to_owned(),
             rows: vec![server_row(
                 inputs,
                 to,
@@ -793,8 +909,11 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
                 },
             )],
             note: Some(format!(
-                "App {} needs a newer server to show its data.",
-                inputs.app_version
+                "Desktop requires API level {}. Server reports {}.",
+                super::Compatibility::desktop().api_level,
+                inputs
+                    .running
+                    .map_or_else(|| "an unknown level".into(), |r| r.api_level.to_string())
             )),
             buttons,
         },
@@ -912,6 +1031,9 @@ mod tests {
 
     fn base() -> Inputs {
         Inputs {
+            running: Some(super::super::Compatibility::desktop()),
+            target_app: Some(super::super::Compatibility::desktop()),
+            target_server: Some(super::super::Compatibility::desktop()),
             app_version: "0.2.0".to_owned(),
             app_error: None,
             server_check_error: None,
@@ -1091,6 +1213,55 @@ mod tests {
     }
 
     #[test]
+    fn only_a_verified_pair_can_upgrade_a_server_before_the_app() {
+        let mut i = base();
+        set_latest(&mut i, Some("0.3.0"), Some("0.2.1"));
+        i.server_status = Some(status(true, Some("0.2.1")));
+        i.target_app.as_mut().unwrap().api_level += 1;
+        assert!(i.app_block().is_some());
+        assert!(!i.can_pair());
+        assert_eq!(labels(&decide(&i).unwrap()), ["Later", "Update Server"]);
+        i.target_server = i.target_app;
+        assert!(i.can_pair());
+        let view = decide(&i).unwrap();
+        assert_eq!(labels(&view), ["Later", "Update Both"]);
+        assert!(view.popover.rows[0].action.is_none());
+        i.target_app = None;
+        assert!(!i.can_pair());
+        assert!(i.app_block().is_some());
+        i.target_server = None;
+        assert!(server_offer(&i).is_none());
+        assert_eq!(labels(&decide(&i).unwrap()), ["Later", "Check Again"]);
+    }
+
+    #[test]
+    fn gate_rejects_insufficient_unknown_and_wrong_staged_releases() {
+        let mut i = base();
+        i.server_behind = true;
+        set_latest(&mut i, None, Some("0.3.0"));
+        i.server_status = Some(status(true, Some("0.2.1")));
+        assert!(server_offer(&i).is_none());
+        i.server_status = Some(status(true, None));
+        for target in [
+            None,
+            Some(super::super::Compatibility {
+                api_level: 1,
+                ..super::super::Compatibility::desktop()
+            }),
+            Some(super::super::Compatibility {
+                min_client_api_version: 4,
+                api_version: 4,
+                ..super::super::Compatibility::desktop()
+            }),
+        ] {
+            i.target_server = target;
+            let v = decide(&i).unwrap();
+            assert_eq!(v.popover.title, "Server compatibility issue");
+            assert_eq!(labels(&v), ["Later", "Check Again"]);
+        }
+    }
+
+    #[test]
     fn managed_server_downloads_before_installing() {
         let mut i = base();
         set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
@@ -1179,6 +1350,7 @@ mod tests {
     #[test]
     fn a_single_managed_server_update_has_one_primary_button() {
         let mut i = base();
+        set_latest(&mut i, None, Some("0.2.1"));
         i.server_status = Some(status(true, Some("0.2.1")));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "Server 0.2.1 is ready");
@@ -1220,6 +1392,7 @@ mod tests {
     #[test]
     fn a_failed_server_update_offers_retry() {
         let mut i = base();
+        set_latest(&mut i, None, Some("0.2.1"));
         let mut s = status(true, Some("0.2.1"));
         s.failure = Some(UpdateFailureReceipt {
             version: "0.2.1".to_owned(),
@@ -1271,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_needs_a_newer_app_blocks_with_one_action() {
+    fn failed_handshake_cannot_authorize_an_app_install() {
         let mut i = base();
         i.compat = Some(CompatIssue::ServerNeedsNewerApp);
         i.server_status = None;
@@ -1283,7 +1456,7 @@ mod tests {
         assert_eq!(view.popover.rows.len(), 1);
         assert_eq!(view.popover.rows[0].part, Part::App);
         assert_eq!(view.popover.rows[0].to.as_deref(), Some("0.3.0"));
-        assert_eq!(labels(&view), ["Later", "Update App"]);
+        assert_eq!(labels(&view), ["Later"]);
     }
 
     #[test]
@@ -1317,22 +1490,24 @@ mod tests {
         let view = decide(&i).unwrap();
         assert_eq!(
             view.popover.rows[0].hint.as_deref(),
-            Some("This page closes once the server runs the new release.")
+            Some("Ask the server administrator to deploy the compatible release.")
         );
-        assert_eq!(labels(&view), ["Later"]);
+        assert_eq!(labels(&view), ["Later", "Check Again"]);
 
-        // No release newer than the server yet: nothing to press but Later.
+        // A current server can still be incompatible.
         set_latest(&mut i, None, Some("0.2.0"));
         let view = decide(&i).unwrap();
-        assert_eq!(labels(&view), ["Later"]);
+        assert_eq!(labels(&view), ["Later", "Check Again"]);
         assert_eq!(
             view.popover.rows[0].hint.as_deref(),
-            Some("No server release has what this app needs yet.")
+            Some(
+                "The latest stable server does not meet this app’s requirements. Use a compatible Desktop build or ask the server administrator."
+            )
         );
 
         // The server inside the app updates with the app.
         i.placement = Some(ServerPlacement::AppBound);
-        assert_eq!(labels(&decide(&i).unwrap()), ["Later"]);
+        assert_eq!(labels(&decide(&i).unwrap()), ["Later", "Check Again"]);
     }
 
     #[test]
@@ -1514,12 +1689,12 @@ mod tests {
             Some(SOURCE_HINT)
         );
 
-        // The release lookup failed: what the server's own check downloaded still counts.
+        // An offline staged file has no verified compatibility metadata.
         let mut offline = base();
         offline.placement = Some(ServerPlacement::Source);
         offline.server_status = Some(status(false, Some("0.2.1")));
         offline.server_latest = None;
-        assert_eq!(server_offer(&offline).map(|o| o.to), Some("0.2.1".into()));
+        assert_eq!(server_offer(&offline), None);
 
         // Once the host runs the release it had downloaded, that file is no update: Up to date,
         // never "v0.2.1 → v0.2.1".
@@ -1554,7 +1729,7 @@ mod tests {
         // Behind the app: the gate says how, with no button that can't work.
         i.server_behind = true;
         let view = decide(&i).unwrap();
-        assert_eq!(labels(&view), ["Later"]);
+        assert_eq!(labels(&view), ["Later", "Check Again"]);
         assert_eq!(view.popover.rows[0].hint.as_deref(), Some(SOURCE_HINT));
     }
 }

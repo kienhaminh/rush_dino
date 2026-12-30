@@ -7,10 +7,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use super::ServerRelease;
 use semver::Version;
 use serde::Deserialize;
 
-pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Option<Version>, String>> + Send>>;
+pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Option<ServerRelease>, String>> + Send>>;
 
 /// Looks up the newest stable server version. Cloneable and cheap; the default asks GitHub.
 pub type ServerFetcher = Arc<dyn Fn() -> FetchFuture + Send + Sync>;
@@ -27,34 +28,38 @@ struct GhRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    // Older releases need no assets to be discoverable.
+    #[serde(default)]
+    assets: serde_json::Value,
 }
 
-pub(crate) fn latest_server(pages: &[Vec<u8>]) -> Result<Option<Version>, String> {
+pub(crate) fn latest_server(
+    pages: &[Vec<u8>],
+) -> Result<Option<(Version, serde_json::Value)>, String> {
     let mut releases = Vec::new();
     for page in pages {
         let entries: Vec<GhRelease> = serde_json::from_slice(page)
             .map_err(|e| format!("Could not read the release list: {e}"))?;
         releases.extend(entries);
     }
-    Ok(latest_server_from(&releases))
+    Ok(releases
+        .into_iter()
+        .filter(|release| !release.draft && !release.prerelease)
+        .filter_map(|release| Some((stable_server_version(&release.tag_name)?, release.assets)))
+        .max_by(|a, b| a.0.cmp_precedence(&b.0)))
 }
 
-fn latest_server_from(releases: &[GhRelease]) -> Option<Version> {
-    latest_server_from_tags(
-        releases
-            .iter()
-            .filter(|r| !r.draft && !r.prerelease)
-            .map(|r| r.tag_name.as_str()),
-    )
+fn stable_server_version(tag: &str) -> Option<Version> {
+    let version = Version::parse(tag.strip_prefix('v')?).ok()?;
+    version.pre.is_empty().then_some(version)
 }
 
 /// The newest stable server version among `tags`. `v1.2.3` is the server; a prerelease suffix,
 /// a `desktop-v*` tag or any other shape is ignored.
 pub fn latest_server_from_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Option<Version> {
     tags.into_iter()
-        .filter_map(|tag| Version::parse(tag.strip_prefix('v')?).ok())
-        .filter(|version| version.pre.is_empty())
-        .max()
+        .filter_map(stable_server_version)
+        .max_by(Version::cmp_precedence)
 }
 
 #[cfg(test)]
@@ -82,8 +87,10 @@ mod tests {
             {"tag_name":"desktop-v0.2.1","draft":false,"prerelease":false},
             {"tag_name":"v0.2.0"}
         ]"#;
-        let releases: Vec<GhRelease> = serde_json::from_str(json).unwrap();
-        assert_eq!(latest_server_from(&releases), Some(Version::new(0, 2, 0)));
+        assert_eq!(
+            latest_server(&[json.as_bytes().to_vec()]).unwrap(),
+            Some((Version::new(0, 2, 0), serde_json::Value::Null))
+        );
     }
 
     #[test]

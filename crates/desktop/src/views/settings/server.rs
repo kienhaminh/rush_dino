@@ -311,6 +311,7 @@ fn render_update_rows(
         _ if recovery.is_some() => (DotTone::Bad, "Update failed"),
         _ if offer.as_ref().is_some_and(|o| o.ready) => (DotTone::Live, "Update ready"),
         _ if offer.is_some() => (DotTone::Live, "Update available"),
+        _ if inputs.server_behind => (DotTone::Bad, "Server compatibility issue"),
         _ if problem.is_some() => (DotTone::Bad, "Status unavailable"),
         _ => (DotTone::Ok, "Up to date"),
     };

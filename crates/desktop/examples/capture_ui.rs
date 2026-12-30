@@ -4289,6 +4289,13 @@ fn next_app_version() -> semver::Version {
     v
 }
 
+fn compatible_desktop_fixture() -> rushdino_desktop::desktop_updates::DesktopRelease {
+    let mut release =
+        rushdino_desktop::desktop_updates::DesktopRelease::fixture(&next_app_version().to_string());
+    release.compatibility = Some(rushdino_desktop::updates::Compatibility::desktop());
+    release
+}
+
 /// Update state for the footer scenes: the server runs 0.1.3 (the base fixture), the app is
 /// current and so is every release, unless a scene says otherwise.
 fn updates_fixture(
@@ -4298,7 +4305,6 @@ fn updates_fixture(
     app_update: bool,
     open: bool,
 ) {
-    use rushdino_desktop::desktop_updates::DesktopRelease;
     let mut status = update_status_fixture();
     status.managed_service = managed;
     status.install_supported = managed;
@@ -4308,8 +4314,8 @@ fn updates_fixture(
         sha256: "00".repeat(32),
     });
     state.updates.server_status = Some(status);
-    state.updates.desktop_release =
-        app_update.then(|| DesktopRelease::fixture(&next_app_version().to_string()));
+    state.updates.desktop_release = app_update.then(compatible_desktop_fixture);
+    state.updates.server_compatibility = Some(rushdino_desktop::updates::Compatibility::desktop());
     state.updates.desktop_checked = true;
     state.updates.latest_server = Some(
         staged
@@ -4487,6 +4493,8 @@ fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
 }
 
 fn setup_settings_server_update_ready(state: &mut AppState) {
+    state.updates.server_compatibility = Some(rushdino_desktop::updates::Compatibility::desktop());
+    state.updates.latest_server = Some(semver::Version::new(0, 1, 4));
     // Two servers, so the Connection menu offers Move data.
     move_servers(state);
     state.hand_over = None;
@@ -4575,9 +4583,8 @@ fn setup_settings_server_update_source(state: &mut AppState) {
 
 /// The server inside the app: Update app.
 fn setup_settings_server_update_app_bound(state: &mut AppState) {
-    use rushdino_desktop::desktop_updates::DesktopRelease;
     setup_settings_server_update_unmanaged(state, None, false);
-    state.updates.desktop_release = Some(DesktopRelease::fixture(&next_app_version().to_string()));
+    state.updates.desktop_release = Some(compatible_desktop_fixture());
     state.updates.desktop_checked = true;
     state.updates.placement_override =
         Some(rushdino_desktop::updates::decide::ServerPlacement::AppBound);
@@ -6023,8 +6030,8 @@ fn apply_base_fixture(state: &mut AppState) {
         runtime_unavailable_error: None,
         service: Some("rushdino".to_owned()),
         server_name: Some("Studio Mac".to_owned()),
-        api_version: Some(2),
-        min_client_api_version: Some(2),
+        api_version: Some(rushdino_desktop::client::backend::DESKTOP_API_VERSION),
+        min_client_api_version: Some(rushdino_desktop::client::backend::DESKTOP_API_VERSION),
         api_level: Some(rushdino_desktop::client::backend::DESKTOP_API_LEVEL),
     };
     state.health = Some(health.clone());

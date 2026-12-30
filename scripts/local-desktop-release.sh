@@ -110,6 +110,11 @@ with tarfile.open(sys.argv[1], 'r:gz') as archive:
             raise SystemExit(f'Invalid packaged executable: {name}')
 PYARCHIVE
 fi
+# Always derive metadata from the merged tree, including retries with cached binaries.
+metadata=rushdino-compatibility.json
+python3 "$root/scripts/release_compatibility.py" "$tag" --source "$tmp/source" > "$tmp/$metadata"
+mv "$tmp/$metadata" "$cache/dist/$metadata"
+assets+=("$metadata")
 # The tag endpoint can return 404 for drafts. Search all release pages before
 # deciding to create anything, and use the release ID for subsequent reads.
 release_json="$tmp/release.json"

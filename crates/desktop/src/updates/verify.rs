@@ -8,6 +8,34 @@ use crate::client::ApiClient;
 use crate::client::backend::{check_server_compat, server_behind_app};
 use crate::models::{HealthResponse, UpdateStatusSnapshot};
 
+/// A manifest predicts compatibility. Only the authenticated live server proves it.
+pub(crate) async fn desktop(
+    api: &ApiClient,
+    target: super::Compatibility,
+    bundled: bool,
+) -> Result<(), String> {
+    if bundled {
+        return Ok(());
+    }
+    let (status, health) = tokio::try_join!(api.get_version_status(), api.health())
+        .map_err(|e| format!("Could not verify the connected server. {}", e.message))?;
+    if !health_matches(&health, &status)
+        || status.apply_requested
+        || status.hosted_update.is_some_and(|h| h.pending)
+    {
+        return Err(
+            "Server is changing or unavailable. Check again before updating Desktop.".into(),
+        );
+    }
+    if !super::Compatibility::running(&health).is_some_and(|s| s.supports(target)) {
+        return Err(format!(
+            "The running server does not support Desktop API {} level {}. Update the server first.",
+            target.api_version, target.api_level
+        ));
+    }
+    Ok(())
+}
+
 fn same_target(status: &UpdateStatusSnapshot, target: &str, old_id: Option<&str>) -> bool {
     if !crate::updates::decide::newer(target, &status.current_version) {
         return false;
@@ -234,6 +262,10 @@ mod tests {
             let url = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             let api = ApiClient::new(url, &"00".repeat(32)).unwrap();
+            let mut target = crate::updates::Compatibility::desktop();
+            assert_eq!(desktop(&api, target, false).await.is_ok(), compatible);
+            target.api_level += 1;
+            assert!(desktop(&api, target, false).await.is_err());
             let result = tokio::time::timeout(
                 Duration::from_secs(2),
                 wait_for_server(&api, "v0.10.0", None),

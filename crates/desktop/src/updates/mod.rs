@@ -23,6 +23,43 @@ use crate::desktop_updates::DesktopRelease;
 use crate::models::UpdateStatusSnapshot;
 use crate::models::chat::ServerHost;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Compatibility {
+    pub api_version: u32,
+    pub api_level: u32,
+    pub min_client_api_version: u32,
+}
+
+impl Compatibility {
+    pub fn desktop() -> Self {
+        use crate::client::backend::{DESKTOP_API_LEVEL, DESKTOP_API_VERSION};
+        Self {
+            api_version: DESKTOP_API_VERSION,
+            api_level: DESKTOP_API_LEVEL,
+            min_client_api_version: 1,
+        }
+    }
+
+    pub fn running(h: &crate::models::HealthResponse) -> Option<Self> {
+        Some(Self {
+            api_version: h.api_version?,
+            api_level: h.api_level?,
+            min_client_api_version: h.min_client_api_version?,
+        })
+    }
+
+    pub fn supports(self, app: Self) -> bool {
+        (self.min_client_api_version..=self.api_version).contains(&app.api_version)
+            && self.api_level >= app.api_level
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServerRelease {
+    pub version: semver::Version,
+    pub compatibility: Option<Compatibility>,
+}
+
 /// How often the status and the releases are looked up again while the app runs.
 pub const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
@@ -90,6 +127,7 @@ pub struct UpdatesState {
     pub server_host: Option<ServerHost>,
     /// The newest stable server release, once looked up (hosted servers, API mismatch).
     pub latest_server: Option<semver::Version>,
+    pub server_compatibility: Option<Compatibility>,
     /// The newer desktop release with an installable asset for this platform, if any. The one
     /// answer both the footer and Settings › App read.
     pub desktop_release: Option<DesktopRelease>,
@@ -178,6 +216,7 @@ impl Default for UpdatesState {
             server_status: None,
             server_host: None,
             latest_server: None,
+            server_compatibility: None,
             desktop_release: None,
             desktop_checked: false,
             desktop_checking: false,

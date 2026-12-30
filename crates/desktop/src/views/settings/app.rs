@@ -98,7 +98,10 @@ pub fn render_app_section(
     let appearance = state.appearance;
     let developer_mode = state.developer_mode;
     let avatar_error = state.operator_avatar_error.clone();
-    let feedback = state.updates.desktop_feedback();
+    let feedback = state
+        .updates
+        .desktop_feedback()
+        .or_else(|| state.update_inputs().app_block().map(|e| (e, true)));
 
     let app_for_appearance = view.app_state.clone();
     let appearance_row = settings_row(
@@ -222,7 +225,13 @@ fn render_version_row(
     let checking = updates.desktop_checking;
     let busy = checking || downloading || updates.work == crate::updates::ServerWork::Installing;
     let release = updates.desktop_release.is_some();
-    let failed = updates.desktop_feedback().is_some_and(|(_, error)| error);
+    let blocked = view
+        .app_state
+        .read(cx)
+        .update_inputs()
+        .app_block()
+        .is_some();
+    let failed = blocked || updates.desktop_feedback().is_some_and(|(_, error)| error);
     let checked = updates.desktop_checked;
     let newer = updates
         .desktop_release
@@ -263,7 +272,7 @@ fn render_version_row(
         actions.push(
             secondary_button("settings-desktop-update-install")
                 .label("Update Desktop App")
-                .disabled(busy)
+                .disabled(busy || blocked)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.update_app(cx));
                 })

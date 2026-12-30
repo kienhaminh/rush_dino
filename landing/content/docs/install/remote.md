@@ -57,7 +57,11 @@ Open **Check for Updates** from the app menu or open the updates panel to check 
 
 Checking does not download a server binary. On a managed service, choose **Download Update** to prepare a release, then **Update Now** to install it. The service can also download or install releases automatically according to its update settings.
 
-If Railway already installed the latest release, you can update Desktop separately. **Update Both** starts with the server. Desktop waits up to two minutes for the server to report the requested version or newer and pass compatibility checks before downloading the app. If verification fails, check the server before retrying.
+Desktop checks the server’s API version and level when connecting. **Server compatibility issue** means the app cannot safely show server data. Even identical version numbers can have different API levels. Choose **Check Again** after the administrator upgrades the server, or **Use Another Server** to switch.
+
+Each new Desktop and server release includes `rushdino-compatibility.json`. Desktop checks its digest and matches it to the release tag. If compatibility information is missing or invalid, Desktop blocks that update. An older release can still run if its live API meets the requirements.
+
+Desktop verifies the connected server before downloading the new app and again after you confirm installation. You can update Desktop separately if the server supports the new app. **Update Both** starts with the server. Desktop waits up to two minutes for the server to report the requested version or newer and pass compatibility checks before downloading the app. If verification fails, check the server before retrying.
 
 A failed check leaves the other component's verified update available. Use **Retry Check** to refresh an incomplete result. If a development build needs server features beyond the latest release, connect to a compatible server or use a matching Desktop build.
 
