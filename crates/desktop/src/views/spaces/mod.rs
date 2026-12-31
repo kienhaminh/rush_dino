@@ -385,7 +385,7 @@ impl SpacesView {
                 filter.label()
             }
         };
-        toolbar_button("spaces-file-filter", cx.rush_theme())
+        toolbar_button("spaces-file-filter")
             .child(menu_label(label(selected), cx.rush_theme()))
             .dropdown_menu(move |menu, _, _| {
                 filters
@@ -810,7 +810,6 @@ impl Render for SpacesView {
                 ]
                 .into_iter()
                 .flatten(),
-                &rush,
             ));
         let content = v_flex()
             .size_full()

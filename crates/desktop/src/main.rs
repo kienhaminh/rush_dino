@@ -105,8 +105,7 @@ fn main() {
             .open_window(options, move |window, cx| {
                 rushdino_desktop::vibrancy::enable(window, cx);
                 let shell = cx.new(|cx| RootShell::new(app_state.clone(), window, cx));
-                // `Root` paints the theme background; the shell paints every pixel itself, so
-                // the window frame can show the vibrancy behind it.
+                // `Root` paints the theme background; the shell paints every pixel itself.
                 cx.new(|cx| {
                     Root::new(shell, window, cx)
                         .bg(gpui::transparent_black())

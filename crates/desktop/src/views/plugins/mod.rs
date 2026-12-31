@@ -18,7 +18,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::plugins::{PluginRecord, PluginsLoad};
-use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
+use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -227,16 +227,11 @@ impl PluginsView {
                 .child(toolbar_search(&self.search, &rush))
                 .into_any_element()
         } else {
-            header_glass_button(
-                &self.app_state,
-                "plugins-search",
-                IconName::Search.into(),
-                "Search plugins",
-                move |window, cx| {
+            header_icon_button("plugins-search", KitIcon::Search, "Search plugins")
+                .on_click(move |_, window, cx| {
                     search_view.update(cx, |this, cx| this.open_search(window, cx));
-                },
-            )
-            .into_any_element()
+                })
+                .into_any_element()
         };
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)
@@ -509,17 +504,10 @@ impl PluginsView {
             .items_center()
             .justify_between()
             .child(toolbar_title(div()).text_color(rush.text).child("Plugin"))
-            .child(crate::theme::glass_button(
-                "plugins-inspector-close",
-                KitIcon::X,
-                "Close",
-                {
-                    let view = cx.weak_entity();
-                    move |_, cx| {
-                        let _ = view.update(cx, |this, cx| this.select(None, cx));
-                    }
-                },
-            ));
+            .child(
+                header_icon_button("plugins-inspector-close", KitIcon::X, "Close")
+                    .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
+            );
 
         let shadow = cx.rush_theme().shadow_float();
         v_flex()
@@ -530,9 +518,7 @@ impl PluginsView {
                 if floating {
                     this.bg(rush.raised).shadow(shadow)
                 } else {
-                    this.when(!rush.native_toolbar, |panel| panel.bg(rush.canvas))
-                        .border_l_1()
-                        .border_color(rush.hair)
+                    this.bg(rush.canvas).border_l_1().border_color(rush.hair)
                 }
             })
             .child(header)

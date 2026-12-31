@@ -53,21 +53,15 @@ impl GroupsView {
             .items_center()
             .justify_center()
             .child(
-                toolbar_face(stops_window_drag(h_flex().id("group-profile")), &rush)
+                toolbar_face(stops_window_drag(h_flex().id("group-profile")))
                     .flex_shrink_1()
                     .max_w_full()
                     .min_w_0()
                     .items_center()
-                    .pl(crate::theme::toolbar_padding(&rush) + px(1.0))
-                    .pr(px(14.0))
+                    .px(px(4.0))
                     .cursor_pointer()
                     .smooth()
-                    .hover_bg(if rush.native_toolbar {
-                        rush.fill
-                    } else {
-                        rush.raised
-                    })
-                    .hover_border(rush.border_strong)
+                    .hover_bg(rush.fill)
                     .active_bg(rush.selection)
                     .tooltip(|window, cx| {
                         gpui_component::tooltip::Tooltip::new("Group details").build(window, cx)

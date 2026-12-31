@@ -72,7 +72,7 @@ fn render_button(
     open: bool,
     cx: &App,
 ) -> AnyElement {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let tooltip = view.tooltip();
     let toggle = app_state.clone();
     let trigger = crate::theme::icon_button("sidebar-updates")

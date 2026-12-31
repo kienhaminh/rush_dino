@@ -1059,7 +1059,7 @@ impl Render for UsagePanel {
                     .gap_2()
                     .items_center()
                     .child(range_control)
-                    .child(crate::theme::toolbar_group([refresh], &rush)),
+                    .child(crate::theme::toolbar_group([refresh])),
             );
 
         // Without data the page is the failure: the shared notice with Try again. With older

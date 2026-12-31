@@ -2278,7 +2278,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rush = *cx.rush_theme();
         let page = rush;
-        if self.on_glass || crate::theme::glass_box::on_glass_box(window, cx) {
+        if self.on_glass {
             rush = rush.on_glass();
         }
         if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
@@ -2376,10 +2376,7 @@ impl Render for Composer {
                         .rounded(RADIUS_SHEET)
                         .p_1()
                         .shadow(rush.shadow_control())
-                        .when(
-                            !self.on_glass && !crate::theme::glass_box::on_glass_box(window, cx),
-                            |field| field.border_1(),
-                        )
+                        .when(!self.on_glass, |field| field.border_1())
                 } else if self.layout == ComposerLayout::OneRow {
                     crate::theme::capsule_field(field, &rush).p_1()
                 } else {

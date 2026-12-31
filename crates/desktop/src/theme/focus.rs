@@ -43,9 +43,9 @@ pub fn checkbox(id: impl Into<ElementId>) -> Checkbox {
     Checkbox::new(id).small().type_size(TYPE_SECONDARY)
 }
 
-const SWITCH_WIDTH: Pixels = px(40.0);
+const SWITCH_WIDTH: Pixels = px(30.0);
 const SWITCH_HEIGHT: Pixels = px(18.0);
-const SWITCH_THUMB: Pixels = px(24.0);
+const SWITCH_THUMB: Pixels = px(14.0);
 const SWITCH_INSET: Pixels = px(2.0);
 
 /// An on/off switch, the one size and colour. See [`toggle`].
@@ -62,7 +62,7 @@ pub struct Toggle {
 
 type ChangeHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// The switch every setting uses, long and with a wide thumb as macOS draws it. Name it with
+/// The switch every setting uses, small, with a round thumb. Name it with
 /// [`Toggle::accessibility_label`] when no text beside it does.
 pub fn toggle(id: impl Into<ElementId>, rush: &RushTheme) -> Toggle {
     Toggle {
@@ -212,7 +212,7 @@ mod tests {
             SWITCH_INSET + travel + SWITCH_THUMB + SWITCH_INSET,
             SWITCH_WIDTH
         );
-        assert!(SWITCH_THUMB > SWITCH_HEIGHT - SWITCH_INSET * 2.0);
+        assert_eq!(SWITCH_THUMB, SWITCH_HEIGHT - SWITCH_INSET * 2.0, "round");
     }
 
     // Failure cases: a press moves focus onto a row or a switch (the next key then outlines it),

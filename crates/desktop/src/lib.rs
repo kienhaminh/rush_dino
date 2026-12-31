@@ -19,8 +19,6 @@ pub mod operator_avatar;
 pub mod shell;
 pub mod state;
 pub mod theme;
-#[cfg(target_os = "macos")]
-mod toolbar_glass;
 pub mod updates;
 pub mod vibrancy;
 pub mod views;

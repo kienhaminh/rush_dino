@@ -1211,7 +1211,7 @@ impl ChannelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let state_menu = crate::theme::toolbar_button("channel-state", rush)
+        let state_menu = crate::theme::toolbar_button("channel-state")
             .disabled(self.saving)
             .child(crate::theme::menu_label(
                 h_flex()

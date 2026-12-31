@@ -585,7 +585,7 @@ impl FilePage {
     }
 
     /// Undo, redo and Export, in the page's header.
-    pub(super) fn song_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+    pub(super) fn song_actions(&self, cx: &mut Context<Self>) -> KindActions {
         let Some(song) = self.song.song.as_ref() else {
             return KindActions::default();
         };
@@ -600,7 +600,7 @@ impl FilePage {
                 .on_click(cx.listener(|this, _, _, cx| this.undo_song_edit(true, cx)))
                 .into_any_element(),
         ];
-        let export = toolbar_button("song-export", &rush)
+        let export = toolbar_button("song-export")
             .label("Export WAV")
             .loading(exporting)
             .disabled(exporting || song.total_bars() == 0)

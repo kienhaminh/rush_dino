@@ -109,7 +109,7 @@ fn render_header(
         .into_iter()
         .map(|part| div().child(part).into_any_element())
         .collect();
-    let menu = crate::theme::toolbar_button("brain-filter", &rush)
+    let menu = crate::theme::toolbar_button("brain-filter")
         .child(
             h_flex()
                 .gap_2p5()
@@ -195,7 +195,7 @@ fn render_header(
                 )
         });
 
-    let history_button = crate::theme::toolbar_button("brain-history", &rush)
+    let history_button = crate::theme::toolbar_button("brain-history")
         .label("History")
         .selected(view.history)
         .on_click(cx.listener(|this, _, _, cx| {
@@ -236,7 +236,7 @@ fn scope_picker(
     let current_label = current.map_or_else(|| "All".to_owned(), |s| s.label.clone());
     let current_key = view.filter.scope.clone();
     let brain = cx.entity();
-    let button = crate::theme::toolbar_button("brain-scope", &rush)
+    let button = crate::theme::toolbar_button("brain-scope")
         .child(
             h_flex()
                 .gap_1p5()

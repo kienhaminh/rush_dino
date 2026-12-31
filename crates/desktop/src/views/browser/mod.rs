@@ -29,9 +29,9 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
-    ActiveRushTheme as _, DotTone, ICON_SM, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, DotTone, ICON_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     action_icon, floating_surface, ghost_button, primary_button, status_dot, toolbar_group,
-    toolbar_search_with,
+    toolbar_search,
 };
 
 mod dispatch;
@@ -976,9 +976,9 @@ impl BrowserPane {
             let vp_btn = header_icon_button("browser-viewport", KitIcon::Monitor, viewport.label())
                 .dropdown_menu(move |menu: Menu, _, _| build_viewport_menu(menu))
                 .into_any_element();
-            toolbar_group([comment_btn, vp_btn, more_btn], &rush)
+            toolbar_group([comment_btn, vp_btn, more_btn])
         } else {
-            toolbar_group([comment_btn, more_btn], &rush)
+            toolbar_group([comment_btn, more_btn])
         };
 
         window_drag(h_flex().id("browser-header"))
@@ -988,90 +988,85 @@ impl BrowserPane {
             .px(crate::shell::HEADER_EDGE_INSET)
             .gap_2()
             .items_center()
-            .child(toolbar_group(
-                [
-                    header_icon_button("browser-back", KitIcon::ArrowLeft, "Back")
-                        .disabled(!can_back)
-                        .on_click(cx.listener(|this, _, _, _| {
-                            #[cfg(target_os = "macos")]
-                            if let Some(tab) =
-                                this.tabs.get(this.active_tab).and_then(|t| t.tab.as_ref())
-                            {
-                                tab.go_back();
-                            }
-                            #[cfg(not(target_os = "macos"))]
-                            let _ = this;
-                        })),
-                    header_icon_button("browser-forward", KitIcon::ArrowRight, "Forward")
-                        .disabled(!can_fwd)
-                        .on_click(cx.listener(|this, _, _, _| {
-                            #[cfg(target_os = "macos")]
-                            if let Some(tab) =
-                                this.tabs.get(this.active_tab).and_then(|t| t.tab.as_ref())
-                            {
-                                tab.go_forward();
-                            }
-                            #[cfg(not(target_os = "macos"))]
-                            let _ = this;
-                        })),
-                ],
-                &rush,
-            ))
-            .child(div().flex_1().min_w_0().child(toolbar_search_with(
-                &self.url_input,
-                &rush,
-                |input| {
-                    input.cleanable(false).w_full().suffix(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .when(error_count > 0 && wide_header, |row| {
-                                row.child(status_dot(DotTone::Bad, &rush)).child(
-                                    div()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_muted)
-                                        .child(if error_count == 1 {
-                                            "1 error".to_owned()
-                                        } else {
-                                            format!("{error_count} errors")
-                                        }),
-                                )
-                            })
-                            .when(error_count > 0 && !wide_header, |row| {
-                                row.child(status_dot(DotTone::Bad, &rush))
-                            })
-                            .child(reload_suffix),
-                    )
-                },
-            )))
-            .child(tools_group)
-            .child(toolbar_group(
-                [
-                    header_icon_button(
-                        "browser-expand",
-                        if expanded {
-                            KitIcon::PanelLeft
-                        } else {
-                            KitIcon::Maximize
-                        },
-                        if expanded {
-                            "Split view"
-                        } else {
-                            "Expand browser"
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |s, cx| s.set_browser_expanded(!expanded, cx));
+            .child(toolbar_group([
+                header_icon_button("browser-back", KitIcon::ArrowLeft, "Back")
+                    .disabled(!can_back)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        #[cfg(target_os = "macos")]
+                        if let Some(tab) =
+                            this.tabs.get(this.active_tab).and_then(|t| t.tab.as_ref())
+                        {
+                            tab.go_back();
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = this;
                     })),
-                    header_icon_button("browser-close", KitIcon::X, "Close browser").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.app_state.update(cx, |s, cx| s.close_browser(cx));
-                        }),
-                    ),
-                ],
-                &rush,
-            ))
+                header_icon_button("browser-forward", KitIcon::ArrowRight, "Forward")
+                    .disabled(!can_fwd)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        #[cfg(target_os = "macos")]
+                        if let Some(tab) =
+                            this.tabs.get(this.active_tab).and_then(|t| t.tab.as_ref())
+                        {
+                            tab.go_forward();
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = this;
+                    })),
+            ]))
+            .child(
+                div().flex_1().min_w_0().child(
+                    toolbar_search(&self.url_input, &rush)
+                        .cleanable(false)
+                        .w_full()
+                        .suffix(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .when(error_count > 0 && wide_header, |row| {
+                                    row.child(status_dot(DotTone::Bad, &rush)).child(
+                                        div()
+                                            .type_size(TYPE_MICRO)
+                                            .text_color(rush.text_muted)
+                                            .child(if error_count == 1 {
+                                                "1 error".to_owned()
+                                            } else {
+                                                format!("{error_count} errors")
+                                            }),
+                                    )
+                                })
+                                .when(error_count > 0 && !wide_header, |row| {
+                                    row.child(status_dot(DotTone::Bad, &rush))
+                                })
+                                .child(reload_suffix),
+                        ),
+                ),
+            )
+            .child(tools_group)
+            .child(toolbar_group([
+                header_icon_button(
+                    "browser-expand",
+                    if expanded {
+                        KitIcon::PanelLeft
+                    } else {
+                        KitIcon::Maximize
+                    },
+                    if expanded {
+                        "Split view"
+                    } else {
+                        "Expand browser"
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_state
+                        .update(cx, |s, cx| s.set_browser_expanded(!expanded, cx));
+                })),
+                header_icon_button("browser-close", KitIcon::X, "Close browser").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.app_state.update(cx, |s, cx| s.close_browser(cx));
+                    }),
+                ),
+            ]))
             .into_any_element()
     }
 
@@ -1085,9 +1080,8 @@ impl BrowserPane {
                 .pb_2()
                 .flex_shrink_0()
                 .child(
-                    crate::theme::toolbar_face(h_flex(), &rush)
+                    crate::theme::toolbar_face(h_flex())
                         .w_full()
-                        .p(crate::theme::toolbar_padding(&rush))
                         .gap_1()
                         .items_center()
                         .children(self.tabs.iter().enumerate().map(|(i, tab)| {
@@ -1099,10 +1093,10 @@ impl BrowserPane {
                                 .min_w_0()
                                 .px_2()
                                 .gap_1()
-                                .rounded(RADIUS_PILL)
+                                .rounded(RADIUS_MD)
                                 .items_center()
                                 .cursor_pointer()
-                                .when(active, |el| el.bg(rush.selection))
+                                .when(active, |el| el.bg(rush.fill))
                                 .when(!active, |el| el.hover(|s| s.bg(rush.fill)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.active_tab = i;
@@ -1500,7 +1494,7 @@ impl Render for BrowserPane {
         v_flex()
             .id("browser-pane")
             .size_full()
-            .when(!rush.native_toolbar, |area| area.bg(rush.canvas))
+            .bg(rush.canvas)
             .child(self.render_header(rush, cx))
             .children(self.render_tab_bar(rush, cx))
             .child(

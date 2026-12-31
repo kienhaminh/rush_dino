@@ -133,7 +133,7 @@ fn assert_theme_contrast(t: &RushTheme, worst: Hsla, color_floor: f64) {
 fn radius_and_typography_scales_are_strictly_ordered() {
     // One control corner and three container corners, nothing between them.
     let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_SHEET, RADIUS_PILL];
-    assert_eq!(radii[..4], [px(6.0), px(10.0), px(14.0), px(20.0)]);
+    assert_eq!(radii[..4], [px(6.0), px(8.0), px(12.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -277,8 +277,8 @@ fn a_field_is_as_tall_and_as_round_as_the_buttons_beside_it() {
     assert_eq!(style.padding.left, Some(px(10.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_PILL));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_PILL));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 
     // The button beside it, in a dialog footer or a toolbar alike, is as tall.
@@ -364,7 +364,6 @@ fn multiline_field_aligns_with_single_line_text_and_keeps_its_height() {
     assert_eq!(style.padding.bottom, style.padding.top);
     assert_eq!(height_of(style), None);
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
-    assert_eq!(RADIUS_LG * 2.0, CONTROL_HEIGHT);
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
@@ -382,7 +381,7 @@ fn floating_surface_is_lg_raised_with_shadow_float() {
         for (mut shaped, corner) in [
             (sheet_surface(gpui::div(), &rush), RADIUS_SHEET),
             (dialog_surface(gpui::div(), &rush), RADIUS_SHEET),
-            (capsule_surface(gpui::div(), &rush), RADIUS_PILL),
+            (capsule_surface(gpui::div(), &rush), RADIUS_LG),
         ] {
             assert_eq!(px_of(shaped.style().corner_radii.top_left), Some(corner));
         }
@@ -1077,17 +1076,6 @@ fn a_dialog_stands_out_from_the_page_it_dims() {
         assert!(dimmed < relative_luminance(rush.raised));
         // The page stays there to come back to.
         assert!(rush.scrim().a < 0.6);
-    }
-}
-
-#[test]
-fn a_portraits_light_stays_a_hint_of_its_colour() {
-    for rush in [RushTheme::light(), RushTheme::dark()] {
-        let light = rush.aura(rush.accent);
-        assert!(light.iter().all(|shadow| shadow.color.a <= 0.25));
-        // No edge: every layer is blurred far wider than it is offset.
-        assert!(light.iter().all(|shadow| shadow.offset.y == px(0.0)));
-        assert!(light.iter().all(|shadow| shadow.blur_radius >= px(40.0)));
     }
 }
 

@@ -185,11 +185,7 @@ fn heading(label: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
 }
 
 /// An SVG or a bitmap, as large as an icon. A template takes the color of the text beside it.
-pub(in crate::theme) fn picture(
-    bytes: &[u8],
-    side: Pixels,
-    template: bool,
-) -> Option<Retained<NSImage>> {
+fn picture(bytes: &[u8], side: Pixels, template: bool) -> Option<Retained<NSImage>> {
     let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
     let side = f64::from(side);
     image.setSize(NSSize::new(side, side));

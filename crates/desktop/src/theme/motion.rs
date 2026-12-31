@@ -567,15 +567,9 @@ pub struct ThemeButton {
     /// What it says, for who cannot see it, unless it was given a name of its own.
     words: Option<SharedString>,
     named: bool,
-    toolbar: bool,
 }
 
 impl ThemeButton {
-    pub(super) fn on_toolbar(mut self) -> Self {
-        self.toolbar = true;
-        self
-    }
-
     fn styled(
         id: impl Into<ElementId>,
         kind: ThemeButtonKind,
@@ -594,7 +588,6 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
-            toolbar: false,
         }
     }
 
@@ -697,12 +690,6 @@ impl ThemeButton {
 
     pub fn toggled(mut self, toggled: bool) -> Self {
         self.button = self.button.toggled(toggled);
-        self
-    }
-
-    /// The keyboard finds the button under this handle, not one of its own.
-    pub(super) fn track_focus(mut self, keys: &gpui::FocusHandle) -> Self {
-        self.button = self.button.track_focus(keys);
         self
     }
 
@@ -962,38 +949,8 @@ fn resolve_triples(
 }
 
 impl RenderOnce for ThemeButton {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rush = *super::RushTheme::global(cx);
-        if !self.toolbar || !rush.native_toolbar || window.is_fullscreen() {
-            return self.render_button(window, cx).into_any_element();
-        }
-        let primary = matches!(self.kind, ThemeButtonKind::Primary);
-        let clear = gpui::transparent_black();
-        use gpui_component::ActiveTheme as _;
-        let fg = if primary {
-            cx.theme().button_primary_foreground
-        } else {
-            rush.text
-        };
-        self.kind = ThemeButtonKind::CustomSmooth {
-            rest_bg: clear,
-            hover_bg: rush.fill,
-            active_bg: rush.selection,
-            fg,
-            border: clear,
-        };
-        self.button.style().box_shadow = None;
-        self.button = self.button.bg(clear).border_color(clear).text_color(fg);
-        div()
-            .relative()
-            .flex_shrink_0()
-            .child(super::toolbar::material(
-                self.id.clone(),
-                rush.is_dark,
-                primary.then_some(rush.accent),
-            ))
-            .child(self.render_button(window, cx))
-            .into_any_element()
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.render_button(window, cx)
     }
 }
 

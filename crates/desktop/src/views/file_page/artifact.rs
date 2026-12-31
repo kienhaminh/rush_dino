@@ -11,7 +11,7 @@ use crate::{
     app_menu::{CloseWindow, Minimize, Zoom},
     models::spaces::{canonical_space_id, file_name, space_relative_path},
     state::{AppState, NavSection},
-    theme::{ActiveRushTheme as _, toolbar_page},
+    theme::ActiveRushTheme as _,
     views::chat::ChatView,
 };
 
@@ -188,7 +188,9 @@ struct ArtifactWindow {
 impl Render for ArtifactWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        toolbar_page(v_flex().size_full().bg(rush.canvas), &rush)
+        v_flex()
+            .size_full()
+            .bg(rush.canvas)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
                 this.page
                     .update(cx, |page, cx| page.leave(Leave::Window, window, cx))

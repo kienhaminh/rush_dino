@@ -24,9 +24,8 @@ use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, CONTROL_HEIGHT, POPOVER_TRAVEL, RADIUS_PILL, RushTheme,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, portrait_aura, reveal_share,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, reveal_share,
 };
-use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
     MessageBubble, message_menu, part_actions, segment_message_bubbles, widget_actions,
 };
@@ -1295,7 +1294,7 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        if rush.native_toolbar || view.is_thread() {
+        if view.is_thread() {
             padding
         } else {
             WINDOW_HEADER_HEIGHT + padding
@@ -1769,17 +1768,12 @@ pub fn render_transcript_area(
     let md_style = view.markdown_style(&rush);
     let view_entity = cx.entity();
 
-    // A native toolbar is below the Metal view. Keep scrolling text out of its bounds.
     let transcript = v_flex()
         .size_full()
-        .when(rush.native_toolbar && !view.is_thread(), |page| {
-            page.pt(WINDOW_HEADER_HEIGHT)
-        })
         .relative()
         .child(
             div()
                 .id("chat-transcript-scroll")
-                .when(rush.native_toolbar, |scroll| scroll.overflow_hidden())
                 .flex_1()
                 .min_h_0()
                 .w_full()
@@ -1882,16 +1876,15 @@ pub fn render_transcript_area(
                     )
                 }),
         )
-        // The bot pill floats over the transcript (mock `.who`), so messages scroll under it
-        // instead of being cut at a fixed header edge. A short `canvas` fade behind it softens
-        // what scrolls under (GPUI has no backdrop blur).
+        // The bot's name stands bare over the transcript: messages fade out just below the header
+        // row instead of being cut at an edge, and never run behind the name.
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .when(!rush.native_toolbar && !view.is_thread(), |row| {
+                .when(!view.is_thread(), |row| {
                     row.child(
                         div()
                             .absolute()
@@ -1904,7 +1897,10 @@ pub fn render_transcript_area(
                                 // Floating chat header fade exception.
                                 gpui::linear_gradient(
                                     180.0,
-                                    gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
+                                    gpui::linear_color_stop(
+                                        rush.canvas,
+                                        WINDOW_HEADER_HEIGHT / HEADER_FADE_HEIGHT,
+                                    ),
                                     gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
                                 )
                             }),
@@ -1919,7 +1915,7 @@ pub fn render_transcript_area(
 /// Height of the fade behind the floating header: the header row plus a short tail.
 const HEADER_FADE_HEIGHT: Pixels = px(68.0);
 
-/// The bot pill toggles the inspector.
+/// The bot's name toggles the inspector.
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_header(
     view: &ChatView,
@@ -1935,7 +1931,6 @@ fn render_transcript_header(
     if view.is_thread() {
         return div().into_any_element();
     }
-    let accent = bot_accent(agent, bot_id, rush.is_dark);
 
     // Window header row: blank area drags the window; the pill sits on the traffic lights'
     // centre line.
@@ -2016,24 +2011,17 @@ fn render_transcript_header(
                         )
                     })
             });
-            crate::theme::toolbar_face(
-                crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
-                &rush,
-            )
+            crate::theme::toolbar_face(crate::shell::stops_window_drag(
+                h_flex().id("chat-header-bot"),
+            ))
             .flex_shrink_1()
             .max_w_full()
             .min_w_0()
             .items_center()
-            .pl(crate::theme::toolbar_padding(&rush))
-            .pr(px(14.0))
+            .px(px(4.0))
             .cursor_pointer()
             .smooth()
-            .hover_bg(if rush.native_toolbar {
-                rush.fill
-            } else {
-                rush.raised
-            })
-            .hover_border(accent.fill.opacity(0.45))
+            .hover_bg(rush.fill)
             .active_bg(rush.selection)
             .on_click(on_click)
             .child(avatar_el)
@@ -2132,12 +2120,7 @@ fn render_empty_state(
                 .justify_center()
                 .px(padding)
                 .gap_4()
-                .child(portrait_aura(
-                    super::avatar::render_bot_avatar(agent, &bot.id, 104., cx),
-                    px(104.),
-                    bot_accent(agent, &bot.id, rush.is_dark).fill,
-                    &rush,
-                ))
+                .child(super::avatar::render_bot_avatar(agent, &bot.id, 72., cx))
                 .child(
                     v_flex()
                         .max_w(px(360.))

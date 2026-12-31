@@ -25,7 +25,7 @@ use crate::views::{
     SettingsView, SpacesView,
 };
 
-/// Root GPUI window shell: the frame (glass, or `chrome`) holding the app sidebar, which runs to
+/// Root GPUI window shell: the `chrome` frame holding the app sidebar, which runs to
 /// the window's edges with the traffic lights in its header row, and the flush `canvas` work
 /// area. With the app sidebar hidden the page fills the window edge to edge, and the "Show
 /// sidebar" button sits beside the lights on the page's own header row.
@@ -398,7 +398,7 @@ impl Render for RootShell {
             && !gated
             && !covered
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
-        .then(|| notch::show_sidebar_notch(&self.app_state, window));
+        .then(|| notch::show_sidebar_notch(window));
         // The connection state owns this dialog. A successful connection, a
         // cancelled switch and navigation to Settings all dismiss it here.
         if show_connect != self.connect_view.is_some() {
@@ -507,7 +507,7 @@ impl Render for RootShell {
             active_view
         };
 
-        let page = crate::theme::toolbar_page(v_flex().flex_1().min_w_0().h_full(), &rush);
+        let page = v_flex().flex_1().min_w_0().h_full().bg(rush.canvas);
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
@@ -559,9 +559,8 @@ impl Render for RootShell {
                     this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
                 }))
             })
-            // The one layer of the frame: the app sidebar shows it through, so a tint over the
-            // desktop is never stacked twice, and glass stays bare.
-            .bg(rush.chrome_frame())
+            // The one layer of the frame: the app sidebar shows it through.
+            .bg(rush.chrome)
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .font_weight(UI_BODY_WEIGHT)

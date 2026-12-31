@@ -433,10 +433,10 @@ pub(super) fn capture(
 }
 
 /// The page header's buttons, from the window's right edge.
-const TEAM: f32 = 65.0;
-const PROPERTIES: f32 = 95.0;
-const REDO: f32 = 169.0;
-const UNDO: f32 = 199.0;
+const TEAM: f32 = 56.0;
+const PROPERTIES: f32 = 86.0;
+const REDO: f32 = 152.0;
+const UNDO: f32 = 182.0;
 /// The middle of the header row.
 const HEADER: f32 = 26.0;
 /// The dock's tools, from the middle of the board.

@@ -351,7 +351,7 @@ impl RosterRow {
 
 /// The whole Bots section: it fills the height it is given, and only the list scrolls.
 pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) -> AnyElement {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let scroll = window.use_keyed_state("roster-scroll", cx, |_, _| VirtualListScrollHandle::new());
     let scroll = scroll.read(cx).clone();
     let app_state = view.app_state().read(cx);

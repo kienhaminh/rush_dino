@@ -156,71 +156,61 @@ impl FilePage {
                     .items_center()
                     .gap_2()
                     .child(section_heading(div()).child("Timeline"))
-                    .child(crate::theme::toolbar_group(
-                        [
-                            self.edit_button("split-video", "Split", Edit::Split { at }, cx)
-                                .disabled(!can_split)
-                                .tooltip("Split at playhead  ⌘B"),
-                            action_icon("video-left", KitIcon::ArrowLeft, "Move clip earlier")
-                                .disabled(index == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.edit_video(
-                                        Edit::Move {
-                                            from: index,
-                                            to: index.saturating_sub(1),
-                                        },
-                                        cx,
-                                    )
-                                })),
-                            action_icon("video-right", KitIcon::ArrowRight, "Move clip later")
-                                .disabled(index + 1 >= p.clips.len())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.edit_video(
-                                        Edit::Move {
-                                            from: index,
-                                            to: index + 1,
-                                        },
-                                        cx,
-                                    )
-                                })),
-                            action_icon(
-                                "video-remove",
-                                KitIcon::Trash,
-                                "Remove clip and close gap",
-                            )
+                    .child(crate::theme::toolbar_group([
+                        self.edit_button("split-video", "Split", Edit::Split { at }, cx)
+                            .disabled(!can_split)
+                            .tooltip("Split at playhead  ⌘B"),
+                        action_icon("video-left", KitIcon::ArrowLeft, "Move clip earlier")
+                            .disabled(index == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(
+                                    Edit::Move {
+                                        from: index,
+                                        to: index.saturating_sub(1),
+                                    },
+                                    cx,
+                                )
+                            })),
+                        action_icon("video-right", KitIcon::ArrowRight, "Move clip later")
+                            .disabled(index + 1 >= p.clips.len())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(
+                                    Edit::Move {
+                                        from: index,
+                                        to: index + 1,
+                                    },
+                                    cx,
+                                )
+                            })),
+                        action_icon("video-remove", KitIcon::Trash, "Remove clip and close gap")
                             .disabled(selected.is_none())
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.edit_video(Edit::Remove { index }, cx),
-                            )),
-                        ],
-                        &rush,
-                    ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(Edit::Remove { index }, cx)
+                            })),
+                    ]))
                     .child(div().flex_1())
-                    .child(crate::theme::toolbar_group(
-                        [
-                            action_icon("video-zoom-out", KitIcon::Minus, "Zoom out")
-                                .disabled(zoom == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_zoom(zoom.saturating_sub(1), viewport, cx)
-                                })),
-                            ghost_button("video-zoom-fit")
-                                .label(if zoom == 0 {
-                                    "Fit".to_owned()
-                                } else {
-                                    format!("{}×", 1 << zoom)
-                                })
-                                .tooltip("Fit timeline")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_zoom(0, viewport, cx)
-                                })),
-                            action_icon("video-zoom-in", KitIcon::Plus, "Zoom in")
-                                .disabled(zoom >= 4 || total == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_zoom((zoom + 1).min(4), viewport, cx)
-                                })),
-                        ],
-                        &rush,
-                    ))
+                    .child(crate::theme::toolbar_group([
+                        action_icon("video-zoom-out", KitIcon::Minus, "Zoom out")
+                            .disabled(zoom == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_zoom(zoom.saturating_sub(1), viewport, cx)
+                            })),
+                        ghost_button("video-zoom-fit")
+                            .label(if zoom == 0 {
+                                "Fit".to_owned()
+                            } else {
+                                format!("{}×", 1 << zoom)
+                            })
+                            .tooltip("Fit timeline")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.set_zoom(0, viewport, cx)),
+                            ),
+                        action_icon("video-zoom-in", KitIcon::Plus, "Zoom in")
+                            .disabled(zoom >= 4 || total == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_zoom((zoom + 1).min(4), viewport, cx)
+                            })),
+                    ]))
                     .child(div().mx_1().w(px(1.)).h(px(16.)).bg(rush.hair))
                     .when_some(
                         crate::theme::meta_row(

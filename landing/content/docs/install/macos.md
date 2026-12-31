@@ -9,7 +9,7 @@ Download the latest `.dmg` from [Desktop releases](https://github.com/kienhaminh
 
 Open the `.dmg` and drag **RushDino** into **Applications**.
 
-On macOS 26 and later, page toolbars, browser tabs, and floating tools use Liquid Glass. This includes message actions, text formatting tools, and the controls over media previews. They switch to solid backgrounds in full screen or when you turn on **Reduce transparency** in Accessibility settings.
+On macOS 26 and later, menus, popovers and the menu bar panel use Liquid Glass. The app window is solid, so text stays easy to read over any desktop. Popovers switch to solid backgrounds in full screen or when you turn on **Reduce transparency** in Accessibility settings.
 
 ## Install and start the local server
 

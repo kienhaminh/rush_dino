@@ -591,7 +591,7 @@ fn kanban(app: &Entity<AppState>, tasks: &[Task], cx: &App) -> impl IntoElement 
                     .when(cards.len() > limit, |list| {
                         let app = app.clone();
                         list.child(
-                            toolbar_button(format!("board-more-{index}"), &rush)
+                            toolbar_button(format!("board-more-{index}"))
                                 .label("Show More")
                                 .on_click(move |_, _, cx| {
                                     app.update(cx, |state, cx| {
@@ -938,7 +938,7 @@ fn task_drawer(
         let conversation = origin.conversation_id.clone();
         let app = app.clone();
         header = header.child(
-            toolbar_button("board-chat", &rush)
+            toolbar_button("board-chat")
                 .label(if group { "Open Group" } else { "Open Chat" })
                 .on_click(move |_, _, cx| {
                     app.update(cx, |state, cx| {
@@ -958,17 +958,16 @@ fn task_drawer(
     }
 
     let close = app.clone();
-    header = header.child(theme::glass_button(
-        "board-close",
-        KitIcon::X,
-        "Close",
-        move |_, cx| {
-            close.update(cx, |state, cx| {
-                state.active_tasks_mut().selected = None;
-                cx.notify();
-            });
-        },
-    ));
+    header = header.child(
+        crate::shell::header_icon_button("board-close", KitIcon::X, "Close").on_click(
+            move |_, _, cx| {
+                close.update(cx, |state, cx| {
+                    state.active_tasks_mut().selected = None;
+                    cx.notify();
+                });
+            },
+        ),
+    );
     let group = same_request(tasks, task);
     v_flex()
         .size_full()
@@ -1053,7 +1052,7 @@ pub(crate) fn render_board(
     {
         let app = app.clone();
         header = header.child(
-            toolbar_button("board-cancelled", &rush)
+            toolbar_button("board-cancelled")
                 .label(if board.show_cancelled {
                     "Show Done"
                 } else {

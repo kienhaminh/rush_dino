@@ -314,41 +314,38 @@ impl FilePage {
                     .child(pitch.unwrap_or_else(|| section.to_owned())),
             )
             .when(selected.is_some(), |row| {
-                row.child(crate::theme::toolbar_group(
-                    [
-                        tool(
-                            "note-down",
-                            KitIcon::ArrowDown,
-                            "Lower by a semitone",
-                            |this, _, cx| this.transpose_note(-1, cx),
-                        ),
-                        tool(
-                            "note-up",
-                            KitIcon::ArrowUp,
-                            "Raise by a semitone",
-                            |this, _, cx| this.transpose_note(1, cx),
-                        ),
-                        tool(
-                            "note-shorter",
-                            KitIcon::ArrowLeft,
-                            "Shorten",
-                            |this, by, cx| this.resize_note(-by, cx),
-                        ),
-                        tool(
-                            "note-longer",
-                            KitIcon::ArrowRight,
-                            "Lengthen",
-                            |this, by, cx| this.resize_note(by, cx),
-                        ),
-                        tool(
-                            "note-delete",
-                            KitIcon::Trash,
-                            "Delete note  ⌫",
-                            |this, _, cx| this.delete_note(cx),
-                        ),
-                    ],
-                    &rush,
-                ))
+                row.child(crate::theme::toolbar_group([
+                    tool(
+                        "note-down",
+                        KitIcon::ArrowDown,
+                        "Lower by a semitone",
+                        |this, _, cx| this.transpose_note(-1, cx),
+                    ),
+                    tool(
+                        "note-up",
+                        KitIcon::ArrowUp,
+                        "Raise by a semitone",
+                        |this, _, cx| this.transpose_note(1, cx),
+                    ),
+                    tool(
+                        "note-shorter",
+                        KitIcon::ArrowLeft,
+                        "Shorten",
+                        |this, by, cx| this.resize_note(-by, cx),
+                    ),
+                    tool(
+                        "note-longer",
+                        KitIcon::ArrowRight,
+                        "Lengthen",
+                        |this, by, cx| this.resize_note(by, cx),
+                    ),
+                    tool(
+                        "note-delete",
+                        KitIcon::Trash,
+                        "Delete note  ⌫",
+                        |this, _, cx| this.delete_note(cx),
+                    ),
+                ]))
             })
             .child(div().flex_1())
             .child(

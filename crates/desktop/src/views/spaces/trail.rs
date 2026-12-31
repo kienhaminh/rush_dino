@@ -113,7 +113,7 @@ pub(crate) fn trail(
         }
         row = row.child(step);
     }
-    crate::theme::toolbar_navigation(row, rush)
+    row
 }
 
 #[cfg(test)]
