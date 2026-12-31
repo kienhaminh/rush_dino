@@ -58,38 +58,15 @@ pub async fn samples(
     pool: &SqlitePool,
     issue_id: &str,
 ) -> rushdino_common::Result<(Sample, Sample)> {
-    // A linked change with no usable version history must not silently fall back to an
-    // unexposed cohort. New guidance has an unexposed baseline; edits need the old wording.
-    let change = sqlx::query("SELECT i.change_id,c.operation,c.record_id,r.kind,v.version,v.text,old.text AS previous_text FROM dream_issues i LEFT JOIN dream_changes c ON c.id=i.change_id LEFT JOIN derived_records r ON r.id=c.record_id LEFT JOIN derived_record_versions v ON v.record_id=c.record_id AND v.change_id=c.id LEFT JOIN derived_record_versions old ON old.record_id=v.record_id AND old.version=v.version-1 WHERE i.id=?1")
-        .bind(issue_id).fetch_optional(pool).await?;
-    let mut guidance = None;
-    if let Some(row) = change {
-        let change_id: Option<String> = row.try_get("change_id")?;
-        if change_id.is_some() {
-            let kind: Option<String> = row.try_get("kind")?;
-            if kind.as_deref() != Some("guidance") {
-                return Ok(Default::default());
-            }
-            let operation: Option<String> = row.try_get("operation")?;
-            let subject: Option<String> = row.try_get("record_id")?;
-            let text: Option<String> = row.try_get("text")?;
-            let previous: Option<String> = row.try_get("previous_text")?;
-            let version: Option<i64> = row.try_get("version")?;
-            if let (Some(subject), Some(text), Some(version)) = (subject, text, version) {
-                let is_new = operation.as_deref() == Some("add") && version == 1;
-                if !is_new && previous.is_none() {
-                    return Ok(Default::default());
-                }
-                guidance = Some((
-                    subject,
-                    previous.map(|s| rushdino_common::digest::sha256_hex(s.as_bytes())),
-                    rushdino_common::digest::sha256_hex(text.as_bytes()),
-                    is_new,
-                ));
-            } else {
-                return Ok(Default::default());
-            }
-        }
+    // A linked change came from a retired memory store: which tasks saw it is no longer known,
+    // so it must not silently fall back to an unexposed cohort.
+    let linked: Option<bool> =
+        sqlx::query_scalar("SELECT change_id IS NOT NULL FROM dream_issues WHERE id=?1")
+            .bind(issue_id)
+            .fetch_optional(pool)
+            .await?;
+    if linked == Some(true) {
+        return Ok(Default::default());
     }
     let rows = sqlx::query("SELECT * FROM (SELECT i.detector,t.task_id,t.total_tokens,t.cost_micro_usd,t.duration_ms,t.feedback, \
         EXISTS(SELECT 1 FROM dream_task_signals s WHERE s.task_id=t.task_id AND s.detector=i.detector AND s.signature=i.signature) AS signal, \
@@ -98,12 +75,8 @@ pub async fn samples(
         FROM dream_issues i JOIN dream_tasks t ON t.agent_id=i.agent_id AND t.model=i.model AND t.cohort=i.cohort \
         WHERE i.id=?1 AND i.applied_at IS NOT NULL AND t.status IN ('completed','failed') AND t.model IS NOT NULL AND t.model != '' AND t.cohort IS NOT NULL AND t.cohort != '' \
         AND (julianday(t.ended_at)<julianday(i.applied_at) OR julianday(t.started_at)>julianday(i.applied_at)) \
-        AND (?2 IS NULL OR (CASE WHEN julianday(t.ended_at)<julianday(i.applied_at) THEN \
-          ((?5=1 AND NOT EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='guidance' AND e.subject=?2)) OR \
-           (?5=0 AND EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='guidance' AND e.subject=?2 AND e.version=?3) AND NOT EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='guidance' AND e.subject=?2 AND e.version<>?3))) \
-          ELSE (EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='guidance' AND e.subject=?2 AND e.version=?4) AND NOT EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='guidance' AND e.subject=?2 AND e.version<>?4)) END)) \
         ) WHERE rn<=20 ORDER BY side,rn")
-        .bind(issue_id).bind(guidance.as_ref().map(|g| &g.0)).bind(guidance.as_ref().and_then(|g| g.1.as_ref())).bind(guidance.as_ref().map(|g| &g.2)).bind(guidance.as_ref().is_some_and(|g| g.3)).fetch_all(pool).await?;
+        .bind(issue_id).fetch_all(pool).await?;
     let correction = rows
         .first()
         .is_some_and(|r| r.get::<&str, _>("detector") == "correction");

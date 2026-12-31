@@ -11,10 +11,10 @@ Dreaming tidies existing [Memory](memory.md) on the server. Bots can save a pref
 - An explicit deadline stops recall immediately. The next cleanup can archive the expired note. Undoing that archive restores it without the expired deadline.
 - Lesson duplicates must share the owner, scope, topic, model, tool and deadline. Cleanup tolerates differences in outer spaces and line endings. The original versions remain available. Changing or forgetting the retained copy blocks undo of the duplicate.
 - A long note containing a repeated copy can be shortened. Different wording alone is insufficient evidence to discard a note.
-- Conflicting records can be flagged for review. Explicit instructions remain under operator control.
+- Explicit instructions remain under operator control.
 - The server also maintains links in the Context Map.
 
-Maintenance runs locally without calling a model. It does not mine transcripts for new rules, rewrite a bot's role, or update installed skills. Historical proposals and usage may still appear for earlier versions.
+Maintenance runs locally without calling a model. It does not mine transcripts for new rules, rewrite a bot's role, or update installed skills. Historical proposals and usage may still appear for earlier versions. Changes to memory records from those versions stay in the history and cannot be undone.
 
 ## Review changes
 

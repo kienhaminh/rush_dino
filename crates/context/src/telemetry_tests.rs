@@ -76,9 +76,9 @@ async fn passive_map_miss_diagnoses_all_cut_reasons_and_hits() {
             false,
         ),
         (
-            "mem:secret",
-            NodeKind::Mem,
-            Some("active"),
+            "note:secret",
+            NodeKind::Note,
+            Some("comment"),
             ScopeKind::Bot,
             "reviewer",
             false,
@@ -117,7 +117,7 @@ async fn passive_map_miss_diagnoses_all_cut_reasons_and_hits() {
         ("msg:seed", "task:decayed", "mentions"),
         ("msg:seed", "anchor:hub", "mentions"),
         ("anchor:hub", "task:behind_hub", "mentions"),
-        ("msg:seed", "mem:secret", "mentions"),
+        ("msg:seed", "note:secret", "mentions"),
     ] {
         upsert_edge_in(
             &mut tx,
@@ -154,7 +154,6 @@ async fn passive_map_miss_diagnoses_all_cut_reasons_and_hits() {
                 node_ids: vec!["msg:seed".into(), "task:in_map".into()],
                 edges: vec![],
                 scores: vec![("task:below".into(), 0.004)],
-                suppressed_ids: vec![],
                 unexpanded_counts: vec![],
             },
             token_estimate: 10,
@@ -204,14 +203,14 @@ async fn passive_map_miss_diagnoses_all_cut_reasons_and_hits() {
     assert_eq!(disconn.shortest_hops, None);
 
     // 6. Miss: scope_blocked
-    let scoped = record_map_access_telemetry(&pool, "ev:t1", "coder", "mem:secret", &viewer)
+    let scoped = record_map_access_telemetry(&pool, "ev:t1", "coder", "note:secret", &viewer)
         .await
         .unwrap();
     assert_eq!(scoped.cut_reason.as_deref(), Some("scope_blocked"));
 }
 
 #[tokio::test]
-async fn maintain_context_graph_flags_noisy_anchors_and_synthesizes_semantic_edges() {
+async fn maintain_context_graph_flags_noisy_anchors_once() {
     let pool = memory_pool().await.unwrap();
     let now = "2026-12-18T03:00:00Z";
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
@@ -271,18 +270,6 @@ async fn maintain_context_graph_flags_noisy_anchors_and_synthesizes_semantic_edg
     .await
     .unwrap();
 
-    // Seed derived_records for Layer-3 semantic supersedes + contradicts synthesis
-    sqlx::query(
-        "INSERT INTO derived_records
-            (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, version, created_at, updated_at)
-         VALUES
-            ('M-old', 'guidance', 'prompt_cache', 'prefix', 'global', 'general', 'positive', 'Old timestamp rule', 'superseded', 1, '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z'),
-            ('M-new', 'guidance', 'prompt_cache', 'prefix', 'global', 'general', 'positive', 'Keep static prefix immutable', 'active', 2, '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z'),
-            ('M-contra', 'guidance', 'prompt_cache', 'prefix', 'global', 'general', 'negative', 'Never freeze prefix', 'active', 1, '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z')",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
     tx.commit().await.unwrap();
 
     // Create 3 snapshots touching both task:noisy_a and task:useful_b, but hits only on task:useful_b
@@ -301,7 +288,6 @@ async fn maintain_context_graph_flags_noisy_anchors_and_synthesizes_semantic_edg
                     node_ids: vec!["task:noisy_a".into(), "task:useful_b".into()],
                     edges: vec![],
                     scores: vec![],
-                    suppressed_ids: vec![],
                     unexpanded_counts: vec![],
                 },
                 token_estimate: 10,
@@ -343,8 +329,6 @@ async fn maintain_context_graph_flags_noisy_anchors_and_synthesizes_semantic_edg
 
     let report = maintain_context_graph(&pool, 3, 0.05).await.unwrap();
     assert_eq!(report.anchors_flagged_noisy, 1);
-    assert_eq!(report.supersedes_edges_added, 1);
-    assert_eq!(report.contradicts_edges_added, 1);
 
     let noisy_flag: i64 =
         sqlx::query_scalar("SELECT non_transmissive FROM kg_nodes WHERE id = 'anchor:noisy'")
@@ -360,25 +344,7 @@ async fn maintain_context_graph_flags_noisy_anchors_and_synthesizes_semantic_edg
             .unwrap();
     assert_eq!(useful_flag, 0);
 
-    let sup_edge: i64 = sqlx::query_scalar(
-        "SELECT active FROM kg_edges WHERE src = 'mem:M-new' AND dst = 'mem:M-old' AND rel = 'supersedes'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(sup_edge, 1);
-
-    let contra_edge: i64 = sqlx::query_scalar(
-        "SELECT active FROM kg_edges WHERE src = 'mem:M-new' AND dst = 'mem:M-contra' AND rel = 'contradicts'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(contra_edge, 1);
-
-    // Second run is idempotent on semantic edges & anchor flags
+    // Second run is idempotent
     let report2 = maintain_context_graph(&pool, 3, 0.05).await.unwrap();
     assert_eq!(report2.anchors_flagged_noisy, 0);
-    assert_eq!(report2.supersedes_edges_added, 0);
-    assert_eq!(report2.contradicts_edges_added, 0);
 }

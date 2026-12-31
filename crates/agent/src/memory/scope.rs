@@ -120,14 +120,6 @@ pub async fn set_space_for_mission(
     Ok(())
 }
 
-/// `?n` placeholders for an `IN (...)` list of `count` values starting at `first`.
-pub(crate) fn placeholders(first: usize, count: usize) -> String {
-    (first..first + count)
-        .map(|n| format!("?{n}"))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 #[cfg(test)]
 #[path = "scope_tests.rs"]
 mod tests;

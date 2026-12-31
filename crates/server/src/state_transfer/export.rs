@@ -404,7 +404,7 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("bots", "bots"),
     ("conversations", "conversations"),
     ("messages", "messages"),
-    ("memory", "derived_records"),
+    ("memory", "memory_lessons"),
     ("spaces", "spaces"),
     ("channels", "channels"),
     ("routines", "routines"),

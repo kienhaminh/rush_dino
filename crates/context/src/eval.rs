@@ -37,8 +37,6 @@ pub struct MapEvalCaseMeta {
     pub allowed_groups: Vec<String>,
     #[serde(default)]
     pub allowed_spaces: Vec<String>,
-    #[serde(default)]
-    pub memory_seed_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -210,7 +208,6 @@ impl MapEvalFixture {
             trigger_text: self.case.trigger_text.clone(),
             mission_id: self.case.mission_id.clone(),
             now_rfc3339: self.case.now.clone(),
-            memory_seed_ids: self.case.memory_seed_ids.clone(),
         }
     }
 }
@@ -222,13 +219,6 @@ pub fn evaluate_fixture(fixture: &MapEvalFixture, config: &MapConfig) -> CaseEva
     let built = build_context_map_from_graph(&graph, &input, &viewer, config);
 
     let map_nodes: BTreeSet<&str> = built.manifest.node_ids.iter().map(String::as_str).collect();
-    let suppressed: BTreeSet<&str> = built
-        .manifest
-        .suppressed_ids
-        .iter()
-        .map(String::as_str)
-        .collect();
-
     let req_total = fixture.expectations.required_nodes.len();
     let req_hits = fixture
         .expectations
@@ -291,7 +281,7 @@ pub fn evaluate_fixture(fixture: &MapEvalFixture, config: &MapConfig) -> CaseEva
         .expectations
         .forbidden_scope_nodes
         .iter()
-        .filter(|id| map_nodes.contains(id.as_str()) || suppressed.contains(id.as_str()))
+        .filter(|id| map_nodes.contains(id.as_str()))
         .count();
 
     let gold_edges = built

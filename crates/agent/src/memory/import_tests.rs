@@ -38,13 +38,13 @@ fn old_home() -> tempfile::TempDir {
 
 async fn general_texts(pool: &SqlitePool) -> Vec<(String, String, String)> {
     sqlx::query(
-        "SELECT text, evidence_json, memory_scope FROM derived_records WHERE status='active' ORDER BY text",
+        "SELECT content, provenance, scope FROM memory_lessons WHERE provenance GLOB 'legacy:import:*' ORDER BY content",
     )
     .fetch_all(pool)
     .await
     .unwrap()
     .into_iter()
-    .map(|row| (row.get("text"), row.get("evidence_json"), row.get("memory_scope")))
+    .map(|row| (row.get("content"), row.get("provenance"), row.get("scope")))
     .collect()
 }
 

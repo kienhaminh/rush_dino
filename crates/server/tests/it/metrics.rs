@@ -423,18 +423,17 @@ async fn dreaming_metrics_include_lifetime_issue_cost_and_windowed_runs() {
 }
 
 #[tokio::test]
-async fn dream_proposal_history_pages_and_redacts_revoked_evidence() {
+async fn dream_proposal_history_pages_and_withholds_redacted_entries() {
     let home = tempfile::tempdir().unwrap();
     let app = support::create_test_app(home.path(), vec![], "unused").await;
     let pool = support::server::open_db(home.path()).await;
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query("INSERT INTO observations(id,source_id,provenance,kind,content,created_at,evidence_json) VALUES('obs','src','user','feedback','safe observation',?1,json_object('userMessageId','original-request'))").bind(&now).execute(&pool).await.unwrap();
     for (id, date, evidence) in [
         ("p2", now.clone(), "[\"obs\"]"),
         (
             "p1",
             (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339(),
-            "[\"missing\"]",
+            "[]",
         ),
     ] {
         sqlx::query("INSERT INTO dream_proposals(id,dream_id,kind,subject,before_text,after_text,evidence_json,created_at) VALUES(?1,'dream','guidance','deploy','old text','new text',?2,?3)").bind(id).bind(evidence).bind(date).execute(&pool).await.unwrap();
@@ -486,17 +485,17 @@ async fn dream_proposal_history_pages_and_redacts_revoked_evidence() {
     let screened = get(format!("{base}/api/metrics/dreaming/proposals/p2")).await;
     assert!(!screened.to_string().contains(secret));
     assert!(screened["events"][1]["data"].is_null());
-    sqlx::query("INSERT INTO private_instruction_sources(message_id) VALUES('original-request')")
+    sqlx::query("UPDATE dream_proposals SET redacted=1 WHERE id='p2'")
         .execute(&pool)
         .await
         .unwrap();
-    let revoked = get(format!("{base}/api/metrics/dreaming/proposals/p2")).await;
-    assert_eq!(revoked["redacted"], true);
-    assert!(revoked["before"].is_null());
-    assert!(revoked["after"].is_null());
-    assert!(revoked["events"][0]["reason"].is_null());
-    assert!(revoked["events"][0]["data"].is_null());
-    assert_eq!(revoked["evidenceIds"], json!([]));
+    let withheld = get(format!("{base}/api/metrics/dreaming/proposals/p2")).await;
+    assert_eq!(withheld["redacted"], true);
+    assert!(withheld["before"].is_null());
+    assert!(withheld["after"].is_null());
+    assert!(withheld["events"][0]["reason"].is_null());
+    assert!(withheld["events"][0]["data"].is_null());
+    assert_eq!(withheld["evidenceIds"], json!([]));
 }
 
 #[tokio::test]

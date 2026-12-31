@@ -14,8 +14,8 @@ use crate::{
     map_builder::{estimate_tokens, InMemoryGraph},
     store::{get_snapshot, record_telemetry, TelemetryRecord},
     types::{
-        gmsg_node_id, mem_node_id, msg_node_id, truncate_summary, EdgeClass, KgNode,
-        MapSelectedEdge, NodeKind, TelemetrySignal, ViewerScope,
+        gmsg_node_id, msg_node_id, truncate_summary, EdgeClass, KgNode, MapSelectedEdge, NodeKind,
+        TelemetrySignal, ViewerScope,
     },
 };
 
@@ -149,52 +149,6 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
             }))
         }
         NodeKind::Review => Ok(json!({ "summary": node.summary })),
-        NodeKind::Mem => {
-            let rid = raw_id(&node.id, "mem:");
-            let row = sqlx::query(
-                "SELECT kind, subject, attribute, tier, status, text, conditions, evidence_json, updated_at
-                 FROM derived_records WHERE id = ?1",
-            )
-            .bind(rid)
-            .fetch_optional(pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-            let ev_raw: String = row.get("evidence_json");
-            Ok(json!({
-                "kind": row.get::<String, _>("kind"),
-                "subject": row.get::<String, _>("subject"),
-                "attribute": row.get::<String, _>("attribute"),
-                "tier": row.get::<String, _>("tier"),
-                "status": row.get::<String, _>("status"),
-                "text": row.get::<String, _>("text"),
-                "conditions": row.get::<String, _>("conditions"),
-                "evidence": serde_json::from_str::<Value>(&ev_raw).unwrap_or_else(|_| json!([])),
-                "updatedAt": row.get::<String, _>("updated_at"),
-            }))
-        }
-        NodeKind::Obs => {
-            let oid = raw_id(&node.id, "obs:");
-            let row = sqlx::query(
-                "SELECT provenance, kind, content, evidence_json, created_at
-                 FROM observations WHERE id = ?1",
-            )
-            .bind(oid)
-            .fetch_optional(pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-            let ev_raw: String = row.get("evidence_json");
-            Ok(json!({
-                "provenance": row.get::<String, _>("provenance"),
-                "kind": row.get::<String, _>("kind"),
-                "content": row.get::<String, _>("content"),
-                "evidence": serde_json::from_str::<Value>(&ev_raw).unwrap_or_else(|_| json!({})),
-                "createdAt": row.get::<String, _>("created_at"),
-            }))
-        }
         NodeKind::Handoff => Ok(json!({ "summary": node.summary })),
         NodeKind::Bot => {
             let bid = raw_id(&node.id, "bot:");
@@ -354,11 +308,10 @@ fn edge_matches_expand_mode(mode: ExpandMode, rel: &str, is_forward: bool) -> bo
                         | "blocked_by"
                         | "waiting_on"
                         | "subtask_of"
-                        | "distilled_from"
                         | "reply_to"
                         | "woke_from"
                 ))
-                || (!is_forward && matches!(rel, "caused_rework" | "corrected" | "supersedes"))
+                || (!is_forward && rel == "caused_rework")
         }
         ExpandMode::Effects => {
             (!is_forward
@@ -368,15 +321,10 @@ fn edge_matches_expand_mode(mode: ExpandMode, rel: &str, is_forward: bool) -> bo
                         | "blocked_by"
                         | "waiting_on"
                         | "subtask_of"
-                        | "distilled_from"
                         | "reply_to"
                         | "woke_from"
                 ))
-                || (is_forward
-                    && matches!(
-                        rel,
-                        "unblocked" | "caused_rework" | "supersedes" | "corrected" | "produced_for"
-                    ))
+                || (is_forward && matches!(rel, "unblocked" | "caused_rework" | "produced_for"))
         }
     }
 }
@@ -595,7 +543,7 @@ pub async fn search_context_map(
         let hay = format!("{} {}", node.id, node.summary).to_lowercase();
         let hits = terms.iter().filter(|t| hay.contains(t.as_str())).count();
         if hits > 0 {
-            let bonus = if node.kind == NodeKind::Task || node.kind == NodeKind::Mem {
+            let bonus = if node.kind == NodeKind::Task {
                 0.25
             } else {
                 0.0
@@ -621,26 +569,6 @@ pub async fn search_context_map(
                     .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
                 {
                     *score_map.entry(id).or_insert(0.0) += 1.6 - (rank as f64) * 0.05;
-                }
-            }
-        }
-        if let Ok(mem_ids) = sqlx::query_scalar::<_, String>(
-            "SELECT r.id FROM derived_records_fts f
-             JOIN derived_records r ON f.rowid = r.rowid
-             WHERE derived_records_fts MATCH ?1 AND r.status = 'active'
-             ORDER BY bm25(derived_records_fts) ASC LIMIT 12",
-        )
-        .bind(&expr)
-        .fetch_all(pool)
-        .await
-        {
-            for (rank, raw) in mem_ids.into_iter().enumerate() {
-                let id = mem_node_id(&raw);
-                if graph
-                    .node(&id)
-                    .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
-                {
-                    *score_map.entry(id).or_insert(0.0) += 1.5 - (rank as f64) * 0.05;
                 }
             }
         }

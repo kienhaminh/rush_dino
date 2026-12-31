@@ -87,9 +87,9 @@ scope_kind = "team"
 event_at = "2026-11-20T10:00:00Z"
 
 [[nodes]]
-id = "mem:M-secret"
-kind = "mem"
-status = "active"
+id = "note:M-secret"
+kind = "note"
+status = "comment"
 summary = "Reviewer private checklist for bootstrap.rs"
 scope_kind = "bot"
 scope_id = "reviewer"
@@ -138,7 +138,7 @@ edge_class = "anchor"
 weight = 0.45
 
 [[edges]]
-src = "mem:M-secret"
+src = "note:M-secret"
 dst = "anchor:file:crates/agent/src/engine/bootstrap.rs"
 rel = "mentions"
 edge_class = "anchor"
@@ -151,93 +151,7 @@ required_paths = [
   ["task:T-14", "waiting_on", "review:R-3"]
 ]
 forbidden_distractors = ["task:T-old"]
-forbidden_scope_nodes = ["mem:M-secret"]
-max_tokens = 800
-"#;
-
-const FIXTURE_CORE_SUPERSEDED_MEMORY: &str = r#"
-[case]
-id = "core_superseded_memory_and_correction"
-kind = "core"
-viewer_bot = "coder"
-audience = "team"
-wake_event_id = "msg:m90"
-trigger_text = "Update prompt cache ordering in crates/agent/src/engine/bootstrap.rs"
-now = "2026-12-18T02:00:00Z"
-memory_seed_ids = ["mem:M-08", "mem:M-03"]
-
-[[nodes]]
-id = "msg:m90"
-kind = "msg"
-status = "request"
-owner_bot = "coder"
-summary = "Update prompt cache ordering in bootstrap.rs"
-scope_kind = "team"
-event_at = "2026-12-18T01:55:00Z"
-
-[[nodes]]
-id = "anchor:file:crates/agent/src/engine/bootstrap.rs"
-kind = "anchor"
-summary = "crates/agent/src/engine/bootstrap.rs"
-scope_kind = "team"
-event_at = "2026-12-18T01:00:00Z"
-
-[[nodes]]
-id = "obs:O-19"
-kind = "obs"
-status = "active"
-summary = "correction: Never put live timestamps before tool guides"
-scope_kind = "team"
-event_at = "2026-12-17T12:00:00Z"
-
-[[nodes]]
-id = "mem:M-08"
-kind = "mem"
-status = "active"
-summary = "guidance (long_term): Keep static system prompt byte-identical across turns"
-scope_kind = "team"
-event_at = "2026-12-17T15:00:00Z"
-
-[[nodes]]
-id = "mem:M-03"
-kind = "mem"
-status = "active"
-summary = "guidance (long_term): Old prompt injection rule"
-scope_kind = "team"
-event_at = "2026-12-10T10:00:00Z"
-
-[[edges]]
-src = "msg:m90"
-dst = "anchor:file:crates/agent/src/engine/bootstrap.rs"
-rel = "mentions"
-edge_class = "anchor"
-weight = 0.45
-
-[[edges]]
-src = "mem:M-08"
-dst = "anchor:file:crates/agent/src/engine/bootstrap.rs"
-rel = "mentions"
-edge_class = "anchor"
-weight = 0.45
-
-[[edges]]
-src = "mem:M-08"
-dst = "obs:O-19"
-rel = "distilled_from"
-edge_class = "causal"
-weight = 0.95
-
-[[edges]]
-src = "mem:M-08"
-dst = "mem:M-03"
-rel = "supersedes"
-edge_class = "causal"
-weight = 1.0
-
-[expectations]
-required_nodes = ["msg:m90", "mem:M-08", "obs:O-19"]
-required_paths = [["mem:M-08", "distilled_from", "obs:O-19"]]
-forbidden_distractors = ["mem:M-03"]
+forbidden_scope_nodes = ["note:M-secret"]
 max_tokens = 800
 "#;
 
@@ -327,7 +241,6 @@ audience = "team"
 wake_event_id = "msg:m200"
 trigger_text = "Investigate deploy timeout"
 now = "2026-12-18T02:00:00Z"
-memory_seed_ids = ["mem:M-200"]
 
 [[nodes]]
 id = "msg:m200"
@@ -348,10 +261,11 @@ scope_kind = "team"
 event_at = "2026-12-05T10:00:00Z"
 
 [[nodes]]
-id = "mem:M-200"
-kind = "mem"
-status = "active"
-summary = "guidance (long_term): Always cap worker pool size under 8"
+id = "task:T-200"
+kind = "task"
+status = "in_progress"
+owner_bot = "coder"
+summary = "Cap worker pool size under 8"
 scope_kind = "team"
 event_at = "2026-12-10T10:00:00Z"
 
@@ -363,17 +277,17 @@ edge_class = "structural"
 weight = 0.75
 
 [[edges]]
-src = "mem:M-200"
+src = "task:T-200"
 dst = "task:T-bridge"
-rel = "distilled_from"
+rel = "blocked_by"
 edge_class = "causal"
 weight = 0.95
 
 [expectations]
-required_nodes = ["msg:m200", "mem:M-200", "task:T-bridge"]
+required_nodes = ["msg:m200", "task:T-200", "task:T-bridge"]
 required_paths = [
   ["msg:m200", "reply_to", "task:T-bridge"],
-  ["mem:M-200", "distilled_from", "task:T-bridge"]
+  ["task:T-200", "blocked_by", "task:T-bridge"]
 ]
 max_tokens = 800
 "#;
@@ -425,7 +339,6 @@ max_tokens = 800
 fn tier2_benchmark_suite_and_parameter_sweep() {
     let fixtures: Vec<MapEvalFixture> = [
         FIXTURE_CORE_BLOCKER_AND_HUB,
-        FIXTURE_CORE_SUPERSEDED_MEMORY,
         FIXTURE_HOLDOUT_GROUP_CONTRACTION,
         FIXTURE_HOLDOUT_STEINER_BRIDGE,
         FIXTURE_NEAR_MISS_SIMPLE,
@@ -535,9 +448,9 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
             updated_at: now.clone(),
         },
         KgNode {
-            id: "mem:pub".into(),
-            kind: NodeKind::Mem,
-            layer: NodeLayer::Memory,
+            id: "note:pub".into(),
+            kind: NodeKind::Note,
+            layer: NodeLayer::Operational,
             summary: "Public lesson".into(),
             status: Some("active".into()),
             owner_bot: None,
@@ -555,9 +468,9 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
 
     let mut nodes_with_secret = base_nodes;
     nodes_with_secret.push(KgNode {
-        id: "mem:secret_bridge".into(),
-        kind: NodeKind::Mem,
-        layer: NodeLayer::Memory,
+        id: "note:secret_bridge".into(),
+        kind: NodeKind::Note,
+        layer: NodeLayer::Operational,
         summary: "Internal secret bridge".into(),
         status: Some("active".into()),
         owner_bot: Some("reviewer".into()),
@@ -572,7 +485,7 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
     let edges_with_secret = vec![
         KgEdge {
             src: "msg:m1".into(),
-            dst: "mem:secret_bridge".into(),
+            dst: "note:secret_bridge".into(),
             rel: "caused_rework".into(),
             edge_class: EdgeClass::Causal,
             weight: 1.0,
@@ -581,9 +494,9 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
             created_at: now.clone(),
         },
         KgEdge {
-            src: "mem:secret_bridge".into(),
-            dst: "mem:pub".into(),
-            rel: "distilled_from".into(),
+            src: "note:secret_bridge".into(),
+            dst: "note:pub".into(),
+            rel: "note_on".into(),
             edge_class: EdgeClass::Causal,
             weight: 1.0,
             provenance: EdgeProvenance::Runtime,
@@ -601,7 +514,6 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
         trigger_text: "Public channel trigger".into(),
         mission_id: None,
         now_rfc3339: now,
-        memory_seed_ids: vec![],
     };
     let cfg = MapConfig::default();
 
@@ -614,7 +526,7 @@ fn tier2_invariant_bridge_leak_and_outside_isolation() {
     assert!(!out_with
         .manifest
         .node_ids
-        .contains(&"mem:secret_bridge".to_owned()));
+        .contains(&"note:secret_bridge".to_owned()));
 }
 
 #[test]
@@ -627,7 +539,7 @@ fn tier2_invariant_determinism_and_10k_node_scale_latency() {
         let kind = match i % 5 {
             0 => NodeKind::Task,
             1 => NodeKind::Msg,
-            2 => NodeKind::Mem,
+            2 => NodeKind::Review,
             3 => NodeKind::Note,
             _ => NodeKind::Anchor,
         };
@@ -675,7 +587,6 @@ fn tier2_invariant_determinism_and_10k_node_scale_latency() {
         trigger_text: "Synthetic benchmark trigger".into(),
         mission_id: None,
         now_rfc3339: now,
-        memory_seed_ids: vec![],
     };
     let cfg = MapConfig::default();
 

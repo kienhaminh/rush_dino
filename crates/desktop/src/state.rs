@@ -1263,11 +1263,6 @@ impl AppState {
         {
             self.brain.records = crate::models::brain::BrainLoad::Ready(val);
         }
-        if matches!(self.brain.collisions, crate::models::brain::BrainLoad::Idle)
-            && let Some(val) = brain.collisions
-        {
-            self.brain.collisions = crate::models::brain::BrainLoad::Ready(val);
-        }
         if matches!(self.brain.pins, crate::models::brain::BrainLoad::Idle)
             && let Some(val) = brain.pins
         {

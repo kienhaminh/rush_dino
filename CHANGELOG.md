@@ -6,6 +6,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Brain: Memory fits one look: your instructions, then one line for each bot, Space or the whole team that opens to its notes. History and Skills take a line an item, and search replaces the filter.
 
+* Memory: Older memories and guidance still in use become ordinary notes; the rest is removed.
+
 * Groups: See active bots together in one row above the message box.
 
 * Chat: Keep table backgrounds consistent on hover and Thread actions clear of text.

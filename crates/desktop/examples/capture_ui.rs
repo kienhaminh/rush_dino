@@ -26,8 +26,8 @@ use rushdino_desktop::client::state_transfer::{
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, CollisionRecordView, DerivedRecord, NearCollision,
-    PinnedInstruction, SkillRecord, SkillUser, UndoState,
+    BrainChange, BrainData, BrainLoad, NearCollision, NoteRecord, PinnedInstruction, SkillRecord,
+    SkillUser, UndoState,
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
@@ -709,13 +709,6 @@ fn scenes() -> Vec<Scene> {
             )
         },
         steps_scene(
-            "brain_guidance_inspector",
-            setup_brain,
-            Some(|w, _| (472.0 + shift(w), 330.0)),
-            &[|w, _| (472.0 + shift(w), 405.0)],
-            None,
-        ),
-        steps_scene(
             "brain_note_inspector",
             setup_brain,
             Some(|w, _| (472.0 + shift(w), 291.0)),
@@ -794,7 +787,6 @@ fn scenes() -> Vec<Scene> {
         click_scene("brain_show_all", setup_brain_many, |w, _| {
             (472.0 + shift(w), 316.0)
         }),
-        scene("brain_conflicts", setup_brain_conflicts, false),
         click_scene("brain_history", setup_brain, |w, _| {
             (history_tab_x(w), 23.0)
         }),
@@ -5657,38 +5649,6 @@ fn setup_metrics_devmode_off(state: &mut AppState) {
 }
 
 fn brain_fixture() -> BrainData {
-    let record = |id: &str, kind: &str, text: &str, evidence: usize, updated: &str| DerivedRecord {
-        id: id.to_owned(),
-        scope: "global".to_owned(),
-        kind: kind.to_owned(),
-        subject: "user".to_owned(),
-        attribute: "workflow".to_owned(),
-        tier: "short_term".to_owned(),
-        text: text.to_owned(),
-        evidence: (0..evidence).map(|i| format!("obs-{id}-{i}")).collect(),
-        status: "active".to_owned(),
-        version: 1,
-        created_at: "2026-11-12T09:00:00Z".to_owned(),
-        updated_at: updated.to_owned(),
-        ..Default::default()
-    };
-    let mut guidance = record(
-        "rec-guidance",
-        "guidance",
-        "When a test fails, say so with the output before anything else.",
-        4,
-        "2026-11-27T09:00:00Z",
-    );
-    guidance.target = Some("main".to_owned());
-    guidance.conditions = "a test fails".to_owned();
-    let mut retired = record(
-        "rec-old",
-        "memory",
-        "The web app uses npm.",
-        1,
-        "2026-11-13T09:00:00Z",
-    );
-    retired.status = "retired".to_owned();
     // Merged at 03:10 today in the local zone, so its row shows the same change on every run.
     let merged_today = chrono::Local::now()
         .date_naive()
@@ -5696,35 +5656,23 @@ fn brain_fixture() -> BrainData {
         .and_then(|at| at.and_local_timezone(chrono::Local).single())
         .expect("03:10 today exists locally")
         .to_rfc3339();
-    let in_project = |mut record: DerivedRecord| {
-        record.memory_scope = "space:repo-rushdino".to_owned();
-        record
-    };
-    let mut builder_only = record(
-        "rec-clippy",
-        "memory",
-        "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
-        2,
-        "2026-11-22T09:00:00Z",
-    );
-    builder_only.memory_scope = "bot:builder".to_owned();
-    // What bots write today: no evidence and no first day, only who wrote it.
-    let note = |id: &str, bot: &str, scope: &str, text: &str, updated: &str| DerivedRecord {
-        id: id.to_owned(),
-        kind: "lesson".to_owned(),
-        memory_scope: scope.to_owned(),
-        target: Some(format!("agent:{bot}")),
-        text: text.to_owned(),
-        status: "active".to_owned(),
-        version: 1,
-        updated_at: updated.to_owned(),
-        ..Default::default()
-    };
+    let note =
+        |id: &str, bot: &str, scope: &str, topic: &str, text: &str, updated: &str| NoteRecord {
+            id: id.to_owned(),
+            memory_scope: scope.to_owned(),
+            attribute: topic.to_owned(),
+            target: Some(format!("agent:{bot}")),
+            text: text.to_owned(),
+            version: 1,
+            updated_at: updated.to_owned(),
+        };
+    let project = "space:repo-rushdino";
     let records = vec![
         note(
             "note-owner",
             "main",
             "bot:main",
+            "release_owner",
             "Mai owns the release checklist; ask before changing it.",
             "2026-11-28T09:00:00Z",
         ),
@@ -5732,47 +5680,66 @@ fn brain_fixture() -> BrainData {
             "note-lang",
             "main",
             "general",
+            "ngôn ngữ",
             "Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ kỹ thuật và tên lệnh.",
             "2026-11-29T09:00:00Z",
+        ),
+        note(
+            "rec-guidance",
+            "main",
+            "bot:main",
+            "",
+            "Say so with the output before anything else. When: a test fails",
+            "2026-11-27T09:00:00Z",
         ),
         note(
             "note-build",
             "builder",
             "bot:builder",
+            "desktop_build",
             "A warm desktop build takes about a minute; a cold one takes ten.",
             "2026-11-26T09:00:00Z",
         ),
-        in_project(record(
+        note(
+            "rec-clippy",
+            "builder",
+            "bot:builder",
+            "",
+            "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
+            "2026-11-22T09:00:00Z",
+        ),
+        note(
             "rec-bun",
-            "memory",
+            "main",
+            project,
+            "package_manager",
             "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
-            3,
             &merged_today,
-        )),
-        record(
+        ),
+        note(
             "rec-short",
-            "memory",
+            "main",
+            "general",
+            "answer_style",
             "You like short answers that keep technical terms as they are.",
-            6,
             "2026-11-25T09:00:00Z",
         ),
-        in_project(record(
+        note(
             "rec-branch",
-            "memory",
+            "builder",
+            project,
+            "branches",
             "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
-            2,
             "2026-11-20T09:00:00Z",
-        )),
-        in_project(record(
+        ),
+        note(
             "rec-schema",
-            "memory",
+            "builder",
+            project,
+            "schema_changes",
             "Schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
-            1,
             "2026-11-18T09:00:00Z",
-        )),
-        builder_only,
-        guidance,
-        retired,
+        ),
     ];
     let pin = |id: &str, text: &str, delivered: bool| PinnedInstruction {
         id: id.to_owned(),
@@ -5961,48 +5928,12 @@ fn setup_brain_many(state: &mut AppState) {
     }
     if let BrainLoad::Ready(records) = &mut state.brain.records {
         let first = records[0].clone();
-        records.extend((0..40).map(|n| DerivedRecord {
+        records.extend((0..40).map(|n| NoteRecord {
             id: format!("note-many-{n}"),
             memory_scope:
                 ["general", "bot:reviewer", "bot:architect", "bot:build-lead"][n % 4].to_owned(),
             ..first.clone()
         }));
-    }
-}
-
-/// Two notes that disagree wait for a choice, one of them refused by the server; a staged note
-/// and one in Vietnamese stand below.
-fn setup_brain_conflicts(state: &mut AppState) {
-    setup_brain(state);
-    let version = |text: &str| CollisionRecordView {
-        text: text.to_owned(),
-        attribute: "package manager".to_owned(),
-        ..Default::default()
-    };
-    let conflict = |id: &str, new: &str, old: &str| NearCollision {
-        change_id: id.to_owned(),
-        new_record: version(new),
-        existing_record: version(old),
-        ..Default::default()
-    };
-    state.brain.collisions = BrainLoad::Ready(vec![
-        conflict("col-1", "The web app uses `bun`.", "The web app uses npm."),
-        conflict(
-            "col-2",
-            "Releases go out on Friday.",
-            "Never release on a Friday.",
-        ),
-    ]);
-    state.brain.collision_action.insert(
-        "col-2".to_owned(),
-        UndoState::Failed("The server timed out.".to_owned()),
-    );
-    if let BrainLoad::Ready(records) = &mut state.brain.records {
-        records[1].status = "staged".to_owned();
-        records[1].text = "Khi viết kịch bản cho Nguyễn Hoàng Phương Uyên, dùng câu nói ngắn, \
-            tự nhiên, giữ nguyên thuật ngữ kỹ thuật và luôn kèm một ví dụ cụ thể để người nghe \
-            dễ hình dung, trừ khi bản nháp hôm đó nói khác."
-            .to_owned();
     }
 }
 

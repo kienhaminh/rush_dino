@@ -6,7 +6,6 @@ use crate::{
     caller::Caller,
     engine::AgentEngine,
     images::{GeneratedImage, ImageRequest},
-    observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
 };
 
@@ -33,7 +32,7 @@ impl AgentEngine {
                     .await
             }
             _ => {
-                MemoryRecall::new(ObservationStore::new(self.pool.clone()))
+                MemoryRecall::new(self.pool.clone())
                     .run(&context, args)
                     .await
             }

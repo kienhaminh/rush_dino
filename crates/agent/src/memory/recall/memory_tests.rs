@@ -1,5 +1,5 @@
-//! Failure modes: one bot's or one project's Memory reaching another turn, or an Observation
-//! store that cannot be read hiding the records that match.
+//! Failure modes: one bot's or one project's notes reaching another turn, or a source that
+//! cannot be read hiding the notes that match.
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -8,80 +8,10 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::runtime_context::ToolExecutionContext;
 
-#[tokio::test]
-async fn recall_excludes_observations_linked_to_a_personal_instruction() {
-    use crate::observations::{Evidence, NewObservation, ObservationKind, Provenance};
-    use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
-
-    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES ('chat','Chat','user','desktop','now','now')")
-        .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('inbox-user:receipt','chat','user','Private rule','now'), ('reply','chat','assistant','Got it','now')")
-        .execute(pool.as_ref()).await.unwrap();
-    let observations = ObservationStore::new(pool.clone());
-    for (label, user_id, message_id, redacted) in [
-        ("direct", "receipt", "", false),
-        ("transcript", "", "inbox-user:receipt", false),
-        ("old summary", "later", "reply", false),
-        ("clean follow-up", "later", "reply", true),
-        ("still private", "receipt", "reply", true),
-        ("independent", "unrelated", "", false),
-    ] {
-        let evidence = Evidence {
-            user_message_id: Some(user_id.into()),
-            message_id: Some(message_id.into()),
-            derived_from: redacted
-                .then(|| "private-pin-context-redacted".into())
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
-        observations
-            .append(NewObservation {
-                source_id: label.into(),
-                provenance: Provenance::User,
-                kind: ObservationKind::Correction,
-                signal: None,
-                content: format!("deploy {label}"),
-                evidence,
-            })
-            .await
-            .unwrap();
-    }
-    PinnedInstructions::new(pool, 2000)
-        .create_scoped(
-            NewPin {
-                text: "Private rule".into(),
-                ..Default::default()
-            },
-            TrustedPinSource {
-                bot_id: "alice".into(),
-                message_id: "receipt".into(),
-                conversation_id: "chat".into(),
-            },
-            PinScope::Personal("alice".into()),
-        )
-        .await
-        .unwrap();
-    let found = MemoryRecall::new(observations)
-        .run(&ToolExecutionContext::default(), json!({"query":"deploy"}))
-        .await
-        .unwrap();
-    let found: Value = serde_json::from_str(&found).unwrap();
-    let mut results: Vec<_> = found["observations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["content"].as_str().unwrap())
-        .collect();
-    results.sort_unstable();
-    assert_eq!(results, ["deploy clean follow-up", "deploy independent"]);
-}
-
 async fn record(pool: &SqlitePool, id: &str, memory_scope: &str, text: &str) {
     sqlx::query(
-        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
-         VALUES (?1,'memory',?1,'fact','global','positive',?2,'active','now','now',?3)",
+        "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
+         VALUES (?1,?3,'main',?2,'bot','now')",
     )
     .bind(id)
     .bind(text)
@@ -95,7 +25,7 @@ async fn found_ids(tool: &MemoryRecall, context: Option<ToolExecutionContext>) -
     let ctx = context.unwrap_or_default();
     let output = tool.run(&ctx, json!({"query": "deploy"})).await;
     let output: Value = serde_json::from_str(&output.unwrap()).unwrap();
-    let mut ids: Vec<String> = output["memory"]
+    let mut ids: Vec<String> = output["lessons"]
         .as_array()
         .unwrap()
         .iter()
@@ -119,7 +49,7 @@ async fn search_returns_only_the_scopes_the_turn_may_recall() {
     .execute(pool.as_ref())
     .await
     .unwrap();
-    let tool = MemoryRecall::new(ObservationStore::new(pool));
+    let tool = MemoryRecall::new(pool);
 
     assert_eq!(found_ids(&tool, None).await, ["general"]);
     let scout_on_p1 = ToolExecutionContext {
@@ -140,62 +70,20 @@ async fn search_returns_only_the_scopes_the_turn_may_recall() {
 }
 
 #[tokio::test]
-async fn records_survive_an_unreadable_observation_store() {
+async fn notes_survive_unreadable_instructions() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     record(&pool, "tabs", "general", "The user prefers tabs.").await;
-    sqlx::query("DROP TABLE observations")
+    sqlx::query("ALTER TABLE pinned_instructions RENAME COLUMN source_message_id TO moved")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let tool = MemoryRecall::new(ObservationStore::new(pool));
-    let output = tool
+    let output = MemoryRecall::new(pool)
         .run(&ToolExecutionContext::default(), json!({"query": "tabs"}))
         .await
         .expect("search");
     let output: Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(output["memory"][0]["id"], "tabs", "{output}");
-    assert_eq!(output["observations"], json!([]), "{output}");
-}
-
-/// Failure mode: a search that returns records without their evidence, or leaves out the
-/// Observations dreams have not consolidated yet.
-#[tokio::test]
-async fn memory_search_returns_records_and_unconsolidated_observations() {
-    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-    sqlx::query(
-        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,evidence_json,status,created_at,updated_at) \
-         VALUES ('g','memory','prices','currency','global','positive','The user writes prices in euros.','[\"o1\"]','active','now','now')",
-    )
-    .execute(pool.as_ref())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO observations (id,source_id,provenance,kind,content,evidence_json,created_at) \
-         VALUES ('o1','source-1','user','correction','Prices use euros.', \
-                 '{\"conversationId\":\"chat-1\",\"messageId\":\"message-1\"}','now')",
-    )
-    .execute(pool.as_ref())
-    .await
-    .unwrap();
-    let tool = MemoryRecall::new(ObservationStore::new(pool));
-    let found: Value = serde_json::from_str(
-        &tool
-            .run(&ToolExecutionContext::default(), json!({"query": "prices"}))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(found["memory"][0]["id"], "g", "{found}");
-    assert_eq!(found["memory"][0]["evidence"], json!(["o1"]));
-    assert_eq!(
-        found["observations"][0]["evidence"]["conversationId"],
-        "chat-1"
-    );
-    assert_eq!(
-        found["observations"][0]["evidence"]["messageId"],
-        "message-1"
-    );
-    assert_eq!(found["memory"].as_array().unwrap().len(), 1);
+    assert_eq!(output["lessons"][0]["id"], "tabs", "{output}");
+    assert_eq!(output["errors"], json!(["instructions"]), "{output}");
 }
 
 #[tokio::test]
@@ -225,7 +113,7 @@ async fn operator_search_is_unavailable_in_channels() {
         )
         .await
         .unwrap();
-    let recall = MemoryRecall::new(ObservationStore::new(pool));
+    let recall = MemoryRecall::new(pool);
     let home = ToolExecutionContext {
         actor_id: "main".into(),
         ..Default::default()
@@ -275,7 +163,7 @@ async fn search_memory_falls_back_to_conversation_space() {
     )
     .await;
 
-    let recall = MemoryRecall::new(ObservationStore::new(pool));
+    let recall = MemoryRecall::new(pool);
     let ctx = ToolExecutionContext {
         actor_id: "main".into(),
         conversation_id: Some("chat-sp".into()),
@@ -284,5 +172,5 @@ async fn search_memory_falls_back_to_conversation_space() {
     };
     let out: Value =
         serde_json::from_str(&recall.run(&ctx, json!({"query": "deploy"})).await.unwrap()).unwrap();
-    assert_eq!(out["memory"][0]["id"], "alpha-mem", "{out}");
+    assert_eq!(out["lessons"][0]["id"], "alpha-mem", "{out}");
 }

@@ -14,8 +14,8 @@ use rushdino_common::Result;
 use crate::{
     extractor::AnchorExtractor,
     types::{
-        mem_node_id, wait_node_id, BuiltMap, EdgeClass, EdgeProvenance, KgEdge, KgNode, MapConfig,
-        MapManifest, MapSelectedEdge, MapSelectedNode, NodeKind, NodeLayer, ScopeKind, ViewerScope,
+        wait_node_id, BuiltMap, EdgeClass, EdgeProvenance, KgEdge, KgNode, MapConfig, MapManifest,
+        MapSelectedEdge, MapSelectedNode, NodeKind, NodeLayer, ScopeKind, ViewerScope,
         WakeBuildInput, ALGO_VERSION,
     },
 };
@@ -304,14 +304,6 @@ fn time_decay(node: &KgNode, now: DateTime<Utc>) -> f64 {
                 Some(72.0)
             }
         }
-        NodeKind::Obs => Some(14.0 * 24.0),
-        NodeKind::Mem => {
-            if node.summary.contains("(long_term)") || node.summary.starts_with("guidance") {
-                Some(60.0 * 24.0)
-            } else {
-                Some(14.0 * 24.0)
-            }
-        }
         NodeKind::Bot | NodeKind::Anchor => None,
     };
     let Some(h) = half_life_hours else {
@@ -358,46 +350,6 @@ fn metapath_allowed(
         }
     }
     edge.rel != "in_context"
-}
-
-fn tokenize_query(text: &str) -> BTreeSet<String> {
-    let lower = if text.is_ascii() {
-        text.to_ascii_lowercase()
-    } else {
-        text.to_lowercase()
-    };
-    lower
-        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-        .filter(|w| w.chars().count() >= 3)
-        .map(str::to_owned)
-        .collect()
-}
-
-fn fallback_memory_seeds(
-    graph: &InMemoryGraph,
-    trigger_text: &str,
-    viewer: &ViewerScope,
-) -> Vec<String> {
-    let query_terms = tokenize_query(trigger_text);
-    if query_terms.is_empty() {
-        return Vec::new();
-    }
-    let mut scored: Vec<(usize, String)> = Vec::new();
-    for node in graph.nodes() {
-        if node.kind != NodeKind::Mem || !viewer.is_visible(node) {
-            continue;
-        }
-        if !matches!(node.status.as_deref(), None | Some("active")) {
-            continue;
-        }
-        let doc_terms = tokenize_query(&node.summary);
-        let hits = query_terms.intersection(&doc_terms).count();
-        if hits > 0 {
-            scored.push((hits, node.id.clone()));
-        }
-    }
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    scored.into_iter().take(3).map(|(_, id)| id).collect()
 }
 
 fn build_seed_vector(
@@ -474,24 +426,6 @@ fn build_seed_vector(
         let share = 0.35 / (active_seeds.len() as f64);
         for t in active_seeds {
             *raw.entry(t.id.clone()).or_insert(0.0) += share;
-        }
-    }
-
-    // 3. Memory seeds (0.20)
-    let mem_ids: Vec<String> = if input.memory_seed_ids.is_empty() {
-        fallback_memory_seeds(graph, &input.trigger_text, viewer)
-    } else {
-        input
-            .memory_seed_ids
-            .iter()
-            .filter(|id| graph.node(id).is_some_and(|n| viewer.is_visible(n)))
-            .cloned()
-            .collect()
-    };
-    if !mem_ids.is_empty() {
-        let share = 0.20 / (mem_ids.len() as f64);
-        for mid in mem_ids {
-            *raw.entry(mid).or_insert(0.0) += share;
         }
     }
 
@@ -860,26 +794,6 @@ pub fn build_context_map_from_graph(
         selected_scores.remove(relay);
     }
 
-    // Dominance pruning: if Y --supersedes/corrected--> X and both visible in selected_ids,
-    // suppress X and annotate Y.
-    let mut suppressed_ids: BTreeSet<String> = BTreeSet::new();
-    let mut supersedes_notes: BTreeMap<String, String> = BTreeMap::new();
-    for e in graph.active_edges() {
-        if matches!(e.rel.as_str(), "supersedes" | "corrected")
-            && selected_ids.contains(&e.src)
-            && selected_ids.contains(&e.dst)
-        {
-            suppressed_ids.insert(e.dst.clone());
-            supersedes_notes
-                .entry(e.src.clone())
-                .or_insert_with(|| format!("{} {}", e.rel, e.dst));
-        }
-    }
-    for sup in &suppressed_ids {
-        selected_ids.remove(sup);
-        selected_scores.remove(sup);
-    }
-
     // Collect display edges among selected nodes (+ task evidence PR anchors for visibility).
     let mut display_edges: Vec<MapSelectedEdge> = Vec::new();
     let mut seen_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -918,7 +832,6 @@ pub fn build_context_map_from_graph(
                 list.iter()
                     .filter(|t| {
                         !selected_ids.contains(&t.neighbor_id)
-                            && !suppressed_ids.contains(&t.neighbor_id)
                             && graph
                                 .node(&t.neighbor_id)
                                 .is_some_and(|n| viewer.is_visible(n) && n.kind != NodeKind::Anchor)
@@ -945,7 +858,6 @@ pub fn build_context_map_from_graph(
                 owner_bot: n.owner_bot.clone(),
                 score: selected_scores.get(id).copied().unwrap_or(0.0),
                 is_bridge: bridge_set.contains(id),
-                supersedes_label: supersedes_notes.get(id).cloned(),
             })
         })
         .collect();
@@ -997,7 +909,6 @@ pub fn build_context_map_from_graph(
         node_ids: selected_nodes.iter().map(|n| n.id.clone()).collect(),
         edges: display_edges,
         scores: scores_vec,
-        suppressed_ids: suppressed_ids.into_iter().collect(),
         unexpanded_counts,
     };
 
@@ -1021,7 +932,7 @@ fn render_with_budget(
     wait_notes: &BTreeMap<String, String>,
     max_tokens: usize,
 ) -> String {
-    let mut mem_limit = nodes.len();
+    let mut entity_limit = nodes.len();
     let mut include_unexpanded = true;
 
     loop {
@@ -1057,9 +968,6 @@ fn render_with_budget(
                     "- [{}] \"{}\" ({status}{owner}){bridge}",
                     n.id, n.summary
                 );
-                if let Some(note) = &n.supersedes_label {
-                    let _ = writeln!(out, "  * ({note})");
-                }
                 if let Some(wait_summary) = wait_notes.get(&n.id) {
                     let _ = writeln!(out, "  * ({wait_summary})");
                 }
@@ -1075,21 +983,16 @@ fn render_with_budget(
             }
         }
 
-        let memory_and_anchors: Vec<&MapSelectedNode> = nodes
+        let entities: Vec<&MapSelectedNode> = nodes
             .iter()
             .filter(|n| !matches!(n.kind.default_layer(), NodeLayer::Operational))
-            .take(mem_limit)
+            .take(entity_limit)
             .collect();
-        if !memory_and_anchors.is_empty() {
+        if !entities.is_empty() {
             let _ = writeln!(out, "\n### Constraints & Anchors");
-            for n in memory_and_anchors {
+            for n in entities {
                 let status = n.status.as_deref().unwrap_or("active");
-                let sup = n
-                    .supersedes_label
-                    .as_deref()
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
-                let _ = writeln!(out, "- [{}] ({status}): \"{}\"{sup}", n.id, n.summary);
+                let _ = writeln!(out, "- [{}] ({status}): \"{}\"", n.id, n.summary);
             }
         }
 
@@ -1113,8 +1016,8 @@ fn render_with_budget(
         }
         if include_unexpanded {
             include_unexpanded = false;
-        } else if mem_limit > 0 {
-            mem_limit /= 2;
+        } else if entity_limit > 0 {
+            entity_limit /= 2;
         } else {
             return out.trim_end().to_owned();
         }
@@ -1127,26 +1030,6 @@ pub async fn build_context_map(
     viewer: &ViewerScope,
     config: &MapConfig,
 ) -> Result<BuiltMap> {
-    let mut enriched = input.clone();
-    if enriched.memory_seed_ids.is_empty() {
-        if let Some(expr) = crate::types::build_fts5_match(&enriched.trigger_text, 3) {
-            if let Ok(ids) = sqlx::query_scalar::<_, String>(
-                "SELECT r.id FROM derived_records_fts f
-                 JOIN derived_records r ON f.rowid = r.rowid
-                 WHERE derived_records_fts MATCH ?1 AND r.kind = 'memory' AND r.status = 'active'
-                 ORDER BY bm25(derived_records_fts) ASC, r.updated_at DESC
-                 LIMIT 3",
-            )
-            .bind(expr)
-            .fetch_all(pool)
-            .await
-            {
-                enriched.memory_seed_ids = ids.into_iter().map(|id| mem_node_id(&id)).collect();
-            }
-        }
-    }
     let graph = InMemoryGraph::load_cached(pool).await?;
-    Ok(build_context_map_from_graph(
-        &graph, &enriched, viewer, config,
-    ))
+    Ok(build_context_map_from_graph(&graph, input, viewer, config))
 }

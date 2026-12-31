@@ -9,21 +9,6 @@ async fn fixture(detector: &str, status: &str) -> SqlitePool {
         .unwrap();
     sqlx::query("CREATE TABLE dream_issues (id TEXT, agent_id TEXT, detector TEXT, signature TEXT, model TEXT, cohort TEXT, status TEXT, priority INTEGER, applied_at TEXT, updated_at TEXT, change_id TEXT)").execute(&pool).await.unwrap();
     sqlx::query("CREATE TABLE dream_tasks (task_id TEXT,agent_id TEXT,model TEXT,cohort TEXT,started_at TEXT,ended_at TEXT,status TEXT,total_tokens INTEGER,cost_micro_usd INTEGER,duration_ms INTEGER,feedback TEXT,trace_ids TEXT)").execute(&pool).await.unwrap();
-    sqlx::query("CREATE TABLE dream_changes(id TEXT,operation TEXT,record_id TEXT)")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("CREATE TABLE derived_records(id TEXT,kind TEXT)")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("CREATE TABLE derived_record_versions(record_id TEXT,version INTEGER,text TEXT,change_id TEXT)").execute(&pool).await.unwrap();
-    sqlx::query("CREATE TABLE dream_exposures(trace_id TEXT,agent_id TEXT,kind TEXT,subject TEXT,version TEXT)").execute(&pool).await.unwrap();
-    sqlx::query("CREATE TABLE dream_skill_proposals(id TEXT,applied_at TEXT)")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("CREATE TABLE dream_skill_versions(proposal_id TEXT,skill TEXT,before_hash TEXT,after_hash TEXT)").execute(&pool).await.unwrap();
     sqlx::query("CREATE TABLE dream_task_signals (task_id TEXT,detector TEXT,signature TEXT)")
         .execute(&pool)
         .await
@@ -58,95 +43,10 @@ async fn task(
     }
 }
 
-async fn expose(
-    pool: &SqlitePool,
-    trace: &str,
-    actor: &str,
-    kind: &str,
-    subject: &str,
-    version: &str,
-) {
-    sqlx::query("INSERT INTO dream_exposures VALUES(?1,?2,?3,?4,?5)")
-        .bind(trace)
-        .bind(actor)
-        .bind(kind)
-        .bind(subject)
-        .bind(version)
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
-async fn guidance_edit_requires_exact_versions_and_excludes_mixed_exposures() {
+async fn compares_work_before_and_after_unless_a_retired_change_is_linked() {
     let pool = fixture("tool_failure", "measuring").await;
-    sqlx::query("UPDATE dream_issues SET change_id='c'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO dream_changes VALUES('c','rephrase','g')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO derived_records VALUES('g','guidance')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO derived_record_versions VALUES('g',1,'old wording','prior'),('g',2,'new wording','c')").execute(&pool).await.unwrap();
-    let old = rushdino_common::digest::sha256_hex(b"old wording");
-    let new = rushdino_common::digest::sha256_hex(b"new wording");
-    for id in ["before", "before_missing", "before_mixed"] {
-        task(&pool, id, "2026-05-01", "follow_up", true, "tool_failure").await;
-    }
-    for id in ["after", "after_wrong_actor", "after_mixed"] {
-        task(&pool, id, "2026-07-01", "follow_up", false, "tool_failure").await;
-    }
-    for id in ["before", "before_mixed"] {
-        expose(&pool, id, "bot", "guidance", "g", &old).await;
-    }
-    for id in ["after", "after_mixed"] {
-        expose(&pool, id, "bot", "guidance", "g", &new).await;
-    }
-    expose(&pool, "before_mixed", "bot", "guidance", "g", &new).await;
-    expose(&pool, "after_mixed", "bot", "guidance", "g", &old).await;
-    expose(&pool, "after_wrong_actor", "other", "guidance", "g", &new).await;
-    let (before, after) = samples(&pool, "i").await.unwrap();
-    assert_eq!(
-        (
-            before.tasks,
-            after.tasks,
-            before.signal_rate,
-            after.signal_rate
-        ),
-        (1, 1, Some(1.0), Some(0.0))
-    );
-    sqlx::query("DELETE FROM derived_record_versions WHERE version=1")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(samples(&pool, "i").await.unwrap().0.tasks, 0);
-}
-
-#[tokio::test]
-async fn new_guidance_compares_an_unexposed_baseline_to_exposed_work() {
-    let pool = fixture("tool_failure", "measuring").await;
-    sqlx::query("UPDATE dream_issues SET change_id='c'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO dream_changes VALUES('c','add','g')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO derived_records VALUES('g','guidance')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO derived_record_versions VALUES('g',1,'new wording','c')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    for id in ["before", "before_exposed"] {
+    for id in ["before", "before_too"] {
         task(&pool, id, "2026-05-01", "follow_up", true, "tool_failure").await;
     }
     task(
@@ -158,9 +58,17 @@ async fn new_guidance_compares_an_unexposed_baseline_to_exposed_work() {
         "tool_failure",
     )
     .await;
-    let hash = rushdino_common::digest::sha256_hex(b"new wording");
-    expose(&pool, "before_exposed", "bot", "guidance", "g", &hash).await;
-    expose(&pool, "after", "bot", "guidance", "g", &hash).await;
     let (before, after) = samples(&pool, "i").await.unwrap();
     assert_eq!((before.tasks, after.tasks), (1, 1));
+    assert_eq!(
+        (before.signal_rate, after.signal_rate),
+        (Some(1.0), Some(0.0))
+    );
+
+    sqlx::query("UPDATE dream_issues SET change_id='c'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (before, after) = samples(&pool, "i").await.unwrap();
+    assert_eq!((before.tasks, after.tasks), (0, 0));
 }

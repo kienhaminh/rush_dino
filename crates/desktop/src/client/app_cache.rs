@@ -5,7 +5,7 @@
 //! - `workspace.json`: bots, conversations list, tasks, attention, telegram, activity, models, notes
 //! - `chats.json`: recent messages for Home conversations and peer direct chats
 //! - `spaces.json`: Space list, folder trees, presence, and opened file details
-//! - `brain.json`: derived memory records, near collisions, pins, changelog, and skills
+//! - `brain.json`: the bots' notes, pins, changelog, and skills
 //! - `social.json`: groups list/details, channels list/picked/details, and bot routines/skills
 //!
 //! In-memory reads stay zero-copy-fast and disk writes are coalesced per bucket on Tokio's
@@ -23,9 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::models::brain::{
-    BrainChange, DerivedRecord, NearCollision, PinnedInstruction, SkillRecord,
-};
+use crate::models::brain::{BrainChange, NoteRecord, PinnedInstruction, SkillRecord};
 use crate::models::spaces::{FileDetail, FolderSpace, SpacePresence, SpaceTree};
 use crate::models::{
     AgentSummary, AttentionItem, AvailableModel, BotTelegramStatus, ChatMessage,
@@ -533,9 +531,7 @@ pub struct BrainCache {
     #[serde(default)]
     pub updated_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub records: Option<Vec<DerivedRecord>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collisions: Option<Vec<NearCollision>>,
+    pub records: Option<Vec<NoteRecord>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<Vec<PinnedInstruction>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,7 +546,6 @@ impl Default for BrainCache {
             version: CURRENT_VERSION,
             updated_at_ms: 0,
             records: None,
-            collisions: None,
             pins: None,
             changes: None,
             skills: None,
@@ -844,7 +839,7 @@ mod tests {
         assert_eq!(load_json_from::<SpacesCache>(&spaces_path), spaces);
 
         let brain = BrainCache {
-            records: Some(vec![DerivedRecord {
+            records: Some(vec![NoteRecord {
                 id: "r1".into(),
                 text: "Remember concise replies".into(),
                 ..Default::default()
