@@ -1,9 +1,8 @@
-//! The Memory and History tabs: Memory in one look (instructions, then notes under whom they
-//! are for), the changelog with Undo, and the item inspector.
+//! The Memory and History tabs: Memory in one look (instructions, then notes), the changelog with Undo, and the item inspector.
 
 use gpui::{
     Anchor, AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement as _,
-    SharedString, Styled, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled, StyledText, Window, div, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -11,7 +10,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::brain::{
     BrainChange, BrainData, BrainLoad, BrainTab, MemoryEntry, UNDO_REASONS, UndoState,
     action_label, actor_label, can_undo, change_phrase, change_was, entry_history, filter_changes,
-    format_day, format_when, memory_entries, noted_by, overview, plain_text, scope_audience,
+    format_day, format_when, memory_entries, noted_by, overview, plain_text,
 };
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{ActiveRushTheme as _, RushTheme, TYPE_MICRO, action_icon};
@@ -54,13 +53,14 @@ pub(super) fn render(
     parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
-/// The key [`BrainView::open`] keeps the unused entries under; no scope is called this.
+/// The key [`BrainView::open`] keeps the unused entries under.
 const RETIRED: &str = "retired";
 /// The key for the user's instructions.
 const INSTRUCTIONS: &str = "instructions";
+/// The key for the bots' notes.
+const NOTES: &str = "notes";
 
-/// All of Memory in one look: the user's instructions, then the bots' notes under whom they
-/// are for.
+/// All of Memory in one look: the user's instructions, then the bots' notes.
 fn render_overview(
     view: &BrainView,
     data: &BrainData,
@@ -87,7 +87,7 @@ fn render_overview(
     let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
     let entries = memory_entries(records, pins);
     let searching = !view.query.trim().is_empty();
-    let shown = overview(&entries, &view.query, &context.names);
+    let shown = overview(&entries, &view.query);
 
     let mut sections = Vec::new();
     if let Some(error) = data.pins.error() {
@@ -116,31 +116,32 @@ fn render_overview(
         };
     }
 
-    let mut groups = Vec::new();
-    if !shown.instructions.is_empty() {
-        let title = "Your Instructions".to_owned();
-        groups.push((INSTRUCTIONS.to_owned(), title, shown.instructions));
-    }
-    for (key, notes) in shown.notes {
-        let title = context.names.label(&key);
-        groups.push((key, title, notes));
-    }
-    if !shown.retired.is_empty() {
-        let title = "No Longer Used".to_owned();
-        groups.push((RETIRED.to_owned(), title, shown.retired));
-    }
+    let groups = [
+        (INSTRUCTIONS, "Your Instructions", shown.instructions),
+        (NOTES, "Notes", shown.notes),
+        (RETIRED, "No Longer Used", shown.retired),
+    ];
     for (key, title, entries) in groups {
+        if entries.is_empty() {
+            continue;
+        }
         let items = entries
             .into_iter()
             .map(|entry| entry_item(view, context, entry, now, rush, cx))
             .collect();
         let shown = parts::Shown {
-            open: view.open.contains(&key),
+            open: view.open.contains(key),
             all: searching,
             folded: key == RETIRED,
-            key,
+            key: key.to_owned(),
         };
-        sections.push(parts::section_grid(title, shown, items, rush, cx));
+        sections.push(parts::section_grid(
+            title.to_owned(),
+            shown,
+            items,
+            rush,
+            cx,
+        ));
     }
     parts::page("brain-memory-scroll", sections, padding)
 }
@@ -174,16 +175,7 @@ fn entry_item(
     let text = plain_text(&entry.text);
     let content = match &entry.topic {
         Some(topic) => parts::Item::new(tile, topic.clone(), text),
-        None => {
-            let day = format_day(&entry.updated_at, now);
-            // Most instructions reach the whole team; only one that does not says for whom.
-            let detail = if entry.pinned && entry.scope != "general" {
-                format!("{} only, {day}", context.names.label(&entry.scope))
-            } else {
-                day
-            };
-            parts::Item::new(tile, text, detail)
-        }
+        None => parts::Item::new(tile, text, format_day(&entry.updated_at, now)),
     };
     let item = Selected::Entry(entry.id.clone());
     let selected = view.selected.as_ref() == Some(&item);
@@ -444,25 +436,6 @@ fn change_step(
     }
 }
 
-/// "Scope: [stack] Whole team".
-fn reach_value(
-    bots: &[String],
-    label: String,
-    context: &BrainContext,
-    face: gpui::Hsla,
-    rush: RushTheme,
-    cx: &gpui::App,
-) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .when(!bots.is_empty(), |this| {
-            this.child(parts::avatar_stack(bots, &context.agents, face, rush, cx))
-        })
-        .child(label)
-        .into_any_element()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_inspector(
     view: &BrainView,
@@ -487,18 +460,15 @@ fn render_inspector(
         .into_iter()
         .map(|change| change_step(view, data, context, change, now, rush, cx))
         .collect();
-    // The avatars of a scope ring in the sheet they stand on.
-    let face = rush.item;
-    let names = &context.names;
-
     let (title, body): (&str, Vec<AnyElement>) = if let Some(record) = record {
-        let audience = scope_audience(&record.memory_scope, names, &context.bots);
-        let mut facts = vec![parts::kv_row(
-            "Scope",
-            reach_value(&audience.bots, audience.label, context, face, rush, cx),
-            rush,
-        )];
-        facts.extend(noted_by(record).map(|bot| parts::kv_row("Noted by", names.bot(bot), rush)));
+        let noted_by = noted_by(record).map(|id| {
+            let bot = context.agents.iter().find(|agent| agent.id == id);
+            bot.map_or(id, |bot| bot.name.as_str()).to_owned()
+        });
+        let mut facts: Vec<AnyElement> = noted_by
+            .map(|bot| parts::kv_row("Noted by", bot, rush))
+            .into_iter()
+            .collect();
         facts.push(parts::kv_row(
             "Updated",
             format_day(&record.updated_at, now),
@@ -517,14 +487,10 @@ fn render_inspector(
             "Replaced"
         } else if pin.always_apply == Some(false) {
             "When relevant"
-        } else if pin.scope_owner.is_empty() && pin.delivered {
-            "In Dino’s prompt"
-        } else if pin.scope_owner.is_empty() {
-            "Over Dino’s budget"
         } else if pin.delivered {
-            "In prompt"
+            "In every prompt"
         } else {
-            "Over budget"
+            "Over the prompt budget"
         };
         if steps.is_empty() {
             steps.push(TrailStep {
@@ -535,14 +501,7 @@ fn render_inspector(
                 details: Vec::new(),
             });
         }
-        let scope = pin.scope_key();
-        let audience = scope_audience(&scope, names, &context.bots);
         let facts = vec![
-            parts::kv_row(
-                "Scope",
-                reach_value(&audience.bots, audience.label, context, face, rush, cx),
-                rush,
-            ),
             parts::kv_row("Status", status, rush),
             parts::kv_row("Pinned", format_day(&pin.created_at, now), rush),
             parts::kv_row("Updated", format_day(&pin.updated_at, now), rush),

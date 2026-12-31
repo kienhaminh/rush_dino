@@ -23,7 +23,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
-use crate::models::brain::{BrainTab, EscapeStep, ScopeNames, escape_step};
+use crate::models::brain::{BrainTab, EscapeStep, escape_step};
 use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
@@ -46,12 +46,9 @@ pub(super) enum Selected {
     Skill(String),
 }
 
-/// What a tab renders from beyond `BrainData`: names for scopes and the bots.
+/// What a tab renders from beyond `BrainData`: the bots.
 pub(super) struct BrainContext {
-    pub names: ScopeNames,
     pub agents: Vec<AgentSummary>,
-    /// Every bot, Main first: who a General item reaches.
-    pub bots: Vec<String>,
     pub main_name: String,
 }
 
@@ -350,21 +347,7 @@ impl Render for BrainView {
                 .map(|a| a.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "Dino".to_owned());
-            let projects = s
-                .spaces
-                .list
-                .iter()
-                .map(|space| (space.id.clone(), space.name.clone()));
-            let names = ScopeNames::new(
-                projects,
-                agents.iter().map(|a| (a.id.clone(), a.name.clone())),
-            );
-            let context = BrainContext {
-                names,
-                bots: agents.iter().map(|a| a.id.clone()).collect(),
-                agents,
-                main_name,
-            };
+            let context = BrainContext { agents, main_name };
             (s.brain.clone(), context)
         };
 

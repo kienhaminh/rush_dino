@@ -1,4 +1,4 @@
-//! Failure modes: a bot's private files imported as General Memory, an import that fails half
+//! Failure modes: a bot's private files imported as everyday notes, an import that fails half
 //! way and leaves files renamed or rows written, and a retry that adds rows twice.
 use std::fs;
 
@@ -36,20 +36,20 @@ fn old_home() -> tempfile::TempDir {
     home
 }
 
-async fn general_texts(pool: &SqlitePool) -> Vec<(String, String, String)> {
+async fn note_texts(pool: &SqlitePool) -> Vec<(String, String)> {
     sqlx::query(
-        "SELECT content, provenance, scope FROM memory_lessons WHERE provenance GLOB 'legacy:import:*' ORDER BY content",
+        "SELECT content, provenance FROM memory_lessons WHERE provenance GLOB 'legacy:import:*' ORDER BY content",
     )
     .fetch_all(pool)
     .await
     .unwrap()
     .into_iter()
-    .map(|row| (row.get("content"), row.get("provenance"), row.get("scope")))
+    .map(|row| (row.get("content"), row.get("provenance")))
     .collect()
 }
 
 #[tokio::test]
-async fn files_become_scoped_rows_and_are_renamed_once() {
+async fn files_become_notes_and_are_renamed_once() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let home = old_home();
     let report = import_memory_files(&pool, home.path()).await.unwrap();
@@ -63,7 +63,7 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
         }
     );
 
-    let general = general_texts(&pool).await;
+    let general = note_texts(&pool).await;
     let texts: Vec<&str> = general.iter().map(|(text, ..)| text.as_str()).collect();
     assert_eq!(
         texts,
@@ -73,13 +73,12 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
             "The user prefers tabs."
         ]
     );
-    assert!(general.iter().all(|(_, _, scope)| scope == "general"));
     assert!(general[2].1.contains("MEMORY.md#L3"), "{:?}", general[2]);
     assert!(
         !general
             .iter()
             .any(|(text, ..)| text.contains("private-task-token-99") || text.contains("RFC")),
-        "a bot's private files must not become General Memory"
+        "a bot's own files are not everyday notes"
     );
 
     let archived: String = sqlx::query_scalar(
@@ -89,7 +88,7 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
     .await
     .unwrap();
     assert_eq!(archived, "Prefer primary RFC drafts.");
-    let notes = super::super::unified::search(&pool, &["bot:scout".into()], "draft", 5)
+    let notes = super::super::unified::search(&pool, "draft", 5)
         .await
         .unwrap();
     assert_eq!(notes.len(), 1);
@@ -122,7 +121,7 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
         ImportReport::default()
     );
     assert!(root.join("MEMORY.md").exists());
-    assert_eq!(general_texts(&pool).await.len(), 3);
+    assert_eq!(note_texts(&pool).await.len(), 3);
 }
 
 #[tokio::test]
@@ -143,7 +142,7 @@ async fn a_failed_import_leaves_every_file_and_no_row_then_a_retry_imports_once(
     ] {
         assert!(root.join(file).exists(), "{file} must be left as it was");
     }
-    assert!(general_texts(&pool).await.is_empty());
+    assert!(note_texts(&pool).await.is_empty());
 
     sqlx::query("ALTER TABLE seat_notes_away RENAME TO bot_notes")
         .execute(&pool)
@@ -172,7 +171,7 @@ async fn a_file_that_cannot_be_renamed_is_imported_and_never_read_again() {
         import_memory_files(&pool, root).await.unwrap(),
         ImportReport::default()
     );
-    assert_eq!(general_texts(&pool).await.len(), 3);
+    assert_eq!(note_texts(&pool).await.len(), 3);
 }
 
 #[cfg(unix)]

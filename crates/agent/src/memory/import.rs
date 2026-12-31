@@ -1,6 +1,6 @@
 //! The one-time import of the old Memory files into SQLite (docs/features/memory.md, One store).
 //!
-//! `MEMORY.md` and `memory/**/*.md` become General notes, one per paragraph, naming the file and
+//! `MEMORY.md` and `memory/**/*.md` become notes, one per paragraph, naming the file and
 //! line they came from; `agents/<id>/MEMORY.md` becomes that bot's first seat notes version and
 //! `memory/agents/<id>/tasks.md` its task log rows. Each file is then renamed to
 //! `<name>.imported`. The import runs once: its rows and a marker commit together, so a failure
@@ -260,8 +260,8 @@ async fn import_general(
     for (line, text) in paragraphs(content) {
         // No attribute: recall reads one as the note's topic, and a file position is not one.
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO memory_lessons (id, scope, owner, content, provenance, updated_at) \
-             VALUES (?1, 'general', COALESCE((SELECT id FROM bots WHERE is_main = 1), 'main'), ?2, ?3, ?4)",
+            "INSERT OR IGNORE INTO memory_lessons (id, owner, content, provenance, updated_at) \
+             VALUES (?1, COALESCE((SELECT id FROM bots WHERE is_main = 1), 'main'), ?2, ?3, ?4)",
         )
         .bind(stable_id(&[relative, &line.to_string(), &text]))
         .bind(&text)

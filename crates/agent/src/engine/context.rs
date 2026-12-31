@@ -122,6 +122,7 @@ impl TurnContext<'_> {
         jev: Option<&crate::jev::JevClient>,
         environment: crate::memory::unified::RecallEnvironment<'_>,
     ) -> Result<Message> {
+        use crate::memory::unified;
         let scope = &self.scope;
         let bot = self.bot.id.as_str();
         let group_turn = self.source == Some("group") || scope.chat.starts_with("group:");
@@ -141,10 +142,9 @@ impl TurnContext<'_> {
                 text.push_str(section);
             }
         };
+        let group = group && unified::available(pool, bot, scope.chat).await;
         if (personal || group) && !query.trim().is_empty() {
-            use crate::memory::unified;
-            let scopes = unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await;
-            let items = unified::relevant(pool, &scopes, query, 8, jev, false, environment).await?;
+            let items = unified::relevant(pool, query, 8, jev, false, environment).await?;
             let mut notes: Vec<_> = items
                 .into_iter()
                 .filter(|item| item.content.chars().count() <= 600)
@@ -163,11 +163,7 @@ impl TurnContext<'_> {
                     }
                 }
             }
-            if !notes.is_empty()
-                && ((!group && jev.is_none())
-                    || unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await
-                        == scopes)
-            {
+            if !notes.is_empty() && (!group || unified::available(pool, bot, scope.chat).await) {
                 let mut msg = Message::new(
                     format!("memory:{bot}"),
                     Role::User,
@@ -203,10 +199,9 @@ impl TurnContext<'_> {
                 &format!("# Environment\n\n{}", environment.join("\n\n")),
             );
         }
-        if !group_turn && !matches!(scope.audience, Audience::Outside) {
+        if (!group_turn || group) && !matches!(scope.audience, Audience::Outside) {
             use crate::pinned_instructions::{render, titled, topical_body};
-            let owner = if personal { bot } else { "" };
-            let applicable = pins.applicable_for(owner, query).await?;
+            let applicable = pins.applicable(query).await?;
             let (standing, topical) =
                 applicable.split_at(applicable.partition_point(|p| p.always_apply));
             if let Some(body) = render(standing) {

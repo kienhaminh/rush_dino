@@ -39,8 +39,8 @@ async fn a_turn_writes_no_memory_and_search_reads_notes() {
     assert_eq!(written, 0, "a turn wrote a note");
 
     sqlx::query(
-        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-         VALUES('note','general','main','GLOBAL_MARKER use tabs','bot','2026-12-01T00:00:00Z')",
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+         VALUES('note','main','GLOBAL_MARKER use tabs','bot','2026-12-01T00:00:00Z')",
     )
     .execute(&pool)
     .await

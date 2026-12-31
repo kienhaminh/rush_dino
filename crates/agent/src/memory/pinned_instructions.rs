@@ -1,7 +1,6 @@
-//! Operator-pinned instructions, scoped to the team or an individual bot. Active pins
-//! supersede older pins only on the same scope and claim key. Dreaming maintains team pins;
-//! personal pins are excluded from its input, edits, and undo to keep them private.
-//! Original words and Dreaming changes remain available to the operator.
+//! The user's own instructions, in the memory every bot shares. An active pin supersedes older
+//! pins only on the same claim key. Original words and Dreaming changes remain available to the
+//! operator.
 
 use std::sync::Arc;
 
@@ -25,11 +24,10 @@ const FALLBACK_DIGEST_BYTES: usize = 4;
 pub struct PinnedInstruction {
     pub id: String,
     pub text: String,
-    /// Explicitly applies across topics within the authorized scope.
+    /// Explicitly applies across topics.
     pub always_apply: bool,
     pub subject: String,
     pub attribute: String,
-    pub scope_owner: String,
     pub source_bot_id: Option<String>,
     pub conversation_id: Option<String>,
     pub source_message_id: Option<String>,
@@ -43,9 +41,18 @@ pub struct PinnedInstruction {
 
 impl PinnedInstruction {
     /// A digest-shaped project ID alone is insufficient evidence that a
-    /// label was generated. Match the complete key derived from this text.
+    /// label was generated. Match the complete key derived from this text, or
+    /// from its words after the "For <bot>: " that shared memory put before them.
     fn topic(&self) -> &str {
-        if self.attribute == fallback_attribute(&self.text) {
+        let named = self.text.starts_with("For ")
+            && self.text.match_indices(": ").any(|(at, sep)| {
+                let given = fallback_attribute(&self.text[at + sep.len()..]);
+                self.attribute.ends_with(&given)
+            });
+        if self.attribute == fallback_attribute(&self.text)
+            || named
+            || self.attribute.strip_prefix("instruction ") == Some(&self.id)
+        {
             ""
         } else {
             &self.attribute
@@ -67,13 +74,6 @@ pub struct NewPin {
     pub instructed_at: Option<DateTime<Utc>>,
 }
 
-/// Scope of an operator instruction. Personal pins belong to the authoring bot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PinScope {
-    Team,
-    Personal(String),
-}
-
 /// Source already authenticated as a direct operator message by the caller.
 #[derive(Debug, Clone)]
 pub struct TrustedPinSource {
@@ -88,7 +88,7 @@ pub struct PinnedInstructions {
     budget_chars: usize,
 }
 
-const COLUMNS: &str = "id,text,always_apply,subject,attribute,scope_owner,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
+const COLUMNS: &str = "id,text,always_apply,subject,attribute,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
                        created_at,updated_at,superseded_by,removed_at";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
@@ -106,36 +106,32 @@ impl PinnedInstructions {
     /// the newest such pin. A pin already created from the
     /// same source message is returned unchanged.
     pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
-        self.create_inner(pin, "", None, None).await
+        self.create_inner(pin, None, None).await
     }
 
-    /// Creates a scoped pin from a caller-validated direct operator message.
-    pub async fn create_scoped(
+    /// Creates a pin from a caller-validated direct operator message.
+    pub async fn create_from(
         &self,
         pin: NewPin,
         source: TrustedPinSource,
-        scope: PinScope,
     ) -> Result<PinnedInstruction> {
-        self.create_scoped_target(pin, source, scope, None).await
+        self.create_target(pin, source, None).await
     }
 
-    /// Replace one active personal pin using a newly authenticated operator message.
-    pub async fn replace_personal(
+    /// Replace one active pin using a newly authenticated operator message.
+    pub async fn replace(
         &self,
         pin: NewPin,
         source: TrustedPinSource,
         target_id: &str,
     ) -> Result<PinnedInstruction> {
-        let owner = source.bot_id.clone();
-        self.create_scoped_target(pin, source, PinScope::Personal(owner), Some(target_id))
-            .await
+        self.create_target(pin, source, Some(target_id)).await
     }
 
-    async fn create_scoped_target(
+    async fn create_target(
         &self,
         mut pin: NewPin,
         source: TrustedPinSource,
-        scope: PinScope,
         target_id: Option<&str>,
     ) -> Result<PinnedInstruction> {
         if source.bot_id.trim().is_empty()
@@ -146,18 +142,9 @@ impl PinnedInstructions {
                 "A trusted pin source needs a bot, message, and conversation.".into(),
             ));
         }
-        let owner = match scope {
-            PinScope::Team => String::new(),
-            PinScope::Personal(owner) if owner == source.bot_id => owner,
-            PinScope::Personal(_) => {
-                return Err(AppError::Validation(
-                    "Personal pins must belong to the source bot.".into(),
-                ))
-            }
-        };
         let text = self.checked_text(&pin.text)?;
         let mut digest = Sha256::new();
-        for part in [&source.conversation_id, &source.message_id, &owner, &text] {
+        for part in [&source.conversation_id, &source.message_id, &text] {
             digest.update((part.len() as u64).to_be_bytes());
             digest.update(part.as_bytes());
         }
@@ -170,7 +157,6 @@ impl PinnedInstructions {
         pin.conversation_id = Some(source.conversation_id);
         self.create_inner(
             pin,
-            &owner,
             Some((&source.message_id, &dedupe, &source.bot_id)),
             target_id,
         )
@@ -180,14 +166,13 @@ impl PinnedInstructions {
     async fn create_inner(
         &self,
         pin: NewPin,
-        owner: &str,
-        scoped_source: Option<(&str, &str, &str)>,
+        trusted_source: Option<(&str, &str, &str)>,
         target_id: Option<&str>,
     ) -> Result<PinnedInstruction> {
         let text = self.checked_text(&pin.text)?;
         let instructed_at = pin.instructed_at.unwrap_or_else(Utc::now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some((_, dedupe, _)) = scoped_source {
+        if let Some((_, dedupe, _)) = trusted_source {
             if let Some(row) = sqlx::query(&format!(
                 "SELECT {COLUMNS} FROM pinned_instructions WHERE scoped_dedupe_key=?1"
             ))
@@ -211,9 +196,9 @@ impl PinnedInstructions {
         let mut always_apply = pin.always_apply;
         let attribute = if let Some(target_id) = target_id {
             let row = sqlx::query(&format!(
-                "SELECT attribute, text, always_apply, COALESCE(instructed_at, created_at) AS given FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"
+                "SELECT attribute, text, always_apply, COALESCE(instructed_at, created_at) AS given FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"
             ))
-            .bind(target_id).bind(owner).fetch_optional(&mut *tx).await?
+            .bind(target_id).fetch_optional(&mut *tx).await?
             .ok_or_else(not_found)?;
             let given: String = row.try_get("given")?;
             if DateTime::parse_from_rfc3339(&given)
@@ -238,11 +223,10 @@ impl PinnedInstructions {
         let now = Utc::now().to_rfc3339();
         let on_key: Vec<(String, String, bool)> = sqlx::query_as(&format!(
             "SELECT id, COALESCE(instructed_at, created_at), ({ACTIVE}) FROM pinned_instructions \
-             WHERE subject=?1 AND attribute=?2 AND scope_owner=?3"
+             WHERE subject=?1 AND attribute=?2"
         ))
         .bind(SUBJECT)
         .bind(&attribute)
-        .bind(owner)
         .fetch_all(&mut *tx)
         .await?;
         // An edit may move a generated key. It may only supersede the
@@ -263,14 +247,13 @@ impl PinnedInstructions {
         if newer.is_none() {
             sqlx::query(&format!(
                 "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-                 WHERE subject=?3 AND scope_owner=?5 AND {ACTIVE} \
-                 AND ((?6 IS NULL AND attribute=?4) OR id=?6)"
+                 WHERE subject=?3 AND {ACTIVE} \
+                 AND ((?5 IS NULL AND attribute=?4) OR id=?5)"
             ))
             .bind(&id)
             .bind(&now)
             .bind(SUBJECT)
             .bind(&attribute)
-            .bind(owner)
             .bind(target_id)
             .execute(&mut *tx)
             .await?;
@@ -278,8 +261,8 @@ impl PinnedInstructions {
         sqlx::query(
             "INSERT INTO pinned_instructions \
              (id,text,subject,attribute,source_message_id,conversation_id,created_at,\
-              updated_at,instructed_at,superseded_by,original_text,scope_owner,operator_message_id,scoped_dedupe_key,source_bot_id,always_apply) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2,?10,?11,?12,?13,?14)",
+              updated_at,instructed_at,superseded_by,original_text,operator_message_id,scoped_dedupe_key,source_bot_id,always_apply) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2,?10,?11,?12,?13)",
         )
         .bind(&id)
         .bind(&text)
@@ -290,10 +273,9 @@ impl PinnedInstructions {
         .bind(&now)
         .bind(instructed_at.to_rfc3339())
         .bind(&newer)
-        .bind(owner)
-        .bind(scoped_source.map(|s| s.0))
-        .bind(scoped_source.map(|s| s.1))
-        .bind(scoped_source.map(|s| s.2))
+        .bind(trusted_source.map(|s| s.0))
+        .bind(trusted_source.map(|s| s.1))
+        .bind(trusted_source.map(|s| s.2))
         .bind(always_apply.unwrap_or(false))
         .execute(&mut *tx)
         .await?;
@@ -315,19 +297,11 @@ impl PinnedInstructions {
             .collect()
     }
 
-    /// Remove only the selected active personal pin; superseded rows remain inactive.
-    pub async fn forget_personal(
-        &self,
-        bot_id: &str,
-        id: &str,
-        requested_at: DateTime<Utc>,
-    ) -> Result<()> {
-        if bot_id.trim().is_empty() {
-            return Err(not_found());
-        }
+    /// Remove only the selected active pin; superseded rows remain inactive.
+    pub async fn forget(&self, id: &str, requested_at: DateTime<Utc>) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let given: String = sqlx::query_scalar(&format!("SELECT COALESCE(instructed_at, created_at) FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"))
-            .bind(id).bind(bot_id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+        let given: String = sqlx::query_scalar(&format!("SELECT COALESCE(instructed_at, created_at) FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"))
+            .bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
         if DateTime::parse_from_rfc3339(&given)
             .map_err(|_| AppError::Validation("Invalid pin timestamp".into()))?
             > requested_at
@@ -337,35 +311,35 @@ impl PinnedInstructions {
             ));
         }
         let now = Utc::now().to_rfc3339();
-        sqlx::query(&format!("UPDATE pinned_instructions SET removed_at=?1, updated_at=?1 WHERE id=?2 AND scope_owner=?3 AND {ACTIVE}"))
-            .bind(now).bind(id).bind(bot_id).execute(&mut *tx).await?;
+        sqlx::query(&format!(
+            "UPDATE pinned_instructions SET removed_at=?1, updated_at=?1 WHERE id=?2 AND {ACTIVE}"
+        ))
+        .bind(now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// Standing pins that fit even without a topical query.
-    pub async fn delivered_for(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
-        self.applicable_for(bot_id, "").await
+    pub async fn delivered(&self) -> Result<Vec<PinnedInstruction>> {
+        self.applicable("").await
     }
 
     /// Standing directions have first claim on the budget. Select topical
-    /// pins independently of lessons, locally, after checking ownership.
-    pub async fn applicable_for(
-        &self,
-        bot_id: &str,
-        query: &str,
-    ) -> Result<Vec<PinnedInstruction>> {
+    /// pins independently of lessons, locally.
+    pub async fn applicable(&self, query: &str) -> Result<Vec<PinnedInstruction>> {
         use super::unified::{recall_query, topical_score, words};
 
         let mut tx = self.pool.begin().await?;
-        let scope = format!("{ACTIVE} AND deleted_at IS NULL AND scope_owner IN ('',?1)");
+        let live = format!("{ACTIVE} AND deleted_at IS NULL");
         let mut left = self.budget_chars;
         let mut selected = Vec::new();
         for row in sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM pinned_instructions WHERE {scope} AND always_apply=1
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE {live} AND always_apply=1
              ORDER BY created_at DESC, rowid DESC"
         ))
-        .bind(bot_id)
         .fetch_all(&mut *tx)
         .await?
         {
@@ -388,11 +362,10 @@ impl PinnedInstructions {
         for row in sqlx::query(&format!(
             "SELECT {COLUMNS} FROM pinned_instructions
              JOIN (SELECT rowid AS hit, rank AS score FROM pinned_instructions_fts
-                   WHERE pinned_instructions_fts MATCH ?2) ON hit=pinned_instructions.rowid
-             WHERE {scope} AND always_apply=0
+                   WHERE pinned_instructions_fts MATCH ?1) ON hit=pinned_instructions.rowid
+             WHERE {live} AND always_apply=0
              ORDER BY score, created_at DESC, id LIMIT 32"
         ))
-        .bind(bot_id)
         .bind(expression)
         .fetch_all(&mut *tx)
         .await?
@@ -504,7 +477,7 @@ pub async fn snapshot_in(tx: &mut sqlx::SqliteConnection, id: &str) -> Result<Pi
 pub async fn active_snapshots(pool: &SqlitePool) -> Result<Vec<PinSnapshot>> {
     let mut connection = pool.acquire().await?;
     let ids: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT id FROM pinned_instructions WHERE {ACTIVE} AND scope_owner='' ORDER BY created_at, rowid"
+        "SELECT id FROM pinned_instructions WHERE {ACTIVE} ORDER BY created_at, rowid"
     ))
     .fetch_all(&mut *connection)
     .await?;
@@ -550,7 +523,7 @@ pub async fn edit_in(
         ),
     };
     let changed = sqlx::query(&format!(
-        "UPDATE pinned_instructions SET {set}, updated_at=?2 WHERE id=?1 AND scope_owner='' AND {ACTIVE}"
+        "UPDATE pinned_instructions SET {set}, updated_at=?2 WHERE id=?1 AND {ACTIVE}"
     ))
     .bind(&first.id)
     .bind(&now)
@@ -577,7 +550,7 @@ pub async fn restore_in(
     let now = Utc::now().to_rfc3339();
     let restored = sqlx::query(
         "UPDATE pinned_instructions SET text=?2, original_text=?3, superseded_by=?4, \
-         removed_at=?5, deleted_at=?6, updated_at=?7 WHERE id=?1 AND scope_owner='' AND updated_at=?8",
+         removed_at=?5, deleted_at=?6, updated_at=?7 WHERE id=?1 AND updated_at=?8",
     )
     .bind(&before.id)
     .bind(&before.text)
@@ -635,17 +608,12 @@ fn lines(pins: &[PinnedInstruction]) -> String {
     let lines: Vec<String> = pins
         .iter()
         .map(|pin| {
-            let audience = if pin.scope_owner.is_empty() {
-                "Whole team"
-            } else {
-                "You only"
-            };
             let topic = pin.topic();
             let text = pin.text.replace('\n', "\n  ");
             if pin.always_apply || topic.is_empty() {
-                format!("- [{audience}] {text}")
+                format!("- {text}")
             } else {
-                format!("- [{audience}] [{}] {text}", serde_json::json!(topic))
+                format!("- [{}] {text}", serde_json::json!(topic))
             }
         })
         .collect();
@@ -736,7 +704,6 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
         always_apply: row.try_get("always_apply")?,
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,
-        scope_owner: row.try_get("scope_owner")?,
         source_bot_id: row.try_get("source_bot_id")?,
         conversation_id: row.try_get("conversation_id")?,
         source_message_id: row.try_get("source_message_id")?,
@@ -748,7 +715,7 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
 }
 
 #[cfg(test)]
-mod scoped_tests {
+mod shared_tests {
     use super::*;
 
     #[tokio::test]
@@ -764,24 +731,21 @@ mod scoped_tests {
             text: text.into(),
             ..Default::default()
         };
-        let owner = PinScope::Personal("alice".into());
         let old = store
-            .create_scoped(pin("Check video editing"), source("1"), owner.clone())
+            .create_from(pin("Check video editing"), source("1"))
             .await
             .unwrap();
         let other = store
-            .create_scoped(pin("Review payroll data"), source("2"), owner)
+            .create_from(pin("Review payroll data"), source("2"))
             .await
             .unwrap();
         assert!(matches!(
-            store
-                .replace_personal(pin(&other.text), source("3"), &old.id)
-                .await,
+            store.replace(pin(&other.text), source("3"), &old.id).await,
             Err(AppError::Conflict(_))
         ));
         assert_eq!(store.active().await.unwrap().len(), 2);
         let new = store
-            .replace_personal(pin("Check OTP login"), source("4"), &old.id)
+            .replace(pin("Check OTP login"), source("4"), &old.id)
             .await
             .unwrap();
         assert_eq!(new.attribute, fallback_attribute(&new.text));
@@ -795,19 +759,9 @@ mod scoped_tests {
                 .as_ref(),
             Some(&new.id)
         );
-        assert!(store
-            .applicable_for("alice", "video editing")
-            .await
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            store.applicable_for("alice", "OTP login").await.unwrap(),
-            [new]
-        );
-        assert_eq!(
-            store.applicable_for("alice", "payroll data").await.unwrap(),
-            [other]
-        );
+        assert!(store.applicable("video editing").await.unwrap().is_empty());
+        assert_eq!(store.applicable("OTP login").await.unwrap(), [new]);
+        assert_eq!(store.applicable("payroll data").await.unwrap(), [other]);
     }
 
     #[tokio::test]
@@ -835,26 +789,23 @@ mod scoped_tests {
                 .await
                 .unwrap();
         }
-        assert!(store.delivered_for("").await.unwrap().is_empty());
+        assert!(store.delivered().await.unwrap().is_empty());
         assert!(store
-            .applicable_for("", "Use red for the logo")
+            .applicable("Use red for the logo")
             .await
             .unwrap()
             .is_empty());
         let legacy_format = store
-            .applicable_for("", "Draft quarterly revenue reports")
+            .applicable("Draft quarterly revenue reports")
             .await
             .unwrap();
         assert_eq!(legacy_format.len(), 1);
         assert_eq!(legacy_format[0].attribute, "response formatting");
-        let payroll = store.applicable_for("", "Prepare payroll").await.unwrap();
+        let payroll = store.applicable("Prepare payroll").await.unwrap();
         assert_eq!(payroll.len(), 1);
         assert_eq!(payroll[0].text, "Use red");
         assert!(render(&payroll).unwrap().contains("payroll"));
-        let legacy = store
-            .applicable_for("", "Plan video editing")
-            .await
-            .unwrap();
+        let legacy = store.applicable("Plan video editing").await.unwrap();
         assert_eq!(legacy.len(), 1);
         assert!(legacy[0].text.contains("video editing"));
         assert!(!render(&legacy).unwrap().contains(&legacy[0].attribute));
@@ -878,19 +829,16 @@ mod scoped_tests {
                 .await
                 .unwrap();
         }
-        let selected = store.applicable_for("", "den do").await.unwrap();
+        let selected = store.applicable("den do").await.unwrap();
         assert_eq!(selected.len(), 4);
         assert_eq!(selected[0].text, "Tiếng Việt");
         let small = PinnedInstructions::new(pool, "Tiếng Việt".chars().count() + 2);
-        assert_eq!(
-            small.applicable_for("", "den do").await.unwrap(),
-            &selected[..1]
-        );
+        assert_eq!(small.applicable("den do").await.unwrap(), &selected[..1]);
         assert_eq!(small.active().await.unwrap().len(), 6);
     }
 
     #[tokio::test]
-    async fn scope_delivery_replacement_and_retry_are_isolated() {
+    async fn every_bot_shares_one_instruction_per_topic() {
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         let store = PinnedInstructions::new(pool.clone(), 2000);
         let pin = |text: &str| NewPin {
@@ -904,79 +852,75 @@ mod scoped_tests {
             message_id: message.into(),
             conversation_id: format!("chat-{bot}"),
         };
-        store.create(pin("Team original")).await.unwrap();
-        let personal = store
-            .create_scoped(
-                pin("Private original"),
-                source("alice", "m1"),
-                PinScope::Personal("alice".into()),
-            )
+        store.create(pin("Original")).await.unwrap();
+        let told = store
+            .create_from(pin("Told Alice"), source("alice", "m1"))
             .await
             .unwrap();
         let repeated = store
-            .create_scoped(
-                pin("Private original"),
-                source("alice", "m1"),
-                PinScope::Personal("alice".into()),
-            )
+            .create_from(pin("Told Alice"), source("alice", "m1"))
             .await
             .unwrap();
-        assert_eq!(personal.id, repeated.id);
-        store
-            .create_scoped(
-                pin("Team replacement"),
-                source("alice", "m1"),
-                PinScope::Team,
-            )
+        assert_eq!(told.id, repeated.id);
+        let latest = store
+            .create_from(pin("Told Bob"), source("bob", "m2"))
             .await
             .unwrap();
-        let private_active = store
-            .create_scoped(
-                pin("Private replacement"),
-                source("alice", "m1"),
-                PinScope::Personal("alice".into()),
+        assert_eq!(store.active().await.unwrap(), std::slice::from_ref(&latest));
+        assert!(render(&store.delivered().await.unwrap())
+            .unwrap()
+            .ends_with("\n- Told Bob"));
+        assert_eq!(latest.source_bot_id.as_deref(), Some("bob"));
+        assert_eq!(active_snapshots(&pool).await.unwrap()[0].id, latest.id);
+        assert!(store.forget(&told.id, Utc::now()).await.is_err());
+        store.forget(&latest.id, Utc::now()).await.unwrap();
+        assert!(store.active().await.unwrap().is_empty());
+    }
+
+    // Failure case: an instruction one bot was given stops matching its subject once its text and
+    // topic name that bot.
+    #[tokio::test]
+    async fn an_instruction_that_now_names_its_bot_still_matches_its_words() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let store = PinnedInstructions::new(pool.clone(), 2000);
+        let given = "Before any upload to the archive always check the video subtitles";
+        for (id, text, attribute) in [
+            (
+                "bot",
+                format!("For Dr: Rex: {given}"),
+                format!("rex {}", fallback_attribute(given)),
+            ),
+            (
+                "group",
+                "In the group Launch: Draft quarterly revenue reports".to_owned(),
+                "instruction group".to_owned(),
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO claim_attributes(name,description,created_at) VALUES(?1,'','now')",
             )
+            .bind(&attribute)
+            .execute(pool.as_ref())
             .await
             .unwrap();
-        store
-            .create_scoped(
-                pin("Bob private"),
-                source("bob", "m2"),
-                PinScope::Personal("bob".into()),
+            sqlx::query(
+                "INSERT INTO pinned_instructions(id,text,subject,attribute,created_at,updated_at)
+                 VALUES(?1,?2,'user',?3,'now','now')",
             )
+            .bind(id)
+            .bind(text)
+            .bind(attribute)
+            .execute(pool.as_ref())
             .await
             .unwrap();
-        let alice = render(&store.delivered_for("alice").await.unwrap()).unwrap();
-        assert!(alice.contains("[Whole team] Team replacement"));
-        assert!(alice.contains("[You only] Private replacement"));
-        assert!(!alice.contains("original") && !alice.contains("Bob private"));
-        let bob = render(&store.delivered_for("bob").await.unwrap()).unwrap();
-        assert!(bob.contains("Team replacement") && bob.contains("Bob private"));
-        assert!(!bob.contains("Private"));
-        let team = render(&store.delivered_for("").await.unwrap()).unwrap();
-        assert!(
-            team.contains("Team replacement")
-                && !team.contains("private")
-                && !team.contains("Private")
-        );
-        let dream_pins = active_snapshots(&pool).await.unwrap();
-        assert_eq!(dream_pins.len(), 1);
-        assert_eq!(dream_pins[0].text, "Team replacement");
-        // Even a stale or forged Dreaming change cannot edit or restore a personal row.
-        let mut tx = pool.begin().await.unwrap();
-        let snapshot = snapshot_in(&mut tx, &private_active.id).await.unwrap();
-        assert!(edit_in(&mut tx, &snapshot, PinEdit::Retire).await.is_err());
-        assert!(restore_in(&mut tx, &snapshot, &snapshot.updated_at)
-            .await
-            .is_err());
-        tx.rollback().await.unwrap();
-        assert!(store
-            .create_scoped(
-                pin("forged"),
-                source("alice", "m3"),
-                PinScope::Personal("bob".into())
-            )
-            .await
-            .is_err());
+        }
+        for (query, id) in [
+            ("Fix the video subtitles", "bot"),
+            ("quarterly revenue reports", "group"),
+        ] {
+            let found = store.applicable(query).await.unwrap();
+            assert_eq!(found.len(), 1, "{query}");
+            assert_eq!(found[0].id, id);
+        }
     }
 }

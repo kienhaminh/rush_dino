@@ -18,7 +18,7 @@ RushDino is built for a single operator. Everything — your conversation histor
 
 ## Intelligence & learning
 
-- **[Memory & Knowledge](../guides/memory.md)** recalls notes for a bot, workspace, Space or conversation.
+- **[Memory & Knowledge](../guides/memory.md)** is one shared memory every bot can use.
 - **[Dreaming](../guides/dreaming.md)** tidies saved memories locally and keeps an undo history.
 - **[Skills](../guides/skills.md):** Reusable Markdown playbooks that bots discover and load on demand for specialized tasks, without granting extra tool permissions.
 

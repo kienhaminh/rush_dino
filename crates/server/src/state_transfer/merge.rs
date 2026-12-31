@@ -170,8 +170,7 @@ pub(super) const MATCHES: &[Match] = &[
         pairs: "SELECT s.id, MIN(m.id) FROM src.pinned_instructions s \
                 JOIN main.pinned_instructions m ON m.source_message_id = s.source_message_id \
                 OR m.scoped_dedupe_key = s.scoped_dedupe_key \
-                OR (s.superseded_by IS NULL AND s.removed_at IS NULL AND m.scope_owner = s.scope_owner \
-                AND m.superseded_by IS NULL AND m.removed_at IS NULL \
+                OR (s.superseded_by IS NULL AND s.removed_at IS NULL AND m.superseded_by IS NULL AND m.removed_at IS NULL \
                 AND m.subject = s.subject AND m.attribute = s.attribute) \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.pinned_instructions) \
                 GROUP BY s.id",
@@ -397,13 +396,6 @@ fn mapped_expr(
             "CASE WHEN {alias}.\"conversation_id\" LIKE 'okf-resource:%' THEN \
              'okf-resource:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"conversation_id\", 14)), substr({alias}.\"conversation_id\", 14)) \
              ELSE COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.\"conversation_id\"), {alias}.\"conversation_id\") END"
-        ),
-        ("memory_lessons", "scope") => format!(
-            "CASE WHEN {alias}.scope LIKE 'space:%' THEN
-                'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old=substr({alias}.scope,7)),substr({alias}.scope,7))
-             WHEN {alias}.scope LIKE 'conversation:%' THEN
-                'conversation:' || COALESCE((SELECT new FROM temp.merge_conversation WHERE old=substr({alias}.scope,14)),substr({alias}.scope,14))
-             ELSE {alias}.scope END"
         ),
         ("context_policy_bindings", "scope_id") => format!(
             "CASE {alias}.scope_kind \

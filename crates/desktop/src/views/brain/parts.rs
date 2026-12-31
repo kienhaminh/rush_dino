@@ -19,9 +19,7 @@ use crate::theme::{
     self, KeyboardStop as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY,
 };
-use crate::views::chat::avatar::{
-    STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
-};
+use crate::views::chat::avatar::render_bot_avatar;
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 use crate::theme::TypeScale as _;
@@ -32,8 +30,6 @@ const ROW_REACH: f32 = 9.0;
 const COLUMN_MAX_WIDTH: f32 = 960.0;
 /// The leading mark of a trail step: an avatar or an icon.
 pub(super) const MARK: f32 = 20.0;
-/// Avatars a stack shows before it counts the rest.
-const STACK_MAX: usize = 6;
 
 /// The square a list item leads with: a bot's face or an icon.
 const TILE: f32 = 40.0;
@@ -688,46 +684,6 @@ pub(super) fn trail_detail(text: impl Into<SharedString>, color: Hsla) -> AnyEle
         .type_size(TYPE_MICRO)
         .text_color(color)
         .child(text.into())
-        .into_any_element()
-}
-
-/// Overlapping bot avatars, each cutting a gap shaped like itself, in `face` (the panel
-/// behind them), into the one before; past [`STACK_MAX`] the rest are counted.
-pub(super) fn avatar_stack(
-    ids: &[String],
-    agents: &[AgentSummary],
-    face: Hsla,
-    rush: RushTheme,
-    cx: &App,
-) -> AnyElement {
-    const STACK_AVATAR: f32 = 18.0;
-    let shown = ids.len().min(STACK_MAX);
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .children(ids[..shown].iter().enumerate().map(|(index, id)| {
-            div()
-                .flex()
-                .when(index > 0, |this| {
-                    this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE))
-                })
-                .child(render_stacked_bot_avatar(
-                    agents.iter().find(|a| &a.id == id),
-                    id,
-                    STACK_AVATAR,
-                    face,
-                    cx,
-                ))
-        }))
-        .when(ids.len() > shown, |this| {
-            this.child(
-                div()
-                    .pl_1()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(format!("+{}", ids.len() - shown)),
-            )
-        })
         .into_any_element()
 }
 
