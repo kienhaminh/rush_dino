@@ -1,5 +1,5 @@
-//! The Memory and History tabs: Memory in one look (instructions, then notes folded under whom
-//! they are for), the changelog with Undo, and the item inspector.
+//! The Memory and History tabs: Memory in one look (instructions, then notes under whom they
+//! are for), the changelog with Undo, and the item inspector.
 
 use gpui::{
     Anchor, AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement as _,
@@ -14,7 +14,7 @@ use crate::models::brain::{
     format_day, format_when, memory_entries, noted_by, overview, plain_text, scope_audience,
 };
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
-use crate::theme::{ActiveRushTheme as _, RushTheme, TYPE_MICRO, TagTone, action_icon, tag};
+use crate::theme::{ActiveRushTheme as _, RushTheme, TYPE_MICRO, action_icon};
 use crate::views::chat::avatar::render_bot_avatar;
 
 use super::parts::{self, TrailStep};
@@ -54,31 +54,13 @@ pub(super) fn render(
     parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
-/// What heads a scope's row: its bot's face, a folder for a Space, bubbles for a chat, people
-/// for what the whole team shares.
-fn scope_mark(key: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App) -> AnyElement {
-    match key.split_once(':') {
-        Some(("bot" | "agent", id)) => render_bot_avatar(
-            context.agents.iter().find(|a| a.id == id),
-            id,
-            parts::MARK,
-            cx,
-        ),
-        Some(("space", _)) => parts::group_icon(KitIcon::Folder, rush),
-        Some(("conversation", _)) => parts::group_icon(KitIcon::MessagesSquare, rush),
-        _ => parts::group_icon(KitIcon::Users, rush),
-    }
-}
-
-/// Instructions shown before the rest wait behind Show All.
-const INSTRUCTIONS_SHOWN: usize = 5;
 /// The key [`BrainView::open`] keeps the unused entries under; no scope is called this.
 const RETIRED: &str = "retired";
-/// The key for every instruction shown.
+/// The key for the user's instructions.
 const INSTRUCTIONS: &str = "instructions";
 
-/// All of Memory in one look: the user's instructions a line each, then a line for everyone the
-/// bots keep notes for, which opens to the notes.
+/// All of Memory in one look: the user's instructions, then the bots' notes under whom they
+/// are for.
 fn render_overview(
     view: &BrainView,
     data: &BrainData,
@@ -134,58 +116,31 @@ fn render_overview(
         };
     }
 
+    let mut groups = Vec::new();
     if !shown.instructions.is_empty() {
-        let count = shown.instructions.len();
-        let all = searching || view.open.contains(INSTRUCTIONS) || count <= INSTRUCTIONS_SHOWN;
-        let visible = if all { count } else { INSTRUCTIONS_SHOWN };
-        let mut rows: Vec<AnyElement> = shown.instructions[..visible]
-            .iter()
-            .map(|entry| {
-                // Most reach the whole team; only one that does not says whom it is for.
-                let side = (entry.scope != "general").then(|| context.names.label(&entry.scope));
-                entry_row(view, entry, side, rush, cx)
-            })
-            .collect();
-        if !all {
-            rows.push(parts::more_row(INSTRUCTIONS, count, rush, cx));
-        }
-        sections.push(parts::group(
-            None,
-            "Your Instructions",
-            Some(count),
-            rows,
-            rush,
-        ));
+        let title = "Your Instructions".to_owned();
+        groups.push((INSTRUCTIONS.to_owned(), title, shown.instructions));
     }
-
-    let count = shown.notes.iter().map(|(_, notes)| notes.len()).sum();
-    let mut rows = Vec::new();
     for (key, notes) in shown.notes {
-        let mark = scope_mark(&key, context, rush, cx);
-        let label = context.names.label(&key);
-        rows.push(notes_row(view, key, mark, label, &notes, now, rush, cx));
+        let title = context.names.label(&key);
+        groups.push((key, title, notes));
     }
     if !shown.retired.is_empty() {
-        let mark = parts::group_icon(KitIcon::Archive, rush);
-        rows.push(notes_row(
-            view,
-            RETIRED.to_owned(),
-            mark,
-            "No Longer Used".to_owned(),
-            &shown.retired,
-            now,
-            rush,
-            cx,
-        ));
+        let title = "No Longer Used".to_owned();
+        groups.push((RETIRED.to_owned(), title, shown.retired));
     }
-    if !rows.is_empty() {
-        sections.push(parts::group(
-            None,
-            "What Bots Remember",
-            Some(count),
-            rows,
-            rush,
-        ));
+    for (key, title, entries) in groups {
+        let items = entries
+            .into_iter()
+            .map(|entry| entry_item(view, context, entry, now, rush, cx))
+            .collect();
+        let shown = parts::Shown {
+            open: view.open.contains(&key),
+            all: searching,
+            folded: key == RETIRED,
+            key,
+        };
+        sections.push(parts::section_grid(title, shown, items, rush, cx));
     }
     parts::page("brain-memory-scroll", sections, padding)
 }
@@ -201,60 +156,42 @@ fn nothing_matches(rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
     )
 }
 
-/// One owner of notes: closed it shows the latest note beside the name, open it lists them all.
-/// A search opens every one it found something in.
-#[allow(clippy::too_many_arguments)]
-fn notes_row(
+/// One instruction or note. A note with a topic is headed by it; any other by its own words,
+/// over the day they are from.
+fn entry_item(
     view: &BrainView,
-    key: String,
-    mark: AnyElement,
-    label: String,
-    notes: &[&MemoryEntry],
+    context: &BrainContext,
+    entry: &MemoryEntry,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let searching = !view.query.trim().is_empty();
-    let rows = notes
-        .iter()
-        .map(|entry| {
-            let day = format_day(&entry.updated_at, now);
-            entry_row(view, entry, Some(day), rush, cx)
-        })
-        .collect();
-    let summary = parts::Fold {
-        open: searching || view.open.contains(&key),
-        fixed: searching,
-        key,
-        mark,
-        label: label.into(),
-        preview: notes
-            .first()
-            .map(|entry| plain_text(&entry.text))
-            .unwrap_or_default()
-            .into(),
-        count: notes.len(),
+    let tile = match &entry.noted_by {
+        Some(bot) => parts::bot_tile(bot, &context.agents, rush, cx),
+        None if entry.pinned => parts::icon_tile(KitIcon::User, rush),
+        None => parts::icon_tile(KitIcon::FileText, rush),
     };
-    parts::fold(summary, rows, rush, cx)
-}
-
-/// One instruction or note on one line; the inspector has the rest.
-fn entry_row(
-    view: &BrainView,
-    entry: &MemoryEntry,
-    side: Option<String>,
-    rush: RushTheme,
-    cx: &mut Context<BrainView>,
-) -> AnyElement {
-    let mut row = parts::Row::new(plain_text(&entry.text));
-    row.side = side.map(Into::into);
+    let text = plain_text(&entry.text);
+    let content = match &entry.topic {
+        Some(topic) => parts::Item::new(tile, topic.clone(), text),
+        None => {
+            let day = format_day(&entry.updated_at, now);
+            // Most instructions reach the whole team; only one that does not says for whom.
+            let detail = if entry.pinned && entry.scope != "general" {
+                format!("{} only, {day}", context.names.label(&entry.scope))
+            } else {
+                day
+            };
+            parts::Item::new(tile, text, detail)
+        }
+    };
     let item = Selected::Entry(entry.id.clone());
     let selected = view.selected.as_ref() == Some(&item);
-    parts::list_row(
+    parts::list_item(
         format!("brain-entry-{}", entry.id),
         item,
         selected,
-        row,
+        content,
         rush,
         cx,
     )
@@ -301,8 +238,8 @@ fn render_history(
         .into_iter()
         .map(|change| history_row(view, data, context, change, now, rush, cx))
         .collect();
-    let sheet = crate::theme::grouped_rows(rows, &rush).into_any_element();
-    parts::page("brain-history-scroll", vec![sheet], padding)
+    let list = parts::single_column(rows);
+    parts::page("brain-history-scroll", vec![list], padding)
 }
 
 /// The undo state of a change: Undone, Undoing…, the Undo menu, or nothing.
@@ -343,7 +280,7 @@ fn undo_error(data: &BrainData, change: &BrainChange) -> Option<String> {
     }
 }
 
-/// One changelog entry in History on one line: who did what, the text, when, and Undo.
+/// One changelog entry in History: who did what, the text, when, and Undo.
 /// It opens its item while that item still exists.
 fn history_row(
     view: &BrainView,
@@ -374,18 +311,18 @@ fn history_row(
         .or(change.previous_text.as_deref())
         .map(plain_text)
         .unwrap_or_default();
+    let what = if change.kind == "pin" {
+        "an instruction"
+    } else {
+        "a note"
+    };
     let did = format!(
-        "{} {}",
+        "{} {} {what}",
         actor_label(&change.actor),
         action_label(&change.action).to_lowercase()
     );
-    let mut row = parts::Row::named(did, text);
+    let mut row = parts::Item::new(actor_tile(&change.actor, context, rush, cx), did, text);
     row.wrap = !exists;
-    row.mark = Some(actor_icon(&change.actor, context, rush, cx));
-    if change.kind == "pin" {
-        row.tags
-            .push(tag("Instruction", TagTone::Neutral, &rush).into_any_element());
-    }
     row.side = Some(format_when(&change.at, now).into());
     row.error = undo_error(data, change);
     // Every row keeps the column, so the times stand under each other.
@@ -400,9 +337,9 @@ fn history_row(
     match target.filter(|_| exists) {
         Some(target) => {
             // Two changes can share an item, so no row here shows as the open one.
-            parts::list_row(id, Selected::Entry(target), false, row, rush, cx)
+            parts::list_item(id, Selected::Entry(target), false, row, rush, cx)
         }
-        None => parts::plain_row(id, row.content(rush)),
+        None => parts::plain_item(id, row.content(rush)),
     }
 }
 
@@ -459,6 +396,19 @@ fn actor_icon(actor: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::A
         ),
         "dreamer" => parts::trail_icon(Icon::new(KitIcon::Moon), rush),
         _ => parts::trail_icon(Icon::new(KitIcon::User), rush),
+    }
+}
+
+/// Who made a change, as History's items show them.
+fn actor_tile(actor: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App) -> AnyElement {
+    match actor {
+        "main" => {
+            let main = context.agents.iter().find(|agent| agent.is_main());
+            let id = main.map_or("main", |agent| agent.id.as_str());
+            parts::bot_tile(id, &context.agents, rush, cx)
+        }
+        "dreamer" => parts::icon_tile(KitIcon::Moon, rush),
+        _ => parts::icon_tile(KitIcon::User, rush),
     }
 }
 

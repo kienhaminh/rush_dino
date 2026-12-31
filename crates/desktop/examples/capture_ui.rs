@@ -26,8 +26,8 @@ use rushdino_desktop::client::state_transfer::{
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, NearCollision, NoteRecord, PinnedInstruction, SkillRecord,
-    SkillUser, UndoState,
+    BrainChange, BrainData, BrainLoad, NoteRecord, PinnedInstruction, SkillRecord, SkillUser,
+    UndoState,
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
@@ -686,33 +686,32 @@ fn scenes() -> Vec<Scene> {
             ),
         ),
         click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
-        // Brain: Memory in one look, its rows opened, the inspector (docked and floating),
-        // conflicts, History with Undo, Skills, loading and error. The tabs sit in the header row.
-        // Memory rows used below: an instruction (123), the rows for Builder (291), Dino (330) and
-        // a Space (369), and the notes that open under each, 38px apart.
+        // Brain: Memory in one look, a section opened, the inspector (docked and floating),
+        // History with Undo, Skills, loading and error. The tabs sit in the header row.
+        // Memory items used below, the first of each section: an instruction (141), the whole
+        // team (267), Dino (519) and a Space (645).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 123.0)
+                (472.0 + shift(w), 141.0)
             })
         },
-        click_scene("brain_open", setup_brain, |w, _| (472.0 + shift(w), 369.0)),
         Scene {
             small: true,
             ..steps_scene(
                 "brain_record_inspector",
                 setup_brain,
-                Some(|w, _| (472.0 + shift(w), 369.0)),
-                &[|w, _| (472.0 + shift(w), 405.0)],
+                Some(|w, _| (472.0 + shift(w), 645.0)),
+                &[],
                 None,
             )
         },
         steps_scene(
             "brain_note_inspector",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 291.0)),
-            &[|w, _| (472.0 + shift(w), 329.0)],
+            Some(|w, _| (472.0 + shift(w), 267.0)),
+            &[],
             None,
         ),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
@@ -720,8 +719,8 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 369.0)),
-            &[|w, _| (472.0 + shift(w), 405.0)],
+            Some(|w, _| (472.0 + shift(w), 645.0)),
+            &[],
             Some("escape"),
         ),
         click_scene("brain_search_open", setup_brain, |w, _| (w - 38.0, 23.0)),
@@ -752,8 +751,8 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 369.0)),
-            &[|w, _| (300.0 + shift(w), 405.0)],
+            Some(|w, _| (300.0 + shift(w), 645.0)),
+            &[],
             None,
         ),
         // Every tab with the app sidebar hidden.
@@ -771,21 +770,18 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("cmd-\\"),
         ),
-        // A long code span in the quote wraps inside the inspector, docked and floating.
-        Scene {
-            small: true,
-            ..steps_scene(
-                "brain_long_code_inspector",
-                setup_brain,
-                Some(|w, _| (472.0 + shift(w), 369.0)),
-                &[|w, _| (472.0 + shift(w), 480.0)],
-                None,
-            )
-        },
+        // A long code span in the quote wraps inside the inspector.
+        steps_scene(
+            "brain_long_code_inspector",
+            setup_brain,
+            Some(|w, _| (472.0 + shift(w), 703.0)),
+            &[],
+            None,
+        ),
         steps_scene("brain_no_match", setup_brain, None, &[], Some("/ z z z")),
         scene("brain_many", setup_brain_many, true),
         click_scene("brain_show_all", setup_brain_many, |w, _| {
-            (472.0 + shift(w), 316.0)
+            (100.0 + shift(w), 90.0)
         }),
         click_scene("brain_history", setup_brain, |w, _| {
             (history_tab_x(w), 23.0)
@@ -807,7 +803,7 @@ fn scenes() -> Vec<Scene> {
             "brain_undo_menu",
             setup_brain,
             Some(|w, _| (history_tab_x(w), 23.0)),
-            &[|w, _| (w - 50.0, 85.0)],
+            &[|w, _| (w - 50.0, 105.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),

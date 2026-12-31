@@ -4,7 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
-* Brain: Memory fits one look: your instructions, then one line for each bot, Space or the whole team that opens to its notes. History and Skills take a line an item, and search replaces the filter.
+* Brain: Memory, History and Skills share one plain layout, items under short headings.
 
 * Memory: Older memories and guidance still in use become ordinary notes; the rest is removed.
 

@@ -1,6 +1,6 @@
 //! Brain page (docs/features/memory.md, "The desktop Brain screen"): one header row with the
-//! Memory, History and Skills tabs and the search, the tab's groups of rows in one
-//! column, and an inspector.
+//! Memory, History and Skills tabs and the search, the tab's items under their
+//! headings, and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
 mod load;

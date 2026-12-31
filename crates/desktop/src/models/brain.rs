@@ -262,6 +262,10 @@ pub struct MemoryEntry {
     pub pinned: bool,
     /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
     pub scope: String,
+    /// What the note is about, as a heading, when its bot named a topic.
+    pub topic: Option<String>,
+    /// The bot that took the note.
+    pub noted_by: Option<String>,
     pub text: String,
     pub status: EntryStatus,
     pub updated_at: String,
@@ -359,11 +363,19 @@ pub fn noted_by(record: &NoteRecord) -> Option<&str> {
     (!bot.is_empty()).then_some(bot)
 }
 
+/// A note's topic as a heading; the catch-all topics say nothing about it.
+fn topic(attribute: &str) -> Option<String> {
+    let topic = sentence_case(attribute);
+    (!matches!(topic.as_str(), "" | "Notes" | "Rules")).then_some(topic)
+}
+
 pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
     let from_records = records.iter().map(|record| MemoryEntry {
         id: record.id.clone(),
         pinned: false,
         scope: scope_key(&record.memory_scope),
+        topic: topic(&record.attribute),
+        noted_by: noted_by(record).map(str::to_owned),
         text: record.text.clone(),
         status: EntryStatus::InUse,
         updated_at: record.updated_at.clone(),
@@ -375,6 +387,8 @@ pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec
         id: pin.id.clone(),
         pinned: true,
         scope: pin.scope_key(),
+        topic: None,
+        noted_by: None,
         text: pin.text.clone(),
         status: if pin.superseded_by.is_some() {
             EntryStatus::Retired
@@ -666,9 +680,9 @@ pub fn undo_error(status: Option<u16>, message: &str) -> String {
 
 // ---- Labels
 
-/// A server key or name as a heading: "package_manager" is "Package manager".
+/// A server key or name as a heading: "package_manager" and "package-manager" are "Package manager".
 pub fn sentence_case(text: &str) -> String {
-    let text = text.replace('_', " ");
+    let text = text.replace(['_', '-'], " ");
     let text = text.trim();
     let mut chars = text.chars();
     chars
@@ -694,10 +708,6 @@ pub fn action_label(action: &str) -> &str {
         "deleted" => "Deleted",
         other => other,
     }
-}
-
-pub fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 // ---- Time
