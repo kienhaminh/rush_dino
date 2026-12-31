@@ -1,14 +1,13 @@
 //! A task conversation is isolated. Only the saved operator source and a live
-//! worker lease can authorize retrieval. A review can resolve only the submitted general references.
+//! worker lease can authorize retrieval. A review can resolve only the submitted references.
 use super::*;
-use crate::memory::scope::RecallScopes;
 use rushdino_common::models::{Message, Role};
 
 #[derive(PartialEq, Eq, Debug)]
 enum Access {
     None,
     Channel(String),
-    Scoped(Vec<String>),
+    Shared,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -34,7 +33,7 @@ impl TaskStore {
                     "SELECT EXISTS(SELECT 1 FROM group_messages WHERE id=? AND group_id=? AND author='operator')"
                 ).bind(&o.source_message_id).bind(&o.conversation_id).fetch_one(&mut *tx).await?;
                 return Ok(if verified {
-                    Access::Scoped(vec![format!("conversation:group:{}", o.conversation_id)])
+                    Access::Shared
                 } else {
                     Access::None
                 });
@@ -45,15 +44,7 @@ impl TaskStore {
         if !Self::verified_desktop(&mut tx, &task).await? {
             return Ok(Access::None);
         }
-        let mut scopes = RecallScopes {
-            bot: Some(actor.to_owned()),
-            space: task.space_id,
-        }
-        .keys();
-        if actor == o.reply_bot_id {
-            scopes.push(format!("conversation:{}", o.conversation_id));
-        }
-        Ok(Access::Scoped(scopes))
+        Ok(Access::Shared)
     }
 
     pub(super) async fn verified_desktop(db: &mut SqliteConnection, task: &Task) -> Result<bool> {
@@ -79,7 +70,7 @@ impl TaskStore {
             .bind(&task.space_id).fetch_one(db).await?)
     }
 
-    // Resolve only the submitting turn's general references, with no search
+    // Resolve only the submitting turn's references, with no search
     // or fallback to a newer version. The reviewer sees text alone.
     pub(crate) async fn review_evidence(
         &self,
@@ -107,7 +98,7 @@ impl TaskStore {
         if let Some(Json(SharedEvidence(items))) = refs {
             for (kind, id, version, digest) in items.into_iter().take(4) {
                 let body: Option<String> = sqlx::query_scalar(
-                    "SELECT content FROM memory_items WHERE scope='general' AND model_id IS NULL AND tool_name IS NULL AND kind=? AND id=? AND version=?"
+                    "SELECT content FROM memory_items WHERE model_id IS NULL AND tool_name IS NULL AND kind=? AND id=? AND version=?"
                 ).bind(kind).bind(id).bind(version).fetch_optional(&mut *tx).await?;
                 if let Some(text) =
                     body.filter(|s| rushdino_common::digest::sha256_hex(s) == digest)
@@ -134,10 +125,9 @@ impl TaskStore {
             Access::Channel(id) => {
                 crate::channel_memory::chat_memory(&self.pool, id, &lease.task.goal, jev).await?
             }
-            Access::Scoped(scopes) => {
+            Access::Shared => {
                 let items = crate::memory::unified::relevant(
                     &self.pool,
-                    scopes,
                     &lease.task.goal,
                     4,
                     jev,
@@ -145,18 +135,13 @@ impl TaskStore {
                     environment,
                 )
                 .await?;
-                // Only a verified desktop source authorizes team and worker pins.
                 // Read after any remote ranking so edits/forget take effect immediately.
-                let instructions = if lease.task.origin.channel == "desktop" {
-                    pins.applicable_for(actor, &lease.task.goal).await?
-                } else {
-                    Vec::new()
-                };
+                let instructions = pins.applicable(&lease.task.goal).await?;
                 let mut notes: Vec<String> = Vec::new();
                 let reviewing = lease.task.origin.channel == "desktop"
                     && lease.task.review_mode == ReviewMode::Bot;
                 for pin in instructions.iter().take(4) {
-                    if reviewing && pin.scope_owner.is_empty() && pin.text.chars().count() <= 480 {
+                    if reviewing && pin.text.chars().count() <= 480 {
                         evidence.0.push((
                             "pin".into(),
                             pin.id.clone(),
@@ -169,11 +154,7 @@ impl TaskStore {
                     .into_iter()
                     .take(4_usize.saturating_sub(instructions.len()))
                 {
-                    if reviewing
-                        && item.scope == "general"
-                        && item.model_id.is_none()
-                        && item.tool_name.is_none()
-                    {
+                    if reviewing && item.model_id.is_none() && item.tool_name.is_none() {
                         evidence.0.push((
                             item.kind,
                             item.id,
@@ -260,17 +241,17 @@ mod tests {
             .unwrap();
         let pool = store.pool.as_ref();
         sqlx::raw_sql(
-            "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
-            ('private-id','bot:worker','worker','Research private','test','now'),
-            ('work-id','space:work','worker','Research Space','test','now'),
-            ('shared-id','general','worker','Research shared','test','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES
+            ('private-id','worker','Research private','test','now'),
+            ('work-id','worker','Research Space','test','now'),
+            ('shared-id','worker','Research shared','test','now')",
         )
         .execute(pool)
         .await
         .unwrap();
-        use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+        use crate::pinned_instructions::{NewPin, PinnedInstructions, TrustedPinSource};
         let pins = PinnedInstructions::new(store.pool.clone(), 2000);
-        pins.create_scoped(
+        pins.create_from(
             NewPin {
                 text: "Use the worker's private checklist.".into(),
                 always_apply: Some(true),
@@ -281,7 +262,6 @@ mod tests {
                 message_id: "m1".into(),
                 conversation_id: "personal".into(),
             },
-            PinScope::Personal("worker".into()),
         )
         .await
         .unwrap();
@@ -293,7 +273,7 @@ mod tests {
         assert!(body.contains("Research private") && body.contains("Research shared"));
         assert!(body.contains("worker's private checklist"));
         assert!(!body.contains("private-id"));
-        assert_eq!(evidence.0.len(), 1);
+        assert_eq!(evidence.0.len(), 4);
         store
             .complete_with_evidence(&lease, "My recommendation", Some(&evidence))
             .await
@@ -305,15 +285,20 @@ mod tests {
             .unwrap();
         let run = review.run_id.as_deref().unwrap();
         sqlx::query(
-            "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-            VALUES('new','general','source','Research later','test','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+            VALUES('new','source','Research later','test','now')",
         )
         .execute(pool)
         .await
         .unwrap();
         assert_eq!(
             store.review_evidence(&review, "source", run).await.unwrap(),
-            ["Research shared"]
+            [
+                "Use the worker's private checklist.",
+                "Research private",
+                "Research shared",
+                "Research Space"
+            ]
         );
         assert!(store
             .review_evidence(&review, "worker", run)
@@ -326,15 +311,15 @@ mod tests {
             .unwrap()
             .is_empty());
         sqlx::query("UPDATE memory_lessons SET version=version+1,content='Research changed' WHERE id='shared-id'").execute(pool).await.unwrap();
-        assert!(store
-            .review_evidence(&review, "source", run)
-            .await
-            .unwrap()
-            .is_empty());
+        let left = store.review_evidence(&review, "source", run).await.unwrap();
+        assert!(!left
+            .iter()
+            .any(|note| note.contains("shared") || note.contains("changed")));
+        assert_eq!(left.len(), 3);
     }
 
     #[tokio::test]
-    async fn worker_scope_tracks_actor_origin_file_and_revision() {
+    async fn worker_access_tracks_actor_origin_file_and_revision() {
         let (store, task) = fixture().await.unwrap();
         let lease = store
             .claim(&task.task_id, task.revision)
@@ -343,21 +328,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.recall_access(&lease, "worker").await.unwrap(),
-            Access::Scoped(vec![
-                "general".into(),
-                "space:work".into(),
-                "bot:worker".into()
-            ])
+            Access::Shared
         );
         assert!(store.recall_access(&lease, "source").await.is_err());
         sqlx::raw_sql(
-            "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
-            ('a','bot:source','source','Research secret','test','now'),
-            ('b','bot:worker','worker','Research allowed','test','now'),
-            ('c','space:work','source','Research project','test','now'),
-            ('d','conversation:chat','source','Research chat','test','now'),
-            ('e','space:other','source','Research other','test','now'),
-            ('f','general','worker','Unrelated','test','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES
+            ('b','worker','Research allowed','test','now'),
+            ('c','source','Research project','test','now'),
+            ('f','worker','Unrelated','test','now')",
         )
         .execute(store.pool.as_ref())
         .await
@@ -382,14 +360,8 @@ mod tests {
             msg.content.contains("Research allowed") && msg.content.contains("Research project")
         );
         assert!(msg.content.contains("Research methodology"));
-        for private in [
-            "secret",
-            "Research chat",
-            "Research other",
-            "Unrelated",
-            "Video subtitles",
-        ] {
-            assert!(!msg.content.contains(private));
+        for unrelated in ["Unrelated", "Video subtitles"] {
+            assert!(!msg.content.contains(unrelated));
         }
         sqlx::query("UPDATE space_files SET archived_at='now'")
             .execute(store.pool.as_ref())

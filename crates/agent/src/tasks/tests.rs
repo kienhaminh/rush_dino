@@ -1747,7 +1747,7 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
          INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state) VALUES ('source','chan','in','88','9','hello','routed');
          INSERT INTO context_channel_accounts SELECT 'source',id,'telegram:42' FROM bots WHERE is_main=1;
          INSERT INTO channel_message_turns SELECT 'source',id,'receipt' FROM bots WHERE is_main=1;
-         INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES('a','bot:11111111-1111-4111-8111-111111111111','11111111-1111-4111-8111-111111111111','Render private','test','now');"
+         INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES('a','11111111-1111-4111-8111-111111111111','Render private','test','now');"
     ).execute(pool).await.unwrap();
     let mut task = input("channel");
     task.origin = sqlx::query_scalar::<_, Json<TaskOrigin>>(
@@ -1909,15 +1909,23 @@ async fn board_review_learns_only_verified_corrections_for_the_worker() {
             .await
             .is_err());
         sqlx::query(
-            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,model_id,expires_at)
-             VALUES ('model','peer','bot:peer',?1,'fixture','now','v1',NULL),
-                    ('expired','peer','bot:peer',?1,'fixture','now',NULL,'2000-01-01')",
-        ).bind(practice).execute(pool).await.unwrap();
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at,model_id,expires_at)
+             VALUES ('model','peer',?1,'fixture','now','v1',NULL),
+                    ('expired','peer',?1,'fixture','now',NULL,'2000-01-01')",
+        )
+        .bind(practice)
+        .execute(pool)
+        .await
+        .unwrap();
         if forgotten {
             sqlx::query(
-                "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,removed_at)
-                 VALUES ('removed','peer','bot:peer',?1,'fixture','now','now')",
-            ).bind(practice).execute(pool).await.unwrap();
+                "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at,removed_at)
+                 VALUES ('removed','peer',?1,'fixture','now','now')",
+            )
+            .bind(practice)
+            .execute(pool)
+            .await
+            .unwrap();
         }
         let lesson = include_lesson.then_some((run, &note));
         store
@@ -1928,8 +1936,8 @@ async fn board_review_learns_only_verified_corrections_for_the_worker() {
             .review_with_lesson(id, 2, Some("luna"), None, lesson)
             .await
             .is_err());
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT owner,scope,content,provenance FROM memory_lessons WHERE provenance<>'fixture'",
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT owner,content,provenance FROM memory_lessons WHERE provenance<>'fixture'",
         )
         .fetch_all(pool)
         .await
@@ -1957,12 +1965,7 @@ async fn board_review_learns_only_verified_corrections_for_the_worker() {
             assert!(!recalled.contains(evidence));
             assert_eq!(
                 rows,
-                vec![(
-                    "peer".into(),
-                    "bot:peer".into(),
-                    practice.into(),
-                    format!("board:{id}:2")
-                )]
+                vec![("peer".into(), practice.into(), format!("board:{id}:2"))]
             );
         } else {
             assert!(rows.is_empty());

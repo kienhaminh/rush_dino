@@ -37,16 +37,18 @@ async fn seed(size: i64) -> Result<Arc<SqlitePool>> {
         tool.execute_with_context(&ctx, edit).await?;
     }
     sqlx::query(
-        "INSERT INTO memory_lessons(id, owner, scope, content, provenance, updated_at, expires_at)
+        "INSERT INTO memory_lessons(id, owner, content, provenance, updated_at, expires_at)
         VALUES
-        ('old','pilot','bot:pilot',?1,'fixture','2024-01-01',NULL),
-        ('vi','pilot','bot:pilot',?2,'fixture','2024-02-01',NULL),
-        ('private','pilot2','bot:pilot2','Private launch budget','fixture','2024-12-01',NULL),
-        ('other','pilot','conversation:desk2','Restricted office location','fixture','2024-12-01',NULL),
-        ('expired','pilot','bot:pilot','Expired weather briefing','fixture','2024-12-01','2024-12-02'),
-        ('model','pilot','bot:pilot','Model specific workaround','fixture','2024-12-01',NULL),
-        ('tool','pilot','bot:pilot','Retired plugin workaround','fixture','2024-12-01',NULL)"
-    ).bind(OLD).bind(VI).execute(pool.as_ref()).await?;
+        ('old','pilot',?1,'fixture','2024-01-01',NULL),
+        ('vi','pilot',?2,'fixture','2024-02-01',NULL),
+        ('expired','pilot','Expired weather briefing','fixture','2024-12-01','2024-12-02'),
+        ('model','pilot','Model specific workaround','fixture','2024-12-01',NULL),
+        ('tool','pilot','Retired plugin workaround','fixture','2024-12-01',NULL)",
+    )
+    .bind(OLD)
+    .bind(VI)
+    .execute(pool.as_ref())
+    .await?;
     sqlx::query(
         "UPDATE memory_lessons SET version=version+1,
           model_id=CASE WHEN id='model' THEN 'old-model' END,
@@ -58,15 +60,15 @@ async fn seed(size: i64) -> Result<Arc<SqlitePool>> {
     // Repeated names and surface vocabulary compete with the old exact phrase.
     sqlx::query(
         "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
-         INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-         SELECT 'noise-'||n,'pilot','bot:pilot',
+         INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+         SELECT 'noise-'||n,'pilot',
             CASE n%4 WHEN 0 THEN 'Solar panel cleaning checklist '
                      WHEN 1 THEN 'Inverter parts inventory '
                      WHEN 2 THEN 'Release calendar reminder '
                      ELSE 'Supplier contract renewal ' END || n,
             'fixture',date('2024-01-01',printf('+%d months',n%12)) FROM seq",
     )
-    .bind(size - 9)
+    .bind(size - 7)
     .execute(pool.as_ref())
     .await?;
     Ok(pool)
@@ -84,8 +86,6 @@ async fn twelve_month_local_recall() {
     // Measure a genuine zero-overlap paraphrase independently of keyword hits.
     let paraphrase = "Do photovoltaic measurements need dates?";
     let negatives = [
-        "Private launch budget",
-        "Restricted office location",
         "Expired weather briefing",
         "Obsolete changelog template",
         "Discarded payroll schedule",
@@ -102,7 +102,6 @@ async fn twelve_month_local_recall() {
             .await
             .unwrap();
         assert_eq!(rows, size);
-        let scopes = unified::turn_scopes(&pool, "pilot", None, "desk", true).await;
         let mut times = Vec::new();
         let mut chars = Vec::new();
         let mut hits = 0;
@@ -116,10 +115,9 @@ async fn twelve_month_local_recall() {
         for (query, expected) in cases {
             for round in 0..=5 {
                 let start = Instant::now();
-                let items =
-                    unified::relevant(&pool, &scopes, query, 8, None, false, Default::default())
-                        .await
-                        .unwrap();
+                let items = unified::relevant(&pool, query, 8, None, false, Default::default())
+                    .await
+                    .unwrap();
                 if round > 0 {
                     times.push(start.elapsed().as_micros());
                     continue;
@@ -173,7 +171,6 @@ async fn twelve_month_jev_recall() {
         .with_memory_ranking(Arc::new(rushdino_security::SecretRedactor::new(vec![])));
     for size in [100, 1_000, 10_000] {
         let pool = seed(size).await.unwrap();
-        let scopes = unified::turn_scopes(&pool, "pilot", None, "desk", true).await;
         for (label, query) in [
             ("exact", "Check solar inverter readings"),
             ("paraphrase", "Do photovoltaic measurements need dates?"),
@@ -184,7 +181,6 @@ async fn twelve_month_jev_recall() {
             let env = unified::RecallEnvironment::default();
             let hits = unified::search_items(
                 &pool,
-                &scopes,
                 &unified::recall_query(query),
                 32,
                 Some(env),
@@ -192,12 +188,10 @@ async fn twelve_month_jev_recall() {
             )
             .await
             .unwrap();
-            let batch = unified::shortlist(&pool, &scopes, &hits, false, env)
-                .await
-                .unwrap();
-            assert!(batch.iter().all(|item| item.scope == "bot:pilot"
-                && item.model_id.is_none()
-                && item.tool_name.is_none()));
+            let batch = unified::shortlist(&pool, &hits, false, env).await.unwrap();
+            assert!(batch
+                .iter()
+                .all(|item| item.model_id.is_none() && item.tool_name.is_none()));
             let texts: Vec<_> = batch
                 .iter()
                 .map(|item| format!("{}. {}", item.attribute, item.content))

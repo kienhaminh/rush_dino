@@ -471,7 +471,7 @@ mod authority {
         background_scope::BackgroundKind,
         caller::TurnAuthority,
         engine::{deps::EngineBuildInput, AgentConfig, AgentEngine},
-        pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource},
+        pinned_instructions::{NewPin, PinnedInstructions, TrustedPinSource},
         runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata},
         system_broker::{
             ImageGenerator, InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult,
@@ -651,18 +651,17 @@ mod authority {
             .await
             .unwrap();
         PinnedInstructions::new(engine.pool.clone(), 2000)
-            .create_scoped(
+            .create_from(
                 NewPin {
                     always_apply: Some(true),
-                    text: "PERSONAL_MAIN_INSTRUCTION".into(),
+                    text: "MAIN_CHAT_INSTRUCTION".into(),
                     ..Default::default()
                 },
                 TrustedPinSource {
-                    bot_id: main_id.clone(),
+                    bot_id: main_id,
                     message_id: "operator-message".into(),
                     conversation_id: "desktop".into(),
                 },
-                PinScope::Personal(main_id),
             )
             .await
             .unwrap();
@@ -736,8 +735,8 @@ mod authority {
             assert_eq!(prepared.turn, expected_turn, "{run_id}");
             let sys = &prepared.messages[0].content;
             assert_eq!(
-                sys.contains("PERSONAL_MAIN_INSTRUCTION"),
-                expected_turn == TurnAuthority::Operator,
+                sys.contains("MAIN_CHAT_INSTRUCTION"),
+                expect_pin,
                 "{run_id}"
             );
             assert_eq!(

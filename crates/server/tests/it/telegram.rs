@@ -546,7 +546,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
         let rejected = provider_request(&tg, FORWARD, true).await;
         assert_request_contains(&rejected, &["unquoted verbatim excerpt"], &[]);
         let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT text,scope_owner,conversation_id FROM pinned_instructions")
+            sqlx::query_as("SELECT text,source_bot_id,conversation_id FROM pinned_instructions")
                 .fetch_all(state.pool().as_ref())
                 .await
                 .unwrap();

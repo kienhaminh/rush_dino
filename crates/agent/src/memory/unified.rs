@@ -1,15 +1,12 @@
-//! Trusted callers resolve scopes before recall. A model never supplies a raw scope key.
+//! The one memory every bot shares: the user's instructions and the notes bots keep.
 use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use sqlx::SqlitePool;
-
-use super::scope::RecallScopes;
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 pub struct MemoryItem {
     pub id: String,
     pub version: i64,
-    pub scope: String,
     pub content: String,
     pub kind: String,
     pub attribute: String,
@@ -24,7 +21,7 @@ pub struct MemoryItem {
     pub expires_at: Option<String>,
 }
 
-/// Cross-scope lesson list for the authenticated operator's memory view only.
+/// Every note, for the authenticated operator's memory view.
 pub async fn operator_lessons(pool: &SqlitePool) -> Result<Vec<MemoryItem>> {
     Ok(
         sqlx::query_as("SELECT * FROM memory_items WHERE kind='lesson' ORDER BY updated_at,id")
@@ -33,35 +30,17 @@ pub async fn operator_lessons(pool: &SqlitePool) -> Result<Vec<MemoryItem>> {
     )
 }
 
-pub async fn turn_scopes(
-    pool: &SqlitePool,
-    actor: &str,
-    mission: Option<&str>,
-    conversation: &str,
-    personal: bool,
-) -> Vec<String> {
-    if !personal {
-        return vec![];
+/// Whether `actor` may use the shared memory in `conversation`. A group's own thread counts only
+/// while the bot belongs to that group. Outside chats never get here: they have channel notes.
+pub async fn available(pool: &SqlitePool, actor: &str, conversation: &str) -> bool {
+    if !conversation.starts_with("group:") {
+        return true;
     }
-    if conversation.starts_with("group:") {
-        let Some(group) = crate::groups::wakes::group_of_conversation(conversation) else {
-            return vec![];
-        };
-        if conversation != crate::groups::wakes::conversation_id(group, actor)
-            || !group_member(pool, group, actor).await.unwrap_or(false)
-        {
-            return vec![];
-        }
-        return vec![format!("conversation:group:{group}")];
-    }
-    let mut scopes =
-        RecallScopes::for_turn_with_conversation(pool, actor, mission, Some(conversation))
-            .await
-            .keys();
-    if !conversation.is_empty() {
-        scopes.push(format!("conversation:{conversation}"));
-    }
-    scopes
+    let Some(group) = crate::groups::wakes::group_of_conversation(conversation) else {
+        return false;
+    };
+    conversation == crate::groups::wakes::conversation_id(group, actor)
+        && group_member(pool, group, actor).await.unwrap_or(false)
 }
 
 async fn group_member<'a>(
@@ -103,10 +82,9 @@ impl<'a> RecallEnvironment<'a> {
 }
 
 /// Semantic filtering is independent of word overlap. Local search still
-/// handles group instructions, overflow selection and offline recall.
+/// handles overflow selection and offline recall.
 pub(crate) async fn relevant(
     pool: &SqlitePool,
-    scopes: &[String],
     query: &str,
     limit: usize,
     jev: Option<&crate::jev::JevClient>,
@@ -114,22 +92,20 @@ pub(crate) async fn relevant(
     env: RecallEnvironment<'_>,
 ) -> Result<Vec<MemoryItem>> {
     let lexical = recall_query(query);
-    let mut candidates =
-        search_items(pool, scopes, &lexical, 32, Some(env), SearchKind::Automatic).await?;
+    let mut candidates = search_items(pool, &lexical, 32, Some(env), SearchKind::Automatic).await?;
     if let Some(client) = jev {
-        let batch = shortlist(pool, scopes, &candidates, board, env).await?;
+        let batch = shortlist(pool, &candidates, board, env).await?;
         if !batch.is_empty() {
             let texts = batch
                 .iter()
                 .map(|item| format!("{}. {}", item.attribute, item.content))
                 .collect::<Vec<_>>();
             let scores = client.rank_memory(query, &texts).await;
-            // Re-read after the external call, even on timeout. An edit, forget
-            // or change of scope must invalidate the earlier snapshot.
-            candidates =
-                search_items(pool, scopes, &lexical, 32, Some(env), SearchKind::Automatic).await?;
+            // Re-read after the external call, even on timeout. An edit or a
+            // forget must invalidate the earlier snapshot.
+            candidates = search_items(pool, &lexical, 32, Some(env), SearchKind::Automatic).await?;
             if let Ok(scores) = scores {
-                let current = shortlist(pool, scopes, &candidates, board, env).await?;
+                let current = shortlist(pool, &candidates, board, env).await?;
                 let mut ranked: Vec<_> = scores
                     .into_iter()
                     .zip(batch)
@@ -138,14 +114,11 @@ pub(crate) async fn relevant(
                     })
                     .collect();
                 ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-                // Group directions stay local even when ranking is enabled.
-                let mut result: Vec<_> = local(candidates, query, 32)
+                return Ok(ranked
                     .into_iter()
-                    .filter(|i| i.provenance.starts_with("operator:group:"))
-                    .collect();
-                result.extend(ranked.into_iter().map(|(_, item)| item));
-                result.truncate(limit);
-                return Ok(result);
+                    .map(|(_, item)| item)
+                    .take(limit)
+                    .collect());
             }
         }
     }
@@ -154,18 +127,14 @@ pub(crate) async fn relevant(
 
 pub(super) async fn shortlist(
     pool: &SqlitePool,
-    scopes: &[String],
     hits: &[MemoryItem],
     board: bool,
     env: RecallEnvironment<'_>,
 ) -> Result<Vec<MemoryItem>> {
     use crate::jev::MEMORY_BATCH;
     let max_chars = if board { 480 } else { 600 };
-    let keys = serde_json::to_string(scopes).map_err(|e| AppError::Validation(e.to_string()))?;
-    // Filter before LIMIT so pins and other bots cannot crowd out eligible notes.
-    const ELIGIBLE: &str =
-        "SELECT * FROM memory_items WHERE scope IN (SELECT value FROM json_each(?))
-         AND kind <> 'pin' AND provenance NOT GLOB 'operator:group:*'
+    // Filter before LIMIT so pins cannot crowd out eligible notes.
+    const ELIGIBLE: &str = "SELECT * FROM memory_items WHERE kind <> 'pin'
          AND (model_id IS NULL OR model_id=?)
          AND (tool_name IS NULL OR tool_name IN (SELECT value FROM json_each(?)))
          AND length(content) <= ?";
@@ -173,7 +142,6 @@ pub(super) async fn shortlist(
     let recent = sqlx::query_as::<_, MemoryItem>(&format!(
         "{ELIGIBLE} ORDER BY updated_at DESC, id, kind LIMIT ?"
     ))
-    .bind(&keys)
     .bind(env.model)
     .bind(&tools)
     .bind(max_chars)
@@ -193,11 +161,10 @@ pub(super) async fn shortlist(
     let topics = sqlx::query_as::<_, MemoryItem>(&format!(
         "WITH eligible AS ({ELIGIBLE}), ranked AS (
             SELECT *,row_number() OVER (
-                PARTITION BY scope,lower(coalesce(nullif(attribute,''),substr(content,1,24)))
+                PARTITION BY lower(coalesce(nullif(attribute,''),substr(content,1,24)))
                 ORDER BY updated_at DESC,id,kind) AS position FROM eligible
          ) SELECT * FROM ranked WHERE position=1 ORDER BY updated_at DESC,id,kind LIMIT ?"
     ))
-    .bind(&keys)
     .bind(env.model)
     .bind(&tools)
     .bind(max_chars)
@@ -208,7 +175,6 @@ pub(super) async fn shortlist(
     let mut batch = Vec::new();
     for item in hits.iter().chain(&topics).chain(&recent) {
         if item.kind == "pin"
-            || item.provenance.starts_with("operator:group:")
             || item.content.chars().count() > max_chars as usize
             || size(item) > remaining
             || batch
@@ -258,17 +224,8 @@ fn local(candidates: Vec<MemoryItem>, query: &str, limit: usize) -> Vec<MemoryIt
         } else {
             words(&item.content)
         };
-        let (score, diverges) = if item.provenance.starts_with("operator:group:") {
-            // Operator instructions keep their independent lexical eligibility.
-            if !overlaps(&request, &terms) {
-                continue;
-            }
-            (usize::MAX, false)
-        } else {
-            let evidence = topic_score(&request, &terms);
-            strongest = strongest.max(evidence.0);
-            evidence
-        };
+        let (score, diverges) = topic_score(&request, &terms);
+        strongest = strongest.max(score);
         if score > 0 {
             ranked.push((score, diverges, item));
         }
@@ -384,14 +341,9 @@ pub(crate) fn build_fts5_match_expression(query: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" OR "))
 }
 
-/// Exact scope membership, never prefix matching. Empty query lists recent items.
-pub async fn search(
-    pool: &SqlitePool,
-    scopes: &[String],
-    query: &str,
-    limit: usize,
-) -> Result<Vec<MemoryItem>> {
-    search_items(pool, scopes, query, limit, None, SearchKind::All).await
+/// An empty query lists recent items.
+pub async fn search(pool: &SqlitePool, query: &str, limit: usize) -> Result<Vec<MemoryItem>> {
+    search_items(pool, query, limit, None, SearchKind::All).await
 }
 
 pub(crate) enum SearchKind {
@@ -420,7 +372,6 @@ pub(crate) fn lexical_match(query: &str) -> impl Fn(&MemoryItem) -> bool {
 
 pub(crate) async fn search_items(
     pool: &SqlitePool,
-    scopes: &[String],
     query: &str,
     limit: usize,
     environment: Option<RecallEnvironment<'_>>,
@@ -434,21 +385,18 @@ pub(crate) async fn search_items(
     };
     let inspect_all = environment.is_none();
     let env = environment.unwrap_or_default();
-    if scopes.is_empty() || limit == 0 || (!include_pins && query.trim().is_empty()) {
+    if limit == 0 || (!include_pins && query.trim().is_empty()) {
         return Ok(vec![]);
     }
-    let keys = serde_json::to_string(scopes).map_err(|e| AppError::Validation(e.to_string()))?;
     let limit = limit.min(50) as i64;
     if query.trim().is_empty() {
         return Ok(sqlx::query_as(
-            "SELECT * FROM memory_items WHERE scope IN (SELECT value FROM json_each(?1))
-            AND (?3 OR ((model_id IS NULL OR model_id=?4)
-              AND (tool_name IS NULL OR tool_name IN (SELECT value FROM json_each(?5)))))
-            AND (?6 IS NULL OR ?6 = CASE WHEN kind='pin' OR provenance GLOB 'operator:group:*'
-                 THEN 'instruction' ELSE kind END)
-            ORDER BY updated_at DESC,id LIMIT ?2",
+            "SELECT * FROM memory_items
+            WHERE (?2 OR ((model_id IS NULL OR model_id=?3)
+              AND (tool_name IS NULL OR tool_name IN (SELECT value FROM json_each(?4)))))
+            AND (?5 IS NULL OR ?5 = CASE WHEN kind='pin' THEN 'instruction' ELSE kind END)
+            ORDER BY updated_at DESC,id LIMIT ?1",
         )
-        .bind(keys)
         .bind(limit)
         .bind(inspect_all)
         .bind(env.model)
@@ -463,16 +411,14 @@ pub(crate) async fn search_items(
     Ok(sqlx::query_as(
         "WITH hits(source_row,kind,score) AS (
             SELECT rowid,'lesson',rank FROM memory_lessons_fts WHERE memory_lessons_fts MATCH ?1
-            UNION ALL SELECT rowid,'pin',rank FROM pinned_instructions_fts WHERE ?4 AND pinned_instructions_fts MATCH ?1
+            UNION ALL SELECT rowid,'pin',rank FROM pinned_instructions_fts WHERE ?3 AND pinned_instructions_fts MATCH ?1
          )
          SELECT i.* FROM memory_items i JOIN hits USING(source_row,kind)
-         WHERE i.scope IN (SELECT value FROM json_each(?2))
-         AND (?7 OR ((i.model_id IS NULL OR i.model_id=?5)
-              AND (i.tool_name IS NULL OR i.tool_name IN (SELECT value FROM json_each(?6)))))
-         AND (?8 IS NULL OR ?8 = CASE WHEN i.kind='pin' OR i.provenance GLOB 'operator:group:*'
-              THEN 'instruction' ELSE i.kind END)
-         ORDER BY hits.score,i.updated_at DESC,i.id LIMIT ?3")
-        .bind(expression).bind(keys).bind(limit).bind(include_pins).bind(env.model).bind(env.names()).bind(inspect_all).bind(filter).fetch_all(pool).await?)
+         WHERE (?6 OR ((i.model_id IS NULL OR i.model_id=?4)
+              AND (i.tool_name IS NULL OR i.tool_name IN (SELECT value FROM json_each(?5)))))
+         AND (?7 IS NULL OR ?7 = CASE WHEN i.kind='pin' THEN 'instruction' ELSE i.kind END)
+         ORDER BY hits.score,i.updated_at DESC,i.id LIMIT ?2")
+        .bind(expression).bind(limit).bind(include_pins).bind(env.model).bind(env.names()).bind(inspect_all).bind(filter).fetch_all(pool).await?)
 }
 /// Omitted fields keep their value. A clear is an explicit write of SQL NULL.
 #[derive(Clone, Copy)]
@@ -493,7 +439,6 @@ impl<'a> Condition<'a> {
 
 pub(crate) struct Lesson<'a> {
     pub owner: &'a str,
-    pub scope: &'a str,
     pub content: &'a str,
     pub attribute: Option<&'a str>,
     pub provenance: &'a str,
@@ -503,7 +448,7 @@ pub(crate) struct Lesson<'a> {
 }
 
 impl Lesson<'_> {
-    /// An edit never moves a lesson or changes its author. A stale receipt cannot
+    /// Any bot may edit a note; it keeps the bot that first took it. A stale receipt cannot
     /// overwrite a later save, even if another turn writes between search and edit.
     pub async fn write(
         &self,
@@ -512,24 +457,16 @@ impl Lesson<'_> {
         forget: bool,
     ) -> Result<MemoryItem> {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(group) = self.scope.strip_prefix("conversation:group:") {
-            if !group_member(&mut *tx, group, self.owner).await? {
-                return Err(AppError::forbidden(
-                    "memory_scope",
-                    "Group membership required",
-                ));
-            }
-        }
-        // Serialize check + insert. Never coalesce across authors, scopes, conditions,
-        // or instruction boundaries. Keep the original evidence on a retry.
-        if target.is_none() && !forget && !self.provenance.starts_with("operator:group:") {
+        // Serialize check + insert. Never coalesce across
+        // conditions. Keep the original evidence on a retry.
+        if target.is_none() && !forget {
             let prior = sqlx::query_as::<_, MemoryItem>(
                 "SELECT *, 'lesson' AS kind FROM memory_lessons
-                 WHERE scope=? AND owner=? AND attribute=? AND model_id IS ? AND tool_name IS ?
+                 WHERE attribute=? AND model_id IS ? AND tool_name IS ?
                  AND expires_at IS ? AND trim(replace(content,char(13,10),char(10)))=trim(replace(?,char(13,10),char(10)))
-                 AND removed_at IS NULL AND provenance NOT GLOB 'operator:group:*'
+                 AND removed_at IS NULL
                  ORDER BY updated_at DESC,id LIMIT 1")
-                .bind(self.scope).bind(self.owner).bind(self.attribute.unwrap_or_default())
+                .bind(self.attribute.unwrap_or_default())
                 .bind(self.model_id.value()).bind(self.tool_name.value()).bind(self.expires_at.value()).bind(self.content)
                 .fetch_optional(&mut *tx).await?;
             if let Some(prior) = prior {
@@ -543,11 +480,10 @@ impl Lesson<'_> {
                 "UPDATE memory_lessons SET content=CASE WHEN ?1 OR ?2='' THEN content ELSE ?2 END,
                  attribute=CASE WHEN ?1 THEN attribute ELSE COALESCE(?3,attribute) END,
                  provenance=?4,updated_at=?5,removed_at=CASE WHEN ?1 THEN ?5 END,version=version+1,
-                 model_id=CASE WHEN ?13 THEN model_id ELSE ?10 END,
-                 tool_name=CASE WHEN ?14 THEN tool_name ELSE ?11 END,
-                 expires_at=CASE WHEN ?15 THEN expires_at ELSE ?12 END
-                 WHERE owner=?6 AND scope=?7 AND id=?8 AND version=?9 AND removed_at IS NULL
-                 AND (provenance GLOB 'operator:group:*')=(?4 GLOB 'operator:group:*')
+                 model_id=CASE WHEN ?11 THEN model_id ELSE ?8 END,
+                 tool_name=CASE WHEN ?12 THEN tool_name ELSE ?9 END,
+                 expires_at=CASE WHEN ?13 THEN expires_at ELSE ?10 END
+                 WHERE id=?6 AND version=?7 AND removed_at IS NULL
                  RETURNING *, 'lesson' AS kind",
             )
             .bind(forget)
@@ -555,8 +491,6 @@ impl Lesson<'_> {
             .bind(self.attribute)
             .bind(self.provenance)
             .bind(now)
-            .bind(self.owner)
-            .bind(self.scope)
             .bind(id)
             .bind(version)
             .bind(self.model_id.value())
@@ -569,9 +503,9 @@ impl Lesson<'_> {
             .await?
         } else if !forget {
             sqlx::query_as::<_,MemoryItem>(
-                "INSERT INTO memory_lessons(id,owner,scope,content,attribute,provenance,updated_at,model_id,tool_name,expires_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *, 'lesson' AS kind")
-                .bind(uuid::Uuid::new_v4().to_string()).bind(self.owner).bind(self.scope)
+                "INSERT INTO memory_lessons(id,owner,content,attribute,provenance,updated_at,model_id,tool_name,expires_at)
+                 VALUES (?,?,?,?,?,?,?,?,?) RETURNING *, 'lesson' AS kind")
+                .bind(uuid::Uuid::new_v4().to_string()).bind(self.owner)
                 .bind(self.content).bind(self.attribute.unwrap_or_default()).bind(self.provenance)
                 .bind(now).bind(self.model_id.value()).bind(self.tool_name.value()).bind(self.expires_at.value()).fetch_optional(&mut *tx).await?
         } else {
@@ -607,23 +541,15 @@ mod tests {
     async fn automatic_recall_finds_crossed_d_through_fts() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
         sqlx::query(
-            "INSERT INTO memory_lessons(id,scope,owner,attribute,content,provenance,updated_at)
-             VALUES ('note','bot:a','a','Đèn đỏ','Stop','test','now')",
+            "INSERT INTO memory_lessons(id,owner,attribute,content,provenance,updated_at)
+             VALUES ('note','a','Đèn đỏ','Stop','test','now')",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let hits = relevant(
-            &pool,
-            &["bot:a".into()],
-            "den do",
-            1,
-            None,
-            false,
-            Default::default(),
-        )
-        .await
-        .unwrap();
+        let hits = relevant(&pool, "den do", 1, None, false, Default::default())
+            .await
+            .unwrap();
         assert_eq!(hits[0].id, "note");
     }
 
@@ -633,7 +559,6 @@ mod tests {
             id: name.into(),
             kind: "lesson".into(),
             attribute: name.into(),
-            scope: "general".into(),
             owner: "a".into(),
             model_id: None,
             tool_name: None,
@@ -694,32 +619,31 @@ mod semantic_tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn full_scope_recalls_old_notes_and_overflow_preserves_keyword_hits() {
+    async fn the_whole_memory_recalls_old_notes_and_overflow_preserves_keyword_hits() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        let scopes = vec!["bot:a".to_owned()];
         sqlx::query("WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<128)
-            INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-            SELECT printf('%03d',n),'bot:a','a',CASE WHEN n=128 THEN 'oranges' ELSE 'general' END,'test','now' FROM seq")
+            INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+            SELECT printf('%03d',n),'a',CASE WHEN n=128 THEN 'oranges' ELSE 'general' END,'test','now' FROM seq")
             .execute(&pool).await.unwrap();
-        let batch = shortlist(&pool, &scopes, &[], false, Default::default())
+        let batch = shortlist(&pool, &[], false, Default::default())
             .await
             .unwrap();
         assert_eq!(batch.len(), 128);
         assert_eq!(batch.last().unwrap().content, "oranges");
         sqlx::query(
-            "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-            VALUES ('000','bot:a','a','unrelated','test','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+            VALUES ('000','a','unrelated','test','now')",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let diverse = shortlist(&pool, &scopes, &[], false, Default::default())
+        let diverse = shortlist(&pool, &[], false, Default::default())
             .await
             .unwrap();
         assert_eq!(diverse.len(), 128);
         assert!(diverse.iter().any(|item| item.content == "oranges"));
-        let hits = search(&pool, &scopes, "oranges", 32).await.unwrap();
-        let batch = shortlist(&pool, &scopes, &hits, false, Default::default())
+        let hits = search(&pool, "oranges", 32).await.unwrap();
+        let batch = shortlist(&pool, &hits, false, Default::default())
             .await
             .unwrap();
         assert_eq!(batch.len(), 128);
@@ -729,27 +653,28 @@ mod semantic_tests {
             .await
             .unwrap();
         assert_eq!(
-            shortlist(&pool, &scopes, &[], false, Default::default())
+            shortlist(&pool, &[], false, Default::default())
                 .await
                 .unwrap()
                 .len(),
             26
         );
-        assert!(shortlist(&pool, &scopes, &[], true, Default::default())
+        assert!(shortlist(&pool, &[], true, Default::default())
             .await
             .unwrap()
             .is_empty());
     }
 
     #[tokio::test]
-    async fn semantic_selection_is_scoped_and_rechecks_versions() {
+    async fn semantic_selection_rechecks_versions() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        sqlx::raw_sql("INSERT INTO memory_lessons(id,scope,owner,attribute,content,provenance,updated_at) VALUES
-            ('one','bot:a','a','Lời thoại','Chỉ nhận xét cách nói','test','now'),
-            ('two','bot:b','b','Private','Hidden','test','now'),
-            ('three','bot:a','a','Rule','Do not share','operator:group:req','now')")
-            .execute(&pool).await.unwrap();
-        let scopes = vec![String::from("bot:a")];
+        sqlx::raw_sql(
+            "INSERT INTO memory_lessons(id,owner,attribute,content,provenance,updated_at) VALUES
+            ('one','a','Lời thoại','Chỉ nhận xét cách nói','test','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let db = pool.clone();
         let app = Router::new().route("/", post(move |Json(request): Json<Value>| {
@@ -789,27 +714,15 @@ mod semantic_tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = crate::jev::JevClient::with_endpoint("test", endpoint).unwrap();
         let prompt = "Review voice-over";
-        assert!(
-            relevant(&pool, &scopes, prompt, 3, None, false, Default::default())
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(relevant(&pool, prompt, 3, None, false, Default::default())
+            .await
+            .unwrap()
+            .is_empty());
         let client =
             client.with_memory_ranking(Arc::new(rushdino_security::SecretRedactor::new(vec![
                 "sensitive-marker-1234".into(),
             ])));
-        let retrieve = |query| {
-            relevant(
-                &pool,
-                &scopes,
-                query,
-                3,
-                Some(&client),
-                false,
-                Default::default(),
-            )
-        };
+        let retrieve = |query| relevant(&pool, query, 3, Some(&client), false, Default::default());
         assert!(retrieve("sensitive-marker-1234").await.unwrap().is_empty());
         assert!(rx.try_recv().is_err());
         assert_eq!(retrieve(prompt).await.unwrap()[0].id, "one");

@@ -2,7 +2,7 @@
 //! Pinned instructions, changelog and skills, joined into what the page lists. The
 //! view in `crate::views::brain` only renders these.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike as _, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -14,8 +14,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct NoteRecord {
     pub id: String,
-    /// Whom it reaches: `general`, `space:<id>`, `bot:<id>` or a conversation.
-    pub memory_scope: String,
     pub attribute: String,
     /// The bot that took it, as `agent:<id>`.
     pub target: Option<String>,
@@ -29,7 +27,6 @@ pub struct NoteRecord {
 #[serde(rename_all = "camelCase", default)]
 pub struct PinnedInstruction {
     pub id: String,
-    pub scope_owner: String,
     pub source_bot_id: Option<String>,
     pub text: String,
     pub subject: String,
@@ -43,16 +40,6 @@ pub struct PinnedInstruction {
     pub always_apply: Option<bool>,
     /// Whether it fits the standing instruction budget.
     pub delivered: bool,
-}
-
-impl PinnedInstruction {
-    pub fn scope_key(&self) -> String {
-        if self.scope_owner.is_empty() {
-            "general".to_owned()
-        } else {
-            format!("bot:{}", self.scope_owner)
-        }
-    }
 }
 
 /// One entry of Brain's changelog (`GET /api/brain/changes`).
@@ -260,8 +247,6 @@ pub struct MemoryEntry {
     pub id: String,
     /// The user's own words, rather than a note a bot took.
     pub pinned: bool,
-    /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
-    pub scope: String,
     /// What the note is about, as a heading, when its bot named a topic.
     pub topic: Option<String>,
     /// The bot that took the note.
@@ -270,91 +255,6 @@ pub struct MemoryEntry {
     pub status: EntryStatus,
     pub updated_at: String,
     search: String,
-}
-
-fn scope_key(scope: &str) -> String {
-    match scope {
-        "" | "global" | "general" => "general".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-/// "Whole Team", or a project's or bot's id.
-fn scope_label(key: &str) -> String {
-    match key {
-        "" | "global" | "general" => "Whole Team".to_owned(),
-        s if s.starts_with("conversation:group:") => "Group chat".to_owned(),
-        s if s.starts_with("conversation:") => "Conversation".to_owned(),
-        other => other.split_once(':').map_or(other, |(_, id)| id).to_owned(),
-    }
-}
-
-/// The names the desktop knows for project and bot scopes: Spaces by id, bots by id.
-/// A scope it cannot name keeps its id.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScopeNames {
-    projects: HashMap<String, String>,
-    bots: HashMap<String, String>,
-}
-
-impl ScopeNames {
-    pub fn new(
-        projects: impl IntoIterator<Item = (String, String)>,
-        bots: impl IntoIterator<Item = (String, String)>,
-    ) -> Self {
-        let named = |(id, name): (String, String)| {
-            let name = name.trim().to_owned();
-            (!name.is_empty()).then_some((id, name))
-        };
-        Self {
-            projects: projects.into_iter().filter_map(named).collect(),
-            bots: bots.into_iter().filter_map(named).collect(),
-        }
-    }
-
-    /// "Whole Team", a project's or bot's name, else its id.
-    pub fn label(&self, key: &str) -> String {
-        let named = match key.split_once(':') {
-            Some(("space", id)) => self.projects.get(id),
-            Some(("bot", id)) => self.bots.get(id),
-            _ => None,
-        };
-        named.cloned().unwrap_or_else(|| scope_label(key))
-    }
-
-    /// A bot's name, else its id.
-    pub fn bot(&self, id: &str) -> String {
-        self.bots.get(id).cloned().unwrap_or_else(|| id.to_owned())
-    }
-}
-
-/// The bots an item reaches through its scope, and how to say it. A project's members are not
-/// known to the desktop, so a project names its work instead of listing bots.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Audience {
-    pub bots: Vec<String>,
-    pub label: String,
-}
-
-pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
-    match key.split_once(':') {
-        Some(("conversation", _)) => Audience {
-            bots: Vec::new(),
-            label: "This conversation only".to_owned(),
-        },
-        Some(("space", _)) => Audience {
-            bots: Vec::new(),
-            label: format!("Work in {}", names.label(key)),
-        },
-        Some(("bot", id)) => Audience {
-            bots: vec![id.to_owned()],
-            label: format!("{} only", names.bot(id)),
-        },
-        _ => Audience {
-            bots: bots.to_vec(),
-            label: "Whole team".to_owned(),
-        },
-    }
 }
 
 /// The bot that took a note, from its `agent:<id>` target.
@@ -373,7 +273,6 @@ pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec
     let from_records = records.iter().map(|record| MemoryEntry {
         id: record.id.clone(),
         pinned: false,
-        scope: scope_key(&record.memory_scope),
         topic: topic(&record.attribute),
         noted_by: noted_by(record).map(str::to_owned),
         text: record.text.clone(),
@@ -386,7 +285,6 @@ pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec
     let from_pins = pins.iter().map(|pin| MemoryEntry {
         id: pin.id.clone(),
         pinned: true,
-        scope: pin.scope_key(),
         topic: None,
         noted_by: None,
         text: pin.text.clone(),
@@ -410,13 +308,11 @@ fn matches_words(query: &str, haystack: &str) -> bool {
         .all(|word| haystack.contains(&word.to_lowercase()))
 }
 
-/// Memory in one look: the user's instructions, the bots' notes under whom they are for, and
-/// what is no longer used.
+/// Memory in one look: the user's instructions, the bots' notes, and what is no longer used.
 #[derive(Debug, Default)]
 pub struct Overview<'a> {
     pub instructions: Vec<&'a MemoryEntry>,
-    /// By scope key, General first and then by name.
-    pub notes: Vec<(String, Vec<&'a MemoryEntry>)>,
+    pub notes: Vec<&'a MemoryEntry>,
     pub retired: Vec<&'a MemoryEntry>,
 }
 
@@ -427,7 +323,7 @@ impl Overview<'_> {
 }
 
 /// Sorts the entries `query` matches into an [`Overview`], the latest change first in each part.
-pub fn overview<'a>(entries: &'a [MemoryEntry], query: &str, names: &ScopeNames) -> Overview<'a> {
+pub fn overview<'a>(entries: &'a [MemoryEntry], query: &str) -> Overview<'a> {
     let mut shown: Vec<&MemoryEntry> = entries
         .iter()
         .filter(|e| matches_words(query, &e.search))
@@ -439,36 +335,9 @@ pub fn overview<'a>(entries: &'a [MemoryEntry], query: &str, names: &ScopeNames)
     let (instructions, notes) = used.into_iter().partition(|e| e.pinned);
     Overview {
         instructions,
-        notes: group_by_scope(notes, names),
+        notes,
         retired,
     }
-}
-
-/// General first, then by the name on screen; the key breaks ties between equal names.
-fn scope_order(key: &str, names: &ScopeNames) -> (bool, String, String) {
-    (
-        key != "general",
-        names.label(key).to_lowercase(),
-        key.to_owned(),
-    )
-}
-
-/// Groups already-filtered entries by scope key, General first, keeping their order.
-fn group_by_scope<'a>(
-    entries: Vec<&'a MemoryEntry>,
-    names: &ScopeNames,
-) -> Vec<(String, Vec<&'a MemoryEntry>)> {
-    let mut groups: BTreeMap<(bool, String, String), Vec<&MemoryEntry>> = BTreeMap::new();
-    for entry in entries {
-        groups
-            .entry(scope_order(&entry.scope, names))
-            .or_default()
-            .push(entry);
-    }
-    groups
-        .into_values()
-        .map(|items| (items[0].scope.clone(), items))
-        .collect()
 }
 
 // ---- Inline code

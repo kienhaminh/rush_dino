@@ -1,5 +1,4 @@
-//! Select and edit under the same write lock, within each
-//! owner and scope. Never copy chat or private lesson text into the journal.
+//! Select and edit under the same write lock. Never copy chat or private lesson text into the journal.
 use super::{store::insert_change, DreamChange};
 use rushdino_common::{AppError, Result};
 use serde_json::json;
@@ -38,7 +37,7 @@ fn retirement(dream: &str, reason: &str) -> DreamChange {
 async fn expired_lessons(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT id,version FROM memory_lessons
-         WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%'
+         WHERE removed_at IS NULL
          AND expires_at IS NOT NULL AND julianday(expires_at)<=julianday('now')
          ORDER BY expires_at,id LIMIT ?1",
     )
@@ -60,13 +59,13 @@ async fn lessons(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
     let rows: Vec<(String, i64, String, i64)> = sqlx::query_as(
         "WITH ranked AS (
             SELECT id,version,first_value(id) OVER w AS kept,first_value(version) OVER w AS kept_version
-            FROM memory_lessons WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%'
+            FROM memory_lessons WHERE removed_at IS NULL
             AND (id,version) NOT IN (
                 SELECT json_extract(detail_json,'$.lessonId'),json_extract(detail_json,'$.version')+1
                 FROM dream_changes WHERE undone_at IS NOT NULL AND json_extract(detail_json,'$.maintenance')='lesson'
             )
             WINDOW w AS (
-                PARTITION BY scope,owner,attribute,model_id,tool_name,expires_at,
+                PARTITION BY attribute,model_id,tool_name,expires_at,
                     trim(replace(content,char(13,10),char(10))) ORDER BY updated_at DESC,id
             )
          ) SELECT id,version,kept,kept_version FROM ranked WHERE id<>kept ORDER BY id LIMIT ?1",
@@ -99,7 +98,7 @@ async fn repeated_notes(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64>
         "WITH notes AS (
             SELECT id,version,content,substr(content,1,(length(content)-2)/2) AS first_half,
                 substr(content,1,(length(content)-4)/3) AS third
-            FROM memory_lessons WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%' AND length(content)>512
+            FROM memory_lessons WHERE removed_at IS NULL AND length(content)>512
         ), candidates AS (
             SELECT id,version,CASE
               WHEN content=first_half||char(10,10)||first_half THEN first_half

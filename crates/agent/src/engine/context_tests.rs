@@ -222,8 +222,8 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
     seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
     seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
     sqlx::query(
-        "INSERT INTO memory_lessons (id,scope,owner,attribute,provenance,content,updated_at) \
-         VALUES ('check','bot:'||?1,?1,'auth race','agent','Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
+        "INSERT INTO memory_lessons (id,owner,attribute,provenance,content,updated_at) \
+         VALUES ('check',?1,'auth race','agent','Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
     )
     .bind(DEV_ID)
     .execute(pool.as_ref())
@@ -485,8 +485,8 @@ async fn channel_relay_receives_channel_memory_without_receipt() {
 }
 
 #[tokio::test]
-async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
-    use crate::pinned_instructions::{NewPin, PinScope, TrustedPinSource};
+async fn topical_pins_are_ephemeral_and_shared_across_main_and_peer_turns() {
+    use crate::pinned_instructions::{NewPin, TrustedPinSource};
 
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let pins = PinnedInstructions::new(pool.clone(), 1000);
@@ -511,9 +511,9 @@ async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
     })
     .await
     .unwrap();
-    pins.create_scoped(
+    pins.create_from(
         NewPin {
-            text: "Video editing uses my private drive.".into(),
+            text: "Video editing uses the red drive.".into(),
             ..Default::default()
         },
         TrustedPinSource {
@@ -521,15 +521,14 @@ async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
             message_id: "private".into(),
             conversation_id: "review".into(),
         },
-        PinScope::Personal(peer.id.clone()),
     )
     .await
     .unwrap();
-    for (bot, audience, team, private) in [
-        (&main, Audience::DesktopMain, true, false),
-        (&peer, Audience::Personal, true, true),
-        (&peer, Audience::Team, true, false),
-        (&peer, Audience::Outside, false, false),
+    for (bot, audience, team) in [
+        (&main, Audience::DesktopMain, true),
+        (&peer, Audience::Personal, true),
+        (&peer, Audience::Team, true),
+        (&peer, Audience::Outside, false),
     ] {
         let turn = TurnContext {
             bot,
@@ -556,7 +555,7 @@ async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
                 usize::from(team)
             );
             assert!(!sys.content.contains("Subtitle at original speed."));
-            assert!(!sys.content.contains("private drive"));
+            assert!(!sys.content.contains("red drive"));
             if let Some(prefix) = previous {
                 assert_eq!(sys.content, prefix);
             }
@@ -572,11 +571,11 @@ async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
                         .count(),
                     1
                 );
-                assert_eq!(history[0].content.contains("private drive"), private);
+                assert!(history[0].content.contains("red drive"));
                 assert!(!history[0].content.contains("Use Vietnamese throughout."));
             }
         }
     }
     assert_eq!(pins.active().await.unwrap().len(), 3);
-    assert_eq!(pins.delivered_for("reviewer").await.unwrap().len(), 1);
+    assert_eq!(pins.delivered().await.unwrap().len(), 1);
 }

@@ -1,9 +1,8 @@
-//! Failure modes: a turn on a Space mission that does not recall its Space, or a Space
-//! recorded for one mission leaking to another.
+//! Failure mode: a turn that resolves to the wrong Space, or to none.
 use super::*;
 
 #[tokio::test]
-async fn a_mission_recalls_the_project_the_server_recorded_for_it() {
+async fn a_mission_works_in_the_space_the_server_recorded_for_it() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     sqlx::query(
         "INSERT INTO space_bindings (mission_id, folder) VALUES ('m1','/tmp/a'), ('m2','/tmp/b')",
@@ -15,12 +14,27 @@ async fn a_mission_recalls_the_project_the_server_recorded_for_it() {
         .await
         .unwrap();
 
-    let on_m1 = RecallScopes::for_turn(&pool, "scout", Some("m1")).await;
-    assert_eq!(on_m1.keys(), ["general", "space:repo-1", "bot:scout"]);
-    let on_m2 = RecallScopes::for_turn(&pool, "scout", Some("m2")).await;
-    assert_eq!(on_m2.keys(), ["general", "bot:scout"]);
-    let unpinned = RecallScopes::for_turn(&pool, "", Some("chat")).await;
-    assert_eq!(unpinned.keys(), ["general"]);
+    assert_eq!(
+        space_for_mission(&pool, Some("m1"))
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("repo-1")
+    );
+    assert_eq!(
+        space_for_mission(&pool, Some("m2"))
+            .await
+            .unwrap()
+            .as_deref(),
+        None
+    );
+    assert_eq!(
+        space_for_mission(&pool, Some("chat"))
+            .await
+            .unwrap()
+            .as_deref(),
+        None
+    );
 }
 
 async fn pool_with_space_file() -> SqlitePool {
@@ -40,11 +54,16 @@ async fn pool_with_space_file() -> SqlitePool {
 }
 
 #[tokio::test]
-async fn a_space_file_mission_falls_back_to_space_files_for_recall() {
+async fn a_space_file_mission_falls_back_to_space_files() {
     let pool = pool_with_space_file().await;
 
-    let on_file = RecallScopes::for_turn(&pool, "scout", Some("space-file-sf1")).await;
-    assert_eq!(on_file.keys(), ["general", "space:sp-doc", "bot:scout"]);
+    assert_eq!(
+        space_for_mission(&pool, Some("space-file-sf1"))
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("sp-doc")
+    );
 }
 
 #[tokio::test]

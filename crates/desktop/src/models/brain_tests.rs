@@ -2,10 +2,9 @@ use chrono::FixedOffset;
 
 use super::*;
 
-fn note(id: &str, scope: &str, text: &str, updated: &str) -> NoteRecord {
+fn note(id: &str, text: &str, updated: &str) -> NoteRecord {
     NoteRecord {
         id: id.to_owned(),
-        memory_scope: scope.to_owned(),
         text: text.to_owned(),
         updated_at: updated.to_owned(),
         ..Default::default()
@@ -50,7 +49,7 @@ fn now() -> chrono::DateTime<FixedOffset> {
 #[test]
 fn decodes_server_payloads_leniently() {
     let records: RecordsResponse = serde_json::from_str(
-        r#"{"records":[{"id":"r1","kind":"lesson","memoryScope":"general","text":"Ask first",
+        r#"{"records":[{"id":"r1","kind":"lesson","text":"Ask first",
         "attribute":"git","status":"active","version":2,"updatedAt":"2026-11-13T09:00:00Z",
         "target":"agent:ankylo","somethingNew":true}]}"#,
     )
@@ -85,7 +84,7 @@ fn decodes_server_payloads_leniently() {
 
 #[test]
 fn entries_join_notes_and_pins() {
-    let records = vec![note("r1", "", "Uses bun", "2026-11-13T09:00:00Z")];
+    let records = vec![note("r1", "Uses bun", "2026-11-13T09:00:00Z")];
     let pins = vec![
         pin("p1", "Ask before pushing", None),
         pin("p0", "Old", Some("p1")),
@@ -94,23 +93,17 @@ fn entries_join_notes_and_pins() {
     let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["r1", "p1", "p0"]);
     assert!(!entries[0].pinned && entries[1].pinned);
-    assert_eq!(entries[0].scope, "general");
     assert_eq!(entries[2].status, EntryStatus::Retired);
 }
 
-// Failure cases: an instruction is listed among the bots' notes, a retired item looks in use, a
-// note stands under the wrong owner, or the older of two notes leads.
+// Failure cases: an instruction is listed among the bots' notes, a retired item looks in use,
+// or the older of two notes leads.
 #[test]
 fn the_overview_sorts_every_entry_into_one_part() {
     let records = vec![
-        note("old", "space:p", "Uses bun not npm", "2026-11-13T09:00:00Z"),
-        note(
-            "new",
-            "space:p",
-            "Tests run with bun",
-            "2026-11-15T09:00:00Z",
-        ),
-        note("team", "general", "Short answers", "2026-11-14T09:00:00Z"),
+        note("old", "Uses bun not npm", "2026-11-13T09:00:00Z"),
+        note("new", "Tests run with bun", "2026-11-15T09:00:00Z"),
+        note("team", "Short answers", "2026-11-14T09:00:00Z"),
     ];
     let pins = vec![
         pin("p1", "Ask before pushing", None),
@@ -119,93 +112,15 @@ fn the_overview_sorts_every_entry_into_one_part() {
     let entries = memory_entries(&records, &pins);
     let ids =
         |items: &[&MemoryEntry]| -> Vec<String> { items.iter().map(|e| e.id.clone()).collect() };
-    let names = ScopeNames::default();
-    let all = overview(&entries, "", &names);
+    let all = overview(&entries, "");
     assert_eq!(ids(&all.instructions), ["p1"]);
-    let notes: Vec<_> = all
-        .notes
-        .iter()
-        .map(|(key, notes)| (key.as_str(), ids(notes)))
-        .collect();
-    assert_eq!(
-        notes,
-        [
-            ("general", vec!["team".to_owned()]),
-            ("space:p", vec!["new".to_owned(), "old".to_owned()]),
-        ]
-    );
+    assert_eq!(ids(&all.notes), ["new", "team", "old"]);
     assert_eq!(ids(&all.retired), ["p0"]);
 
-    let found = overview(&entries, "  BUN tests ", &names);
+    let found = overview(&entries, "  BUN tests ");
     assert!(found.instructions.is_empty() && found.retired.is_empty());
-    assert_eq!(ids(&found.notes[0].1), ["new"]);
-    assert!(overview(&entries, "zzz", &names).is_empty());
-}
-
-// Failure cases: a project or bot shows its raw id although its name is known, an unknown
-// project loses its id label, or scopes sort by id instead of the name on screen.
-#[test]
-fn scopes_read_and_sort_by_project_and_bot_names() {
-    let scoped = |id: &str, scope: &str| note(id, scope, id, "2026-11-15T09:00:00Z");
-    let records = vec![
-        scoped("r1", "space:p-1"),
-        scoped("r2", "bot:ankylo"),
-        scoped("r3", "space:p-gone"),
-        scoped("r4", "general"),
-    ];
-    let names = ScopeNames::new(
-        [("p-1".to_owned(), "Zebra app".to_owned())],
-        [("ankylo".to_owned(), "Ankylo".to_owned())],
-    );
-    assert_eq!(names.label("space:p-1"), "Zebra app");
-    assert_eq!(names.label("bot:ankylo"), "Ankylo");
-    assert_eq!(names.label("space:p-gone"), "p-gone");
-    assert_eq!(names.label("global"), "Whole Team");
-    let entries = memory_entries(&records, &[]);
-    let groups: Vec<String> = overview(&entries, "", &names)
-        .notes
-        .into_iter()
-        .map(|(key, _)| names.label(&key))
-        .collect();
-    assert_eq!(groups, ["Whole Team", "Ankylo", "p-gone", "Zebra app"]);
-}
-
-// Failure cases: a General item does not reach every bot, a project item claims bots the
-// desktop cannot know, or a bot's own item reaches the team.
-#[test]
-fn who_can_use_it_follows_scope() {
-    let names = ScopeNames::new(
-        [("p-1".to_owned(), "RushDino".to_owned())],
-        [
-            ("main".to_owned(), "Dino".to_owned()),
-            ("ankylo".to_owned(), "Ankylo".to_owned()),
-        ],
-    );
-    let bots = ["main".to_owned(), "ankylo".to_owned()];
-    let general = scope_audience("general", &names, &bots);
-    assert_eq!(general.bots, ["main", "ankylo"]);
-    assert_eq!(general.label, "Whole team");
-    let project = scope_audience("space:p-1", &names, &bots);
-    assert!(project.bots.is_empty());
-    assert_eq!(project.label, "Work in RushDino");
-    let own = scope_audience("bot:ankylo", &names, &bots);
-    assert_eq!(own.bots, ["ankylo"]);
-    assert_eq!(own.label, "Ankylo only");
-}
-
-#[test]
-fn personal_pins_appear_under_the_addressed_bot_and_legacy_pins_under_general() {
-    let own: PinnedInstruction = serde_json::from_value(serde_json::json!({
-        "id": "owned", "scopeOwner": "writer", "sourceBotId": "writer", "sourceMessageId": "m1"
-    }))
-    .unwrap();
-    let old: PinnedInstruction = serde_json::from_value(serde_json::json!({
-        "id": "legacy", "sourceMessageId": "m0"
-    }))
-    .unwrap();
-    let entries = memory_entries(&[], &[own, old]);
-    assert_eq!(entries[0].scope, "bot:writer");
-    assert_eq!(entries[1].scope, "general");
+    assert_eq!(ids(&found.notes), ["new"]);
+    assert!(overview(&entries, "zzz").is_empty());
 }
 
 // Failure cases: backticks show in a row, an unclosed backtick swallows the rest of the text,
@@ -440,7 +355,7 @@ fn a_server_key_reads_as_a_heading() {
 // Failure cases: a catch-all topic heads a note, or the bot that took it is lost.
 #[test]
 fn a_note_is_headed_by_its_topic() {
-    let mut note = note("n", "general", "Uses bun", "2026-11-14T09:00:00Z");
+    let mut note = note("n", "Uses bun", "2026-11-14T09:00:00Z");
     note.attribute = "package_manager".to_owned();
     note.target = Some("agent:ankylo".to_owned());
     let mut plain = note.clone();
@@ -472,7 +387,7 @@ fn a_stale_load_is_dropped() {
 #[test]
 fn a_reload_keeps_ready_data_on_screen() {
     let mut data = BrainData {
-        records: BrainLoad::Ready(vec![note("r1", "general", "a", "x")]),
+        records: BrainLoad::Ready(vec![note("r1", "a", "x")]),
         ..Default::default()
     };
     data.begin_load();

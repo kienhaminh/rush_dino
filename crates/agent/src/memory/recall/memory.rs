@@ -38,7 +38,6 @@ impl MemoryRecall {
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
         let pool = &self.pool;
-        let actor = context.actor();
         if crate::channel_turn::channel_of_context(context).is_some()
             || context.telegram_card_dm_id.is_some()
             || context.channel_group
@@ -55,17 +54,9 @@ impl MemoryRecall {
             ));
         }
         let mut errors = Vec::new();
-        let keys = crate::memory::unified::turn_scopes(
-            pool,
-            actor,
-            context.mission_id.as_deref(),
-            context.conversation_id.as_deref().unwrap_or_default(),
-            true,
-        )
-        .await;
         let items = part(
             "lessons",
-            crate::memory::unified::search(pool, &keys, query, limit).await,
+            crate::memory::unified::search(pool, query, limit).await,
             &mut errors,
         );
         let lessons: Vec<_> = items
@@ -79,10 +70,7 @@ impl MemoryRecall {
                     .active()
                     .await?
                     .into_iter()
-                    .filter(|pin| {
-                        (pin.scope_owner.is_empty() || pin.scope_owner == actor)
-                            && matches_query(query, &format!("{} {}", pin.text, pin.attribute))
-                    })
+                    .filter(|pin| matches_query(query, &format!("{} {}", pin.text, pin.attribute)))
                     .take(limit)
                     .collect::<Vec<_>>())
             }

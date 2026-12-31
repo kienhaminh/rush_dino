@@ -91,8 +91,8 @@ _Avoid_: Inbox alerts, pending approvals
 ### Memory & Knowledge
 
 **Memory**:
-What bots carry into later conversations: the operator's instructions and the notes bots keep.
-_Avoid_: Fact store, long-term notes
+What bots carry into later conversations: the operator's instructions and the notes bots keep. All bots share one Memory; an outside chat keeps its own notes.
+_Avoid_: Fact store, long-term notes, bot memory
 
 **Context Map**:
 The indexed graph of related entities, messages, notes, and policies that bots search to locate relevant context.

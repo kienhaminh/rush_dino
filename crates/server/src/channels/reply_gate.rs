@@ -625,8 +625,8 @@ mod tests {
         .unwrap();
 
         sqlx::query(
-            "INSERT INTO memory_lessons (id,scope,owner,provenance,content,updated_at) \
-             VALUES ('private-check','bot:'||?1,?1,'agent','Always check hover contrast ratios before suggesting token colors.', '2026-01-01T00:00:00Z')",
+            "INSERT INTO memory_lessons (id,owner,provenance,content,updated_at) \
+             VALUES ('private-check',?1,'agent','Always check hover contrast ratios before suggesting token colors.', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
         .execute(&pool)
@@ -690,9 +690,9 @@ mod tests {
 
         // A shared note, a private one (must be excluded) and a portable lesson.
         sqlx::query(
-            "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
-             VALUES ('note-team', 'general', ?2, 'Verify light and dark hover color contrast ratios.', 'legacy:guidance', '2026-01-01T00:00:00Z'), \
-                    ('note-private', 'bot:' || ?1, ?1, 'SECRET private personal hover color note.', 'legacy:guidance', '2026-01-01T00:00:00Z')",
+            "INSERT INTO memory_lessons (id,owner,content,provenance,updated_at) \
+             VALUES ('note-team', ?2, 'Verify light and dark hover color contrast ratios.', 'legacy:guidance', '2026-01-01T00:00:00Z'), \
+                    ('note-private', ?1, 'SECRET private personal hover color note.', 'legacy:guidance', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
         .bind(&main_id)
@@ -700,8 +700,8 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
-             VALUES ('private-check-2','bot:'||?1,?1,'Check hover contrast on tinted surfaces before replying.', 'check hover contrast on tinted surfaces before replying', '2026-01-01T00:00:00Z')",
+            "INSERT INTO memory_lessons (id,owner,content,provenance,updated_at) \
+             VALUES ('private-check-2',?1,'Check hover contrast on tinted surfaces before replying.', 'check hover contrast on tinted surfaces before replying', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
         .execute(&pool)

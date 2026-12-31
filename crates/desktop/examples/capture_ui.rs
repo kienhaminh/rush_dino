@@ -702,7 +702,7 @@ fn scenes() -> Vec<Scene> {
             ..steps_scene(
                 "brain_record_inspector",
                 setup_brain,
-                Some(|w, _| (472.0 + shift(w), 645.0)),
+                Some(|w, _| (472.0 + shift(w), 267.0)),
                 &[],
                 None,
             )
@@ -710,7 +710,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_note_inspector",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 267.0)),
+            Some(|w, _| (472.0 + shift(w), 370.0)),
             &[],
             None,
         ),
@@ -719,7 +719,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 645.0)),
+            Some(|w, _| (472.0 + shift(w), 267.0)),
             &[],
             Some("escape"),
         ),
@@ -751,7 +751,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 645.0)),
+            Some(|w, _| (300.0 + shift(w), 267.0)),
             &[],
             None,
         ),
@@ -774,7 +774,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_long_code_inspector",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 703.0)),
+            Some(|w, _| (472.0 + shift(w), 314.0)),
             &[],
             None,
         ),
@@ -5652,22 +5652,18 @@ fn brain_fixture() -> BrainData {
         .and_then(|at| at.and_local_timezone(chrono::Local).single())
         .expect("03:10 today exists locally")
         .to_rfc3339();
-    let note =
-        |id: &str, bot: &str, scope: &str, topic: &str, text: &str, updated: &str| NoteRecord {
-            id: id.to_owned(),
-            memory_scope: scope.to_owned(),
-            attribute: topic.to_owned(),
-            target: Some(format!("agent:{bot}")),
-            text: text.to_owned(),
-            version: 1,
-            updated_at: updated.to_owned(),
-        };
-    let project = "space:repo-rushdino";
+    let note = |id: &str, bot: &str, topic: &str, text: &str, updated: &str| NoteRecord {
+        id: id.to_owned(),
+        attribute: topic.to_owned(),
+        target: Some(format!("agent:{bot}")),
+        text: text.to_owned(),
+        version: 1,
+        updated_at: updated.to_owned(),
+    };
     let records = vec![
         note(
             "note-owner",
             "main",
-            "bot:main",
             "release_owner",
             "Mai owns the release checklist; ask before changing it.",
             "2026-11-28T09:00:00Z",
@@ -5675,7 +5671,6 @@ fn brain_fixture() -> BrainData {
         note(
             "note-lang",
             "main",
-            "general",
             "ngôn ngữ",
             "Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ kỹ thuật và tên lệnh.",
             "2026-11-29T09:00:00Z",
@@ -5683,7 +5678,6 @@ fn brain_fixture() -> BrainData {
         note(
             "rec-guidance",
             "main",
-            "bot:main",
             "",
             "Say so with the output before anything else. When: a test fails",
             "2026-11-27T09:00:00Z",
@@ -5691,7 +5685,6 @@ fn brain_fixture() -> BrainData {
         note(
             "note-build",
             "builder",
-            "bot:builder",
             "desktop_build",
             "A warm desktop build takes about a minute; a cold one takes ten.",
             "2026-11-26T09:00:00Z",
@@ -5699,7 +5692,6 @@ fn brain_fixture() -> BrainData {
         note(
             "rec-clippy",
             "builder",
-            "bot:builder",
             "",
             "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
             "2026-11-22T09:00:00Z",
@@ -5707,15 +5699,13 @@ fn brain_fixture() -> BrainData {
         note(
             "rec-bun",
             "main",
-            project,
             "package_manager",
-            "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
+            "In rush_dino: the web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
             &merged_today,
         ),
         note(
             "rec-short",
             "main",
-            "general",
             "answer_style",
             "You like short answers that keep technical terms as they are.",
             "2026-11-25T09:00:00Z",
@@ -5723,18 +5713,16 @@ fn brain_fixture() -> BrainData {
         note(
             "rec-branch",
             "builder",
-            project,
             "branches",
-            "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
+            "In rush_dino: branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
             "2026-11-20T09:00:00Z",
         ),
         note(
             "rec-schema",
             "builder",
-            project,
             "schema_changes",
-            "Schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
-            "2026-11-18T09:00:00Z",
+            "In rush_dino: schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
+            "2026-11-28T12:00:00Z",
         ),
     ];
     let pin = |id: &str, text: &str, delivered: bool| PinnedInstruction {
@@ -5906,7 +5894,7 @@ fn setup_brain(state: &mut AppState) {
     state.brain = brain_fixture();
 }
 
-/// A full install: more instructions than show at once, one of them long and for one bot, and
+/// A full install: more instructions than show at once, one of them long and naming one bot, and
 /// dozens of notes.
 fn setup_brain_many(state: &mut AppState) {
     setup_brain(state);
@@ -5917,17 +5905,15 @@ fn setup_brain_many(state: &mut AppState) {
             text: format!("Viết báo cáo số {n} thật ngắn, nêu kết quả trước rồi mới đến cách làm."),
             ..first.clone()
         }));
-        pins[1].scope_owner = "builder".to_owned();
-        pins[1].text = "Khi sửa giao diện, luôn chụp ảnh trước và sau ở cả nền sáng lẫn nền tối, \
+        pins[1].text =
+            "For Ankylo: Khi sửa giao diện, luôn chụp ảnh trước và sau ở cả nền sáng lẫn nền tối, \
             rồi gửi kèm trong pull request để Nguyễn Hoàng Phương Uyên xem trước khi merge."
-            .to_owned();
+                .to_owned();
     }
     if let BrainLoad::Ready(records) = &mut state.brain.records {
         let first = records[0].clone();
         records.extend((0..40).map(|n| NoteRecord {
             id: format!("note-many-{n}"),
-            memory_scope:
-                ["general", "bot:reviewer", "bot:architect", "bot:build-lead"][n % 4].to_owned(),
             ..first.clone()
         }));
     }

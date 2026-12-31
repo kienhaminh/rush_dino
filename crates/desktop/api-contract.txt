@@ -1696,7 +1696,6 @@ field Segment.to
 # A bot's note, read as DerivedRecord until the other kinds of record went away.
 field NoteRecord.attribute
 field NoteRecord.id
-field NoteRecord.memory_scope
 field NoteRecord.target
 field NoteRecord.text
 field NoteRecord.updated_at

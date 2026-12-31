@@ -157,8 +157,8 @@ const TARGET: &[&str] = &[
      ('m1', 'c-shared', 'user', 'first as kept here', '2026-12-01T01:00:00Z'), \
      ('mt', 'c-target', 'user', 'only here', '2026-12-01T01:00:00Z')",
     "INSERT INTO spaces (id, name, path, managed) VALUES ('t-space', 'Notes', '/x/notes', 1)",
-    "INSERT INTO memory_lessons (id, scope, owner, content, provenance, updated_at) VALUES \
-     ('r-both', 'general', 'writer', 'Likes tea', 'bot', '2026-12-01')",
+    "INSERT INTO memory_lessons (id, owner, content, provenance, updated_at) VALUES \
+     ('r-both', 'writer', 'Likes tea', 'bot', '2026-12-01')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-target', 'telegram', '100', 'dm', 'tg-target')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
@@ -191,9 +191,9 @@ const SOURCE: &[&str] = &[
     "INSERT INTO group_members (group_id, bot_id) VALUES ('notes-team', '22222222-2222-4222-8222-222222222222')",
     "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
      ('sf1', 's-space', 'a.md', 'c-source', 'm-1')",
-    "INSERT INTO memory_lessons (id, scope, owner, content, provenance, updated_at) VALUES \
-     ('r-both', 'general', 'writer', 'Likes green tea', 'bot', '2026-12-02'), \
-     ('r-new', 'general', 'writer', 'Lives in Hanoi', 'bot', '2026-12-02')",
+    "INSERT INTO memory_lessons (id, owner, content, provenance, updated_at) VALUES \
+     ('r-both', 'writer', 'Likes green tea', 'bot', '2026-12-02'), \
+     ('r-new', 'writer', 'Lives in Hanoi', 'bot', '2026-12-02')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-source', 'telegram', '100', 'dm', 'tg-source')",
     "INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES \
@@ -431,44 +431,25 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
-async fn merging_a_copy_preserves_instruction_audiences_and_keeps_heartbeat_on() {
-    let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
-        VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
-    let personal =
-        "INSERT INTO pinned_instructions (id, text, attribute, scope_owner, created_at, updated_at)
-        VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
-    let (_dir, pool, _) = merge(
-        &[team],
-        &["UPDATE heartbeat_settings SET enabled=0", personal],
-    )
-    .await;
+async fn merging_a_copy_keeps_one_instruction_per_topic_and_keeps_heartbeat_on() {
+    let here = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('here', 'Wording here', 'response tone', '2026-12-01', '2026-12-01')";
+    let there = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('same', 'Wording there', 'response tone', '2026-12-01', '2026-12-01'),
+               ('new', 'Another topic', 'response length', '2026-12-01', '2026-12-01')";
+    let (_dir, pool, _) = merge(&[here], &["UPDATE heartbeat_settings SET enabled=0", there]).await;
     assert_eq!(
         number(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
     );
     assert_eq!(
-        number(
+        text(
             &pool,
-            "SELECT count(*) FROM pinned_instructions WHERE attribute='response tone'"
+            "SELECT group_concat(text) FROM (SELECT text FROM pinned_instructions
+             WHERE superseded_by IS NULL ORDER BY attribute)"
         )
         .await,
-        2
-    );
-}
-
-#[tokio::test]
-async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
-    let target_pin = "INSERT INTO pinned_instructions
-        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
-        ('target-pin','Current instruction','response tone','writer','target-msg','now','now')";
-    let source_pin = "INSERT INTO pinned_instructions
-        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
-        ('other-pin','Another instruction','response tone','writer','source-msg','now','now')";
-    let (_dir, pool, _) = merge(&[target_pin], &[source_pin]).await;
-    assert_eq!(text(&pool, "SELECT id FROM pinned_instructions WHERE scope_owner='writer' AND superseded_by IS NULL").await,"target-pin");
-    assert_eq!(
-        text(&pool, "SELECT group_concat(message_id) FROM (SELECT * FROM private_instruction_sources ORDER BY message_id)").await,
-        "source-msg,target-msg"
+        "Another topic,Wording here"
     );
 }
 
@@ -715,8 +696,6 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
          ('m-file-s', 'c-file-s', 'user', 'merged into target file chat', '2026-12-02T01:00:00Z')",
         "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
          ('sf-s', 's-space', 'shared.md', 'c-file-s', 'm-s')",
-        "INSERT INTO memory_lessons (id, scope, owner, content, provenance, updated_at) VALUES \
-         ('r-s-new', 'space:s-space', 'writer', 'Edition 2021', 'bot', '2026-12-02')",
         "INSERT INTO context_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
          ('src-okf', 'okf-resource:s-space', 'doc.pdf', 0, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 1, 1)",
         "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
@@ -736,15 +715,6 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
     assert_eq!(
         number(&pool, "SELECT COUNT(*) FROM policy_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
         0
-    );
-    // A note about a Space follows the matched Space.
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT scope FROM memory_lessons WHERE id = 'r-s-new'"
-        )
-        .await,
-        "space:t-space"
     );
     // okf-resource conversation_id remaps to target space.
     assert_eq!(
@@ -847,11 +817,11 @@ async fn channel_task_origin_and_admission_key_move_together() {
 
 #[tokio::test]
 async fn merging_lessons_keeps_private_revisions_with_their_own_head() {
-    let target = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-        VALUES ('existing','bot:writer','writer','local','bot','now')";
-    let source = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-        VALUES ('existing','bot:other','other','private source','bot','now'),
-               ('new','bot:other','other','initial','bot','now')";
+    let target = "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+        VALUES ('existing','writer','local','bot','now')";
+    let source = "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+        VALUES ('existing','other','private source','bot','now'),
+               ('new','other','initial','bot','now')";
     let revision = "UPDATE memory_lessons SET version=version+1,content='remote'";
     let run="INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d','manual','completed','now')";
     let journal = "INSERT INTO dream_changes(id,dream_id,operation,status,created_at,detail_json)

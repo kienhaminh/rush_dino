@@ -13,9 +13,7 @@ use crate::{
     agent_message_store::AgentMessageStore,
     caller::TurnAuthority,
     memory::unified::{self, Condition, Lesson},
-    pinned_instructions::{
-        NewPin, PinScope, PinnedInstructions, TrustedPinSource, DEFAULT_BUDGET_CHARS,
-    },
+    pinned_instructions::{NewPin, PinnedInstructions, TrustedPinSource, DEFAULT_BUDGET_CHARS},
     recall::history::HistoryRecall,
     team_inbox::TeamInbox,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
@@ -111,7 +109,6 @@ pub struct MemoryArgs {
     pub content: Option<String>,
     pub kind: Option<String>,
     pub source_message_id: Option<String>,
-    pub scope: Option<String>,
     pub attribute: Option<String>,
     pub id: Option<String>,
     pub version: Option<i64>,
@@ -186,20 +183,6 @@ impl MemoryTool {
     ) -> Result<String> {
         let source = Self::operator_source(ctx, &args)?;
         let excerpt = args.content.unwrap_or_default();
-        let scope = match args.scope.as_deref().unwrap_or("bot") {
-            "bot" | "self" => PinScope::Personal(ctx.actor().to_owned()),
-            "team" | "workspace" => PinScope::Team,
-            _ => {
-                return Err(AppError::Validation(
-                    "Instructions require bot or workspace scope".into(),
-                ))
-            }
-        };
-        let scope_name = if matches!(scope, PinScope::Team) {
-            "workspace"
-        } else {
-            "bot"
-        };
         let pins = PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars);
         let new_pin = NewPin {
             always_apply: args.always_apply,
@@ -215,25 +198,23 @@ impl MemoryTool {
             conversation_id: source.conversation_id,
         };
         let pin = if update {
-            if !matches!(scope, PinScope::Personal(_)) {
-                return Err(AppError::Validation(
-                    "Only personal pins can be updated here".into(),
-                ));
-            }
             let target = args
                 .id
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| AppError::Validation("id is required".into()))?;
-            pins.replace_personal(new_pin, trusted, &target).await?
+            pins.replace(new_pin, trusted, &target).await?
         } else {
-            pins.create_scoped(new_pin, trusted, scope).await?
+            pins.create_from(new_pin, trusted).await?
         };
         let active = pin.superseded_by.is_none() && pin.removed_at.is_none();
         if active {
             *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
                 Some(crate::runtime_context::PinReceipt::Saved);
         }
-        Ok(json!({"saved": active, "version":1, "id": pin.id, "scope": scope_name, "text": pin.text, "active": active}).to_string())
+        Ok(
+            json!({"saved": active, "version":1, "id": pin.id, "text": pin.text, "active": active})
+                .to_string(),
+        )
     }
 
     async fn instruction(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
@@ -243,17 +224,12 @@ impl MemoryTool {
             return Err(AppError::Conflict("Instruction version changed".into()));
         }
         if matches!(args.action, MemoryAction::Forget) {
-            if !matches!(args.scope.as_deref(), None | Some("bot" | "self")) {
-                return Err(AppError::Validation(
-                    "Only personal instructions can be forgotten here".into(),
-                ));
-            }
             let requested_at = Self::operator_source(ctx, &args)?.said_at;
             let id = args
                 .id
                 .ok_or_else(|| AppError::Validation("id is required".into()))?;
             PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
-                .forget_personal(ctx.actor(), &id, requested_at)
+                .forget(&id, requested_at)
                 .await?;
             *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
                 Some(crate::runtime_context::PinReceipt::Forgotten);
@@ -264,15 +240,8 @@ impl MemoryTool {
     }
 }
 
-fn scope_name(key: &str) -> &str {
-    match key.split_once(':') {
-        Some((scope, _)) => scope,
-        None => "workspace",
-    }
-}
-
 fn inaccessible() -> AppError {
-    AppError::forbidden("memory_scope", "Memory is unavailable for this scope")
+    AppError::forbidden("memory_scope", "Memory is unavailable here")
 }
 
 fn workspace_context(ctx: &ToolContext) -> bool {
@@ -350,29 +319,10 @@ impl TypedTool for MemoryTool {
         }
         let conversation = ctx.conversation_id.as_deref().unwrap_or_default();
         let group = crate::groups::wakes::group_of_conversation(conversation).is_some();
-        let mut scopes = unified::turn_scopes(
-            &self.pool,
-            ctx.actor(),
-            ctx.mission_id.as_deref(),
-            conversation,
-            true,
-        )
-        .await;
-        let instruction = matches!(args.kind.as_deref(), Some("instruction" | "pin"));
-        if let Some(scope) = args.scope.as_deref() {
-            scopes.retain(|key| match scope {
-                // A request addressed to the current bot in a group stays in that group.
-                "self" | "bot" if group && instruction => key.starts_with("conversation:group:"),
-                "self" | "bot" => key.starts_with("bot:"),
-                "team" | "workspace" => key == "general",
-                "conversation" => key.starts_with("conversation:"),
-                "space" => key.starts_with("space:"),
-                _ => false,
-            });
-        }
-        if scopes.is_empty() {
+        if !unified::available(&self.pool, ctx.actor(), conversation).await {
             return Err(inaccessible());
         }
+        let instruction = matches!(args.kind.as_deref(), Some("instruction" | "pin"));
         if args.action == MemoryAction::Search {
             let session = ctx.memory_tools.upgrade();
             let empty = crate::tool_registry::SessionToolContext::new(Vec::new());
@@ -389,7 +339,6 @@ impl TypedTool for MemoryTool {
             let limit = args.limit.unwrap_or(10).clamp(1, 50) as usize;
             let mut items = unified::search_items(
                 &self.pool,
-                &scopes,
                 &unified::recall_query(query),
                 if query.is_empty() { limit } else { 50 },
                 Some(environment),
@@ -400,19 +349,11 @@ impl TypedTool for MemoryTool {
                 items.retain(unified::lexical_match(query));
                 items.truncate(limit);
             }
-            if group
-                && unified::turn_scopes(&self.pool, ctx.actor(), None, conversation, true)
-                    .await
-                    .is_empty()
-            {
+            if !unified::available(&self.pool, ctx.actor(), conversation).await {
                 return Err(inaccessible());
             }
-            // Return scope names that the next update or forget call accepts.
-            for item in &mut items {
-                item.scope = scope_name(&item.scope).to_owned();
-                if item.kind == "pin" || item.provenance.starts_with("operator:group:") {
-                    item.kind = "instruction".into();
-                }
+            for item in items.iter_mut().filter(|item| item.kind == "pin") {
+                item.kind = "instruction".into();
             }
             return Ok(json!({"items":items}).to_string());
         }
@@ -433,7 +374,7 @@ impl TypedTool for MemoryTool {
         }
         let updating_lesson = args.action == MemoryAction::Update && !instruction;
         let tool = args.requires_tool.as_deref();
-        if (args.always_apply == Some(true) && (!instruction || group))
+        if (args.always_apply == Some(true) && !instruction)
             || ((instruction || args.action == MemoryAction::Forget)
                 && (args.model_specific == Some(true)
                     || tool.is_some()
@@ -484,13 +425,11 @@ impl TypedTool for MemoryTool {
             }
         };
         let provenance = match args.kind.as_deref().unwrap_or("lesson") {
-            "instruction" | "pin" if !group => return self.instruction(ctx, args).await,
             "instruction" | "pin" => {
-                let source = Self::operator_source(ctx, &args)?;
-                if source.conversation_id != conversation {
+                if group && Self::operator_source(ctx, &args)?.conversation_id != conversation {
                     return Err(inaccessible());
                 }
-                format!("operator:group:{}", source.id)
+                return self.instruction(ctx, args).await;
             }
             "lesson" if args.source_message_id.is_some() => {
                 let source = Self::operator_source(ctx, &args)?;
@@ -502,11 +441,7 @@ impl TypedTool for MemoryTool {
             "lesson" => {
                 format!("bot:{}", ctx.run_id.as_deref().unwrap_or(ctx.actor()))
             }
-            _ => {
-                return Err(AppError::Validation(
-                    "Invalid memory kind or source for this scope".into(),
-                ))
-            }
+            _ => return Err(AppError::Validation("Invalid memory kind or source".into())),
         };
         let forget = args.action == MemoryAction::Forget;
         let conditions_only = updating_lesson
@@ -525,14 +460,8 @@ impl TypedTool for MemoryTool {
                     .ok_or_else(|| AppError::Validation("id and version are required".into()))?,
             )
         };
-        let scope = if args.scope.is_none() && !group {
-            crate::memory_scope::bot_scope(ctx.actor())
-        } else {
-            scopes.remove(0)
-        };
         let item = Lesson {
             owner: ctx.actor(),
-            scope: &scope,
             content,
             attribute,
             provenance: &provenance,
@@ -542,14 +471,10 @@ impl TypedTool for MemoryTool {
         }
         .write(&self.pool, target, forget)
         .await?;
-        if instruction {
-            *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) = Some(if forget {
-                crate::runtime_context::PinReceipt::Forgotten
-            } else {
-                crate::runtime_context::PinReceipt::Saved
-            });
-        }
-        Ok(json!({"saved":!forget,"forgotten":forget,"id":item.id,"version":item.version,"scope":scope_name(&item.scope)}).to_string())
+        Ok(
+            json!({"saved":!forget,"forgotten":forget,"id":item.id,"version":item.version})
+                .to_string(),
+        )
     }
 }
 
