@@ -3,26 +3,31 @@ use crate::support::{eventually, tool_llm::ToolHarness};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
-/// Tool results the agent got back across its requests: Scout's when `scout`, else Main's.
-fn tool_results(h: &ToolHarness, scout: bool) -> Vec<String> {
+// Match the result to its bash call. Main also receives a message_bot receipt.
+fn bash_result(h: &ToolHarness, scout: bool) -> Option<String> {
     let requests = h.requests.lock().unwrap();
-    let mut results: Vec<String> = Vec::new();
-    for request in requests.iter().filter(|request| {
-        request["messages"][0]["content"]
-            .as_str()
-            .is_some_and(|system| system.contains("You are Scout") == scout)
-    }) {
-        for message in request["messages"].as_array().into_iter().flatten() {
-            if message["role"] == "tool" {
-                if let Some(content) = message["content"].as_str() {
-                    if !results.iter().any(|seen| seen == content) {
-                        results.push(content.to_owned());
-                    }
-                }
+    for request in requests.iter() {
+        let messages = request["messages"].as_array().expect("request messages");
+        let Some(system) = messages.first().and_then(|m| m["content"].as_str()) else {
+            continue;
+        };
+        if system.contains("You are Scout") != scout {
+            continue;
+        }
+        for pair in messages.windows(2) {
+            let call = &pair[0]["tool_calls"][0];
+            let result = &pair[1];
+            if pair[0]["role"] == "assistant"
+                && call["id"].is_string()
+                && call["function"]["name"] == "bash"
+                && result["role"] == "tool"
+                && result["tool_call_id"] == call["id"]
+            {
+                return Some(result["content"].as_str().expect("bash output").to_owned());
             }
         }
     }
-    results
+    None
 }
 
 fn step(tool: &str, args: Value) -> Value {
@@ -64,6 +69,14 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
 
 #[tokio::test]
 async fn file_turns_check_their_work_without_writing_a_server_folder() {
+    // Probe the host before either bot runs, independently of the tool results.
+    #[cfg(target_os = "linux")]
+    let guarded = rushdino_security::landlock_guard::available();
+    #[cfg(target_os = "macos")]
+    let guarded = std::path::Path::new(rushdino_security::confinement::SANDBOX_EXEC).is_file();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let guarded = false;
+
     // Outside the temp folders, which every check may write.
     let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -103,20 +116,27 @@ async fn file_turns_check_their_work_without_writing_a_server_folder() {
         .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
     assert!(chat["round"].is_null(), "{chat}");
-    let scout = eventually(
-        || async { tool_results(&h, true) },
-        |results| !results.is_empty(),
-    )
-    .await;
-    let main = tool_results(&h, false);
-    for (bot, results) in [("scout", scout), ("main", main)] {
+    for (bot, scout) in [("main", false), ("scout", true)] {
+        let result = eventually(|| async { bash_result(&h, scout) }, Option::is_some)
+            .await
+            .unwrap_or_else(|| panic!("{bot}: missing bash result"));
         assert!(
-            results.iter().any(|result| {
-                result.contains("stdout:\n42") && result.contains("Checks write only in their own")
-            }),
-            "{bot}: {results:?}"
+            !base.path().join(format!("{bot}.txt")).exists(),
+            "{bot}: wrote outside"
         );
-        assert!(!base.path().join(format!("{bot}.txt")).exists());
+        if guarded {
+            assert!(
+                result.contains("stdout:\n42\n")
+                    && result.contains("Checks write only in their own"),
+                "{bot}: {result}"
+            );
+        } else {
+            assert_eq!(
+                result,
+                "[tool_error:bash] agent error: This host cannot enforce the Space write fence. Use a connected file tool for this format.",
+                "{bot}: bash must refuse before running"
+            );
+        }
     }
     let mission = sent["file"]["missionId"].as_str().unwrap();
     let pool = h.state.pool();
