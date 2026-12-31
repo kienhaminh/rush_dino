@@ -89,7 +89,7 @@ async fn undo_refuses_a_pin_superseded_since() {
 }
 
 #[tokio::test]
-async fn maintenance_respects_scope_instructions_and_undo() {
+async fn maintenance_respects_instructions_and_undo() {
     let (_home, pool) = with_pin().await;
     for channel in ["a", "b"] {
         sqlx::query("INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES(?1,'telegram',?1,'group','active',?1)")
@@ -107,12 +107,8 @@ async fn maintenance_respects_scope_instructions_and_undo() {
     }
     let note = "private lesson ".repeat(30);
     let doubled = format!("{note}\n\n{note}");
-    sqlx::query("INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES('n','owner','general',?1,'fixture','now')")
+    sqlx::query("INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES('n','owner',?1,'fixture','now')")
         .bind(&doubled).execute(&pool).await.unwrap();
-    for id in ["g1", "g2"] {
-        sqlx::query("INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES(?1,'owner','conversation:group:a',?2,'operator:group:'||?1,'now')")
-            .bind(id).bind(&doubled).execute(&pool).await.unwrap();
-    }
     assert_eq!(super::tidy(&pool, "dream", 1).await.unwrap(), 1);
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
     let items: Vec<String> = sqlx::query_scalar("SELECT id FROM channel_memory_items ORDER BY id")
@@ -137,23 +133,8 @@ async fn maintenance_respects_scope_instructions_and_undo() {
 }
 
 #[tokio::test]
-async fn conflict_review_never_crosses_scopes_or_picks_a_winner() {
+async fn only_one_dream_runs_and_a_stopped_one_is_marked() {
     let (_home, pool) = with_pin().await;
-    for (id, scope, polarity) in [
-        ("a", "general", "positive"),
-        ("b", "general", "negative"),
-        ("c", "space:one", "negative"),
-        ("d", "general", "positive"),
-    ] {
-        sqlx::query("INSERT INTO derived_records(id,kind,subject,attribute,claim_scope,memory_scope,polarity,text,status,created_at,updated_at)
-            VALUES(?1,'memory','user','coffee','global',?2,?3,?3,'active','now','now')")
-            .bind(id).bind(scope).bind(polarity).execute(&pool).await.unwrap();
-    }
-    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 2);
-    let collisions = super::list_collisions(&pool).await.unwrap();
-    assert_eq!(collisions.len(), 1);
-    assert_eq!(collisions[0].differs, ["polarity"]);
-    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
     let first = crate::runs::begin(&pool).await.unwrap();
     assert!(matches!(
         crate::runs::begin(&pool).await,
@@ -166,22 +147,48 @@ async fn conflict_review_never_crosses_scopes_or_picks_a_winner() {
     );
 }
 
+/// Changes to the retired store stay readable, and never offer an undo that cannot work.
 #[tokio::test]
-async fn lesson_cleanup_respects_owner_and_rejects_stale_undo() {
+async fn changes_from_the_retired_store_are_history_only() {
     let (_home, pool) = with_pin().await;
-    for (id, owner, scope) in [
-        ("a", "bot1", "general"),
-        ("b", "bot1", "general"),
-        ("c", "bot2", "general"),
-        ("d", "bot1", "space:one"),
+    sqlx::query(
+        "INSERT INTO dream_changes(id,dream_id,operation,record_id,text,detail_json,status,created_at,decided_at)
+         VALUES('old','dream','rephrase','note','New wording',
+           '{\"undo\":{\"restore\":[{\"id\":\"note\",\"text\":\"Old wording\"}],\"versions\":{\"note\":2}}}','applied','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let entry = super::changelog(&pool, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.id == "old")
+        .unwrap();
+    assert_eq!(entry.previous_text.as_deref(), Some("Old wording"));
+    assert_eq!(entry.record_id.as_deref(), Some("note"));
+    assert!(!entry.undoable);
+    assert!(matches!(
+        super::undo(&pool, "old", "wrong").await,
+        Err(rushdino_common::AppError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+async fn lesson_cleanup_merges_across_bots_and_rejects_stale_undo() {
+    let (_home, pool) = with_pin().await;
+    for (id, owner, text) in [
+        ("a", "bot1", "same"),
+        ("b", "bot2", "same"),
+        ("c", "bot1", "In Acme: same"),
     ] {
         sqlx::query(
-            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-            VALUES(?1,?2,?3,'same','fixture','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+            VALUES(?1,?2,?3,'fixture','now')",
         )
         .bind(id)
         .bind(owner)
-        .bind(scope)
+        .bind(text)
         .execute(&pool)
         .await
         .unwrap();
@@ -189,7 +196,7 @@ async fn lesson_cleanup_respects_owner_and_rejects_stale_undo() {
     let dreamer = crate::Dreamer::new(std::sync::Arc::new(pool.clone()));
     let run = dreamer.run(Default::default()).await.unwrap();
     assert_eq!(run.status, "completed", "{run:?}");
-    assert_eq!((run.operations, run.tokens, run.observations), (1, 0, 0));
+    assert_eq!((run.operations, run.tokens), (1, 0));
     let change = super::journal(&pool, 1).await.unwrap().remove(0);
     assert_eq!(change.detail["lessonId"], "b");
     sqlx::query("UPDATE memory_lessons SET version=version+1, content='changed' WHERE id='b'")
@@ -212,15 +219,17 @@ async fn lesson_cleanup_respects_owner_and_rejects_stale_undo() {
 }
 
 #[tokio::test]
-async fn expiry_is_explicit_reversible_and_respects_instructions() {
+async fn expiry_is_explicit_and_reversible() {
     let (_home, pool) = with_pin().await;
     sqlx::query(
-        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at,expires_at) VALUES
-        ('stale','general','bot','private deadline','source','2000','2001-01-01T01:00:00+01:00'),
-        ('old','general','bot','evergreen','source','2000',NULL),
-        ('future','general','bot','temporary','source','2000','2999-01-01T00:00:00Z'),
-        ('group','conversation:group:g','bot','instruction','operator:group:g','2000','2001-01-01T00:00:00Z')",
-    ).execute(&pool).await.unwrap();
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at,expires_at) VALUES
+        ('stale','bot','private deadline','source','2000','2001-01-01T01:00:00+01:00'),
+        ('old','bot','evergreen','source','2000',NULL),
+        ('future','bot','temporary','source','2000','2999-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
     let change = super::journal(&pool, 1).await.unwrap().remove(0);
     assert_eq!(change.detail["lessonId"], "stale");
@@ -269,8 +278,8 @@ async fn dedup_keeps_source_history_and_distinct_conditions() {
         ("h", "Use  Foo\nnow", None, None, None),
     ] {
         sqlx::query(
-            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,model_id,tool_name,expires_at)
-             VALUES(?1,'writer','general',?2,'source:'||?1,'now',?3,?4,?5)",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at,model_id,tool_name,expires_at)
+             VALUES(?1,'writer',?2,'source:'||?1,'now',?3,?4,?5)",
         ).bind(id).bind(content).bind(model).bind(tool).bind(expiry).execute(&pool).await.unwrap();
     }
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
@@ -294,9 +303,9 @@ async fn compact_only_whole_repeated_notes() {
     let body = "Gửi bản tóm tắt mỗi sáng. ".repeat(10);
     let tripled = format!("{body}\n\n{body}\n\n{body}");
     sqlx::query(
-        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES
-         ('a','writer','general',?1,'one','now'),
-         ('b','writer','general',?1||'Except on weekends.','two','now')",
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES
+         ('a','writer',?1,'one','now'),
+         ('b','writer',?1||'Except on weekends.','two','now')",
     )
     .bind(&tripled)
     .execute(&pool)
@@ -308,6 +317,15 @@ async fn compact_only_whole_repeated_notes() {
         .await
         .unwrap();
     assert_eq!(compacted, body);
+    let shown = super::changelog(&pool, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.operation == "rephrase")
+        .unwrap();
+    assert_eq!(shown.record_id.as_deref(), Some("a"));
+    assert_eq!(shown.text.as_deref(), Some(body.as_str()));
+    assert_eq!(shown.previous_text.as_deref(), Some(tripled.as_str()));
     let change = super::journal(&pool, 1).await.unwrap().remove(0);
     super::undo(&pool, &change.id, "wrong").await.unwrap();
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
@@ -317,10 +335,13 @@ async fn compact_only_whole_repeated_notes() {
 async fn duplicate_undo_never_revives_a_changed_or_forgotten_lesson() {
     let (_home, pool) = with_pin().await;
     sqlx::query(
-        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES
-         ('a','writer','general','first','one','now'), ('b','writer','general','first','two','now'),
-         ('c','writer','general','second','one','now'), ('d','writer','general','second','two','now')",
-    ).execute(&pool).await.unwrap();
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES
+         ('a','writer','first','one','now'), ('b','writer','first','two','now'),
+         ('c','writer','second','one','now'), ('d','writer','second','two','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 2);
     assert_eq!(
         super::changelog(&pool, 10)
@@ -367,8 +388,8 @@ async fn long_term_maintenance_benchmark() {
         // Distinct sources repeat the first preference, as repeated feedback would.
         sqlx::query(
             "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?1+1000)
-             INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-             SELECT printf('%05d',n),'writer','general',
+             INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+             SELECT printf('%05d',n),'writer',
                  'Preferred delivery time for project '||CASE WHEN n>?1 THEN 1 ELSE n END,
                  'feedback:'||n,'2026-01-01T00:00:00Z' FROM ids",
         )

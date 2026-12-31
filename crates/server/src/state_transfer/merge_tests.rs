@@ -108,8 +108,6 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
             Some("conversation")
         } else if column == "space_id" {
             Some("space")
-        } else if column == "record_id" {
-            Some("record")
         } else if column == "channel_id" || column.ends_with("_channel_id") {
             Some("channel")
         } else {
@@ -159,22 +157,16 @@ const TARGET: &[&str] = &[
      ('m1', 'c-shared', 'user', 'first as kept here', '2026-12-01T01:00:00Z'), \
      ('mt', 'c-target', 'user', 'only here', '2026-12-01T01:00:00Z')",
     "INSERT INTO spaces (id, name, path, managed) VALUES ('t-space', 'Notes', '/x/notes', 1)",
-    "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, \
-     status, created_at, updated_at) VALUES ('r-target', 'memory', 'user', 'drink', 'user', \
-     'positive', 'Likes tea', 'active', '2026-12-01', '2026-12-01')",
-    "INSERT INTO derived_record_versions (record_id, version, text, qualifiers_json, \
-     evidence_json, change_id, created_at) VALUES ('r-target', 1, 'Likes tea', '[]', '[]', \
-     'chg-t', '2026-12-01')",
+    "INSERT INTO memory_lessons (id, owner, content, provenance, updated_at) VALUES \
+     ('r-both', 'writer', 'Likes tea', 'bot', '2026-12-01')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-target', 'telegram', '100', 'dm', 'tg-target')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
      ('11111111-1111-4111-8111-111111111111', 'Draft', 'done', '2026-12-01')",
-    "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
-     ('o-target', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01')",
     "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES \
      ('d-target', 'schedule', 'running', '2026-12-01')",
-    "INSERT OR REPLACE INTO dream_checkpoints (singleton, message_rowid, tool_rowid, observation_sequence, \
-     updated_at, measured_rowid) VALUES (1, 2, 0, 1, '2026-12-01', 2)",
+    "INSERT OR REPLACE INTO dream_checkpoints (singleton, message_rowid, tool_rowid, \
+     updated_at, measured_rowid) VALUES (1, 2, 0, '2026-12-01', 2)",
 ];
 
 const SOURCE: &[&str] = &[
@@ -199,33 +191,23 @@ const SOURCE: &[&str] = &[
     "INSERT INTO group_members (group_id, bot_id) VALUES ('notes-team', '22222222-2222-4222-8222-222222222222')",
     "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
      ('sf1', 's-space', 'a.md', 'c-source', 'm-1')",
-    "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, \
-     status, created_at, updated_at) VALUES \
-     ('r-source', 'memory', 'user', 'drink', 'user', 'positive', 'Likes tea', 'active', \
-     '2026-12-02', '2026-12-02'), \
-     ('r-new', 'memory', 'user', 'city', 'user', 'positive', 'Lives in Hanoi', 'active', \
-     '2026-12-02', '2026-12-02')",
-    "INSERT INTO derived_record_versions (record_id, version, text, qualifiers_json, \
-     evidence_json, change_id, created_at) VALUES \
-     ('r-source', 1, 'Likes tea', '[]', '[]', 'chg-s', '2026-12-02'), \
-     ('r-source', 2, 'Likes green tea', '[]', '[]', 'chg-s2', '2026-12-03')",
+    "INSERT INTO memory_lessons (id, owner, content, provenance, updated_at) VALUES \
+     ('r-both', 'writer', 'Likes green tea', 'bot', '2026-12-02'), \
+     ('r-new', 'writer', 'Lives in Hanoi', 'bot', '2026-12-02')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-source', 'telegram', '100', 'dm', 'tg-source')",
     "INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES \
      ('cm1', 'ch-source', 'in', 'hello from Telegram', 'received')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
      ('11111111-1111-4111-8111-111111111111', 'Draft', 'done', '2026-12-01'), ('22222222-2222-4222-8222-222222222222', 'Look around', 'done', '2026-12-02')",
-    "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
-     ('o-source', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01'), \
-     ('o-new', 'msg-10', 'user', 'feedback', 'Use tables', '2026-12-02')",
     // Its own Dream was running too: only one may, so the target's stays and this one's
     // change, which points at it, is left out.
     "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES \
      ('d-source', 'manual', 'running', '2026-12-02')",
     "INSERT INTO dream_changes (id, dream_id, operation, status, created_at) VALUES \
      ('dc1', 'd-source', 'add', 'applied', '2026-12-02')",
-    "INSERT OR REPLACE INTO dream_checkpoints (singleton, message_rowid, tool_rowid, observation_sequence, \
-     updated_at, measured_rowid) VALUES (1, 4, 0, 2, '2026-12-02', 4)",
+    "INSERT OR REPLACE INTO dream_checkpoints (singleton, message_rowid, tool_rowid, \
+     updated_at, measured_rowid) VALUES (1, 4, 0, '2026-12-02', 4)",
 ];
 
 async fn merge(target: &[&str], source: &[&str]) -> (tempfile::TempDir, SqlitePool, DatabaseMerge) {
@@ -401,41 +383,27 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
         0
     );
 
-    // Memory with the same text is this server's record; its versions stay this server's, a
-    // later one the source had joins them. New Memory comes in.
+    // A note both have keeps this server's wording; a new one comes in and can be recalled.
     assert_eq!(
-        number(
+        text(
             &pool,
-            "SELECT COUNT(*) FROM derived_records WHERE id = 'r-source'"
+            "SELECT content FROM memory_items WHERE id = 'r-both'"
         )
         .await,
-        0
+        "Likes tea"
     );
     assert_eq!(
         text(
             &pool,
-            "SELECT change_id FROM derived_record_versions \
-             WHERE record_id = 'r-target' AND version = 1"
+            "SELECT content FROM memory_lessons WHERE rowid = \
+             (SELECT rowid FROM memory_lessons_fts WHERE memory_lessons_fts MATCH 'hanoi')"
         )
         .await,
-        "chg-t"
-    );
-    assert_eq!(
-        number(
-            &pool,
-            "SELECT COUNT(*) FROM derived_record_versions WHERE record_id = 'r-target'"
-        )
-        .await,
-        2
-    );
-    assert_eq!(
-        text(&pool, "SELECT text FROM derived_records WHERE id = 'r-new'").await,
         "Lives in Hanoi"
     );
 
     // Numbered rows get new numbers; one both had is not repeated.
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM bot_task_log").await, 2);
-    assert_eq!(number(&pool, "SELECT COUNT(*) FROM observations").await, 2);
 
     // A change of a Dream that could not come along is left out.
     assert_eq!(
@@ -445,19 +413,13 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     assert_eq!(merged.dropped, 1);
 
     // This server's Dreaming had read everything: it goes on after the merged rows.
-    let (messages, observations): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT MAX(rowid) FROM messages), (SELECT MAX(sequence) FROM observations)",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let cursor: (i64, i64, i64) = sqlx::query_as(
-        "SELECT message_rowid, measured_rowid, observation_sequence FROM dream_checkpoints",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(cursor, (messages, messages, observations));
+    let messages = number(&pool, "SELECT MAX(rowid) FROM messages").await;
+    let cursor: (i64, i64) =
+        sqlx::query_as("SELECT message_rowid, measured_rowid FROM dream_checkpoints")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cursor, (messages, messages));
 
     assert_eq!(merged.added["bots"], 1);
     assert_eq!(merged.kept["bots"], 2, "Main and the writer");
@@ -469,49 +431,25 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
-async fn merging_a_copy_preserves_instruction_audiences_and_keeps_heartbeat_on() {
-    let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
-        VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
-    let personal =
-        "INSERT INTO pinned_instructions (id, text, attribute, scope_owner, created_at, updated_at)
-        VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
-    let (_dir, pool, _) = merge(
-        &[team],
-        &["UPDATE heartbeat_settings SET enabled=0", personal],
-    )
-    .await;
+async fn merging_a_copy_keeps_one_instruction_per_topic_and_keeps_heartbeat_on() {
+    let here = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('here', 'Wording here', 'response tone', '2026-12-01', '2026-12-01')";
+    let there = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('same', 'Wording there', 'response tone', '2026-12-01', '2026-12-01'),
+               ('new', 'Another topic', 'response length', '2026-12-01', '2026-12-01')";
+    let (_dir, pool, _) = merge(&[here], &["UPDATE heartbeat_settings SET enabled=0", there]).await;
     assert_eq!(
         number(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
     );
     assert_eq!(
-        number(
+        text(
             &pool,
-            "SELECT count(*) FROM pinned_instructions WHERE attribute='response tone'"
+            "SELECT group_concat(text) FROM (SELECT text FROM pinned_instructions
+             WHERE superseded_by IS NULL ORDER BY attribute)"
         )
         .await,
-        2
-    );
-}
-
-#[tokio::test]
-async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
-    let target_pin = "INSERT INTO pinned_instructions
-        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
-        ('target-pin','Current instruction','response tone','writer','target-msg','now','now')";
-    let source_pin = "INSERT INTO pinned_instructions
-        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
-        ('other-pin','Another instruction','response tone','writer','source-msg','now','now')";
-    let observations = "INSERT INTO observations
-        (id,source_id,provenance,kind,content,evidence_json,created_at) VALUES
-        ('private','obs1','user','feedback','Private text',json_object('userMessageId','inbox-user:source-msg'),'now'),
-        ('other','obs2','user','feedback','Other feedback',json_object('userMessageId','other-msg'),'now')";
-    let (_dir, pool, _) = merge(&[target_pin], &[source_pin, observations]).await;
-    assert_eq!(text(&pool, "SELECT id FROM pinned_instructions WHERE scope_owner='writer' AND superseded_by IS NULL").await,"target-pin");
-    assert_eq!(number(&pool, "SELECT count(*) FROM observations").await, 2);
-    assert_eq!(
-        text(&pool, "SELECT group_concat(id) FROM shareable_observations").await,
-        "other"
+        "Another topic,Wording here"
     );
 }
 
@@ -557,15 +495,13 @@ async fn dreaming_that_had_not_caught_up_reads_the_merged_rows_too() {
     target.pop();
     target.push(
         "INSERT OR REPLACE INTO dream_checkpoints (singleton, message_rowid, tool_rowid, \
-         observation_sequence, updated_at, measured_rowid) VALUES (1, 1, 0, 0, '2026-12-01', 1)",
+         updated_at, measured_rowid) VALUES (1, 1, 0, '2026-12-01', 1)",
     );
     let (_dir, pool, _) = merge(&target, SOURCE).await;
-    let cursor: (i64, i64) =
-        sqlx::query_as("SELECT message_rowid, observation_sequence FROM dream_checkpoints")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(cursor, (1, 0));
+    assert_eq!(
+        number(&pool, "SELECT message_rowid FROM dream_checkpoints").await,
+        1
+    );
 }
 
 #[test]
@@ -748,8 +684,6 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
          ('c-file-t', 'File chat T', 'desktop', '2026-12-01', '2026-12-01')",
         "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
          ('sf-t', 't-space', 'shared.md', 'c-file-t', 'm-t')",
-        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
-         ('r-t', 'memory', 'proj', 'stack', 'project', 'space:t-space', 'positive', 'Uses Rust', 'active', '2026-12-01', '2026-12-01')",
         "INSERT INTO policy_revisions VALUES ('t-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
     ];
     let source = [
@@ -762,9 +696,6 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
          ('m-file-s', 'c-file-s', 'user', 'merged into target file chat', '2026-12-02T01:00:00Z')",
         "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
          ('sf-s', 's-space', 'shared.md', 'c-file-s', 'm-s')",
-        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
-         ('r-s-dup', 'memory', 'proj', 'stack', 'project', 'space:s-space', 'positive', 'Uses Rust', 'active', '2026-12-02', '2026-12-02'), \
-         ('r-s-new', 'memory', 'proj', 'lang', 'project', 'space:s-space', 'positive', 'Edition 2021', 'active', '2026-12-02', '2026-12-02')",
         "INSERT INTO context_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
          ('src-okf', 'okf-resource:s-space', 'doc.pdf', 0, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 1, 1)",
         "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
@@ -784,23 +715,6 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
     assert_eq!(
         number(&pool, "SELECT COUNT(*) FROM policy_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
         0
-    );
-    // Project memory scope remaps and deduplicates.
-    assert_eq!(
-        number(
-            &pool,
-            "SELECT COUNT(*) FROM derived_records WHERE id = 'r-s-dup'"
-        )
-        .await,
-        0
-    );
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT memory_scope FROM derived_records WHERE id = 'r-s-new'"
-        )
-        .await,
-        "space:t-space"
     );
     // okf-resource conversation_id remaps to target space.
     assert_eq!(
@@ -903,11 +817,11 @@ async fn channel_task_origin_and_admission_key_move_together() {
 
 #[tokio::test]
 async fn merging_lessons_keeps_private_revisions_with_their_own_head() {
-    let target = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-        VALUES ('existing','bot:writer','writer','local','bot','now')";
-    let source = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
-        VALUES ('existing','bot:other','other','private source','bot','now'),
-               ('new','bot:other','other','initial','bot','now')";
+    let target = "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+        VALUES ('existing','writer','local','bot','now')";
+    let source = "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+        VALUES ('existing','other','private source','bot','now'),
+               ('new','other','initial','bot','now')";
     let revision = "UPDATE memory_lessons SET version=version+1,content='remote'";
     let run="INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d','manual','completed','now')";
     let journal = "INSERT INTO dream_changes(id,dream_id,operation,status,created_at,detail_json)

@@ -12,26 +12,25 @@ async fn maintenance_is_local_and_undo_survives_the_next_run() {
     assert_eq!(fresh.status, "skipped", "{fresh:?}");
     assert_eq!(fresh.trigger, "schedule");
 
-    for (id, owner, scope) in [
-        ("a", "writer", "general"),
-        ("b", "writer", "general"),
-        ("c", "reviewer", "general"),
-        ("d", "writer", "space:one"),
+    for (id, owner, text) in [
+        ("a", "writer", "private details"),
+        ("b", "reviewer", "private details"),
+        ("c", "writer", "In Acme: private details"),
     ] {
         sqlx::query(
-            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-            VALUES(?1,?2,?3,'private details','fixture','now')",
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+            VALUES(?1,?2,?3,'fixture','now')",
         )
         .bind(id)
         .bind(owner)
-        .bind(scope)
+        .bind(text)
         .execute(pool.as_ref())
         .await
         .unwrap();
     }
     let run = run_dream_for_tests(&h.state).await.unwrap();
     assert_eq!(run.status, "completed", "{run:?}");
-    assert_eq!((run.operations, run.tokens, run.observations), (1, 0, 0));
+    assert_eq!((run.operations, run.tokens), (1, 0));
     let journal = h.api.get("/api/dreams/journal").await;
     assert!(!journal.to_string().contains("private details"));
     let change = &journal["changes"][0];
@@ -54,7 +53,7 @@ async fn maintenance_is_local_and_undo_survives_the_next_run() {
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
-    assert_eq!(active, 4);
+    assert_eq!(active, 3);
     assert!(h.requests.lock().unwrap().is_empty());
     let (status, _) = h
         .api
@@ -65,48 +64,21 @@ async fn maintenance_is_local_and_undo_survives_the_next_run() {
     h.stop().await;
 }
 
-async fn lesson(h: &ToolHarness, id: &str, scope: &str, content: &str) {
+async fn lesson(h: &ToolHarness, id: &str, content: &str) {
     sqlx::query(
-        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-         VALUES(?1,'writer',?2,?3,'fixture','now')",
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+         VALUES(?1,'writer',?2,'fixture','now')",
     )
     .bind(id)
-    .bind(scope)
     .bind(content)
     .execute(h.state.pool().as_ref())
     .await
     .unwrap();
 }
 
-#[tokio::test]
-async fn same_bot_recalls_only_the_bound_space_after_cleanup() {
-    use rushdino_agent::memory::unified::{search, turn_scopes};
-    let home = tempfile::tempdir().unwrap();
-    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
-    let pool = h.state.pool();
-    sqlx::query(
-        "INSERT INTO space_bindings(mission_id,folder,space_id)
-         VALUES ('m1','/tmp/one','one'),('m2','/tmp/two','two')",
-    )
-    .execute(pool.as_ref())
-    .await
-    .unwrap();
-    lesson(&h, "a", "space:one", "launch Monday").await;
-    lesson(&h, "b", "space:one", "launch Monday").await;
-    lesson(&h, "c", "space:two", "launch Friday").await;
-    assert_eq!(run_dream_for_tests(&h.state).await.unwrap().operations, 1);
-    for (mission, expected) in [("m1", "launch Monday"), ("m2", "launch Friday")] {
-        let scopes = turn_scopes(&pool, "writer", Some(mission), "", true).await;
-        let items = search(&pool, &scopes, "launch", 10).await.unwrap();
-        assert_eq!(items.len(), 1, "{items:?}");
-        assert_eq!(items[0].content, expected);
-    }
-    h.stop().await;
-}
-
 async fn clean_repeated_note(h: &ToolHarness) -> (String, String) {
     let body = "Retain the original delivery instructions. ".repeat(9);
-    lesson(h, "note", "general", &format!("{body}\n\n{body}")).await;
+    lesson(h, "note", &format!("{body}\n\n{body}")).await;
     let run = run_dream_for_tests(&h.state).await.unwrap();
     assert_eq!(run.operations, 1, "{run:?}");
     let journal = h.api.get("/api/dreams/journal").await;

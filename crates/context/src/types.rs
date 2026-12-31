@@ -14,8 +14,6 @@ pub enum NodeKind {
     Note,
     Wait,
     Review,
-    Mem,
-    Obs,
     Handoff,
     Bot,
     Anchor,
@@ -30,8 +28,6 @@ impl NodeKind {
             Self::Note => "note",
             Self::Wait => "wait",
             Self::Review => "review",
-            Self::Mem => "mem",
-            Self::Obs => "obs",
             Self::Handoff => "handoff",
             Self::Bot => "bot",
             Self::Anchor => "anchor",
@@ -46,8 +42,6 @@ impl NodeKind {
             "note" => Some(Self::Note),
             "wait" => Some(Self::Wait),
             "review" => Some(Self::Review),
-            "mem" => Some(Self::Mem),
-            "obs" => Some(Self::Obs),
             "handoff" => Some(Self::Handoff),
             "bot" => Some(Self::Bot),
             "anchor" => Some(Self::Anchor),
@@ -57,7 +51,6 @@ impl NodeKind {
 
     pub fn default_layer(self) -> NodeLayer {
         match self {
-            Self::Mem | Self::Obs => NodeLayer::Memory,
             Self::Bot | Self::Anchor => NodeLayer::Entity,
             _ => NodeLayer::Operational,
         }
@@ -68,7 +61,6 @@ impl NodeKind {
 #[serde(rename_all = "snake_case")]
 pub enum NodeLayer {
     Operational,
-    Memory,
     Entity,
 }
 
@@ -76,7 +68,6 @@ impl NodeLayer {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Operational => "operational",
-            Self::Memory => "memory",
             Self::Entity => "entity",
         }
     }
@@ -84,7 +75,6 @@ impl NodeLayer {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "operational" => Some(Self::Operational),
-            "memory" => Some(Self::Memory),
             "entity" => Some(Self::Entity),
             _ => None,
         }
@@ -240,14 +230,6 @@ pub fn wait_node_id(task_id: &str) -> String {
 
 pub fn review_node_id(id: &str) -> String {
     format!("review:{id}")
-}
-
-pub fn mem_node_id(id: &str) -> String {
-    format!("mem:{id}")
-}
-
-pub fn obs_node_id(id: &str) -> String {
-    format!("obs:{id}")
 }
 
 pub fn bot_node_id(id: &str) -> String {
@@ -444,7 +426,6 @@ pub struct WakeBuildInput {
     pub trigger_text: String,
     pub mission_id: Option<String>,
     pub now_rfc3339: String,
-    pub memory_seed_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -456,7 +437,6 @@ pub struct MapSelectedNode {
     pub owner_bot: Option<String>,
     pub score: f64,
     pub is_bridge: bool,
-    pub supersedes_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -474,7 +454,6 @@ pub struct MapManifest {
     pub node_ids: Vec<String>,
     pub edges: Vec<MapSelectedEdge>,
     pub scores: Vec<(String, f64)>,
-    pub suppressed_ids: Vec<String>,
     pub unexpanded_counts: Vec<(String, usize)>,
 }
 

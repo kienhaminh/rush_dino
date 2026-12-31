@@ -67,7 +67,6 @@ impl AppState {
                                     tasks = report.tasks,
                                     messages = report.agent_messages,
                                     group_messages = report.group_messages,
-                                    derived_records = report.derived_records,
                                     "backfilled context graph on startup"
                                 ),
                                 Err(error) => {

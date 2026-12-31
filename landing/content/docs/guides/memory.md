@@ -1,18 +1,23 @@
 ---
 title: "Memory & Knowledge"
-description: "How to keep, change and forget working preferences without sharing them across unrelated chats."
+description: "How to keep, change and forget working preferences in the one memory all your bots share."
 ---
 
 Tell a bot what you want it to remember. For example, “When we prepare a script, use short spoken sentences.” If a change is just for today's draft, say so. A current request can narrow a recurring format without permanently changing the bot's job.
 
 ## Where a note applies
 
-- **Bot** keeps working notes for one bot.
-- **Workspace** holds information intentionally shared for internal work.
-- **Space** holds decisions that apply to a particular project.
-- **Conversation** keeps agreements in one conversation. An outside chat has its own shared notes. Its speaking bots can maintain them, while observers can read them. Only an operator or staff message can authorize changes to its standing instructions.
+All your bots share one memory. What you tell one bot, every bot can use, in every private chat, internal group, Space and Board task. Any bot can correct or forget a note, and Brain shows which bot took it.
 
-In a private chat, relevant notes are retrieved alongside applicable pinned instructions. Ask the bot to look up older details if needed. A Telegram DM paired with the operator can use personal memory. A public group, an unpaired DM or a forwarded message cannot grant personal authority.
+When something holds for only one bot, Space or chat, the note says so in its own words, such as “In Acme: the deadline is Friday.” Give a single bot its standing job in its profile instead.
+
+An outside chat keeps its own notes, because other people take part in it. The shared memory never reaches an outside chat. Its speaking bots can maintain that chat's notes, while observers can read them. Only an operator or staff message can authorize changes to its standing instructions.
+
+Relevant notes are retrieved alongside applicable pinned instructions. Ask the bot to look up older details if needed. A Telegram DM paired with the operator can use the shared memory. A public group, an unpaired DM or a forwarded message cannot grant personal authority.
+
+<Note>
+Earlier versions kept separate notes for each bot, Space and conversation. After an upgrade they are one list. Notes and instructions that were limited to one place now begin with its name, such as “For Writer:” or “In Acme:”. What you told Dino alone now applies to every bot. Notes whose bot, Space or chat no longer exists are removed.
+</Note>
 
 ## What carries over
 
@@ -40,12 +45,12 @@ If credentials are detected in the ranking input, the key is missing or Jev time
 
 Tell the bot what changed or ask it to forget the old preference. A bot checks the saved version before editing a working note. Direct operator instructions retain the source message. A lesson inferred by a bot cannot replace a pinned instruction. Removing a note from recall does not erase chat history or previous versions.
 
-Use **Brain → Memory** to review notes and pinned instructions. Open **History** to inspect maintenance changes and undo eligible edits. Review individual outside conversations on **Channels**.
+**Brain → Memory** shows it all in one look: **Your Instructions**, then the bots' notes. Select an item for its details, or a heading with an arrow to see the rest of a long section; search looks through all of them. An instruction you replaced stays under **No Longer Used**. Open **Brain → History** to inspect maintenance changes and undo eligible edits. Review individual outside conversations on **Channels**.
 
 ## Work on the Board
 
 Workers receive a limited selection of notes from a verified source. Access depends on the original conversation, the assigned bot and its current permissions. Reviewers check the agreed assignment and submitted evidence separately. Task progress, review feedback and previous submissions stay on the Board.
 
-For a verified local assignment, a bot reviewer can identify a reusable practice when asking for a correction. On the next revision, the same reviewer must identify that practice and point to new evidence of the fix before the assigned bot can learn it. The note contains the practice only. A rejection, routine approval or change of scope alone teaches nothing. Outside chats, group tasks and human approvals do not create these private Board lessons.
+For a verified local assignment, a bot reviewer can identify a reusable practice when asking for a correction. On the next revision, the same reviewer must identify that practice and point to new evidence of the fix before the bots can learn it. The note contains the practice only. A rejection, routine approval or change of scope alone teaches nothing. Outside chats, group tasks and human approvals do not create these lessons.
 
 Use a bot profile for recurring responsibilities, a skill for reusable procedures and a Space for shared files. Versioned policies remain separate from notes. [Dreaming](dreaming.md) maintains saved memory.

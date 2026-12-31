@@ -1,40 +1,22 @@
-//! Brain routes (docs/features/memory.md): records, collisions, pins, changelog, and skills.
+//! Brain routes (docs/features/memory.md): notes, pins, changelog, and skills.
 
 use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::brain::{
-    BrainChange, ChangesResponse, CollisionsResponse, DerivedRecord, NearCollision,
-    PinnedInstruction, PinsResponse, RecordsResponse, SkillRecord, SkillsResponse, path_segment,
+    BrainChange, ChangesResponse, NoteRecord, PinnedInstruction, PinsResponse, RecordsResponse,
+    SkillRecord, SkillsResponse, path_segment,
 };
 
 /// Changelog entries the page loads; the server caps the limit at 500.
 const CHANGES_LIMIT: u32 = 500;
 
 impl ApiClient {
-    pub async fn brain_records(&self) -> Result<Vec<DerivedRecord>, ApiError> {
+    pub async fn brain_records(&self) -> Result<Vec<NoteRecord>, ApiError> {
         Ok(self
             .get::<RecordsResponse>("/api/dreams/records")
             .await?
             .records)
-    }
-
-    pub async fn brain_collisions(&self) -> Result<Vec<NearCollision>, ApiError> {
-        Ok(self
-            .get::<CollisionsResponse>("/api/dreams/collisions")
-            .await?
-            .collisions)
-    }
-
-    pub async fn resolve_brain_collision(
-        &self,
-        change_id: &str,
-        resolution: &str,
-    ) -> Result<(), ApiError> {
-        let path = format!("/api/dreams/collisions/{}/resolve", path_segment(change_id));
-        self.post_json::<Value>(&path, Some(&json!({ "resolution": resolution })))
-            .await
-            .map(|_| ())
     }
 
     pub async fn brain_pins(&self) -> Result<Vec<PinnedInstruction>, ApiError> {

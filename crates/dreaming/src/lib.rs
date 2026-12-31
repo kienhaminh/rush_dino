@@ -44,9 +44,6 @@ impl Dreamer {
         }
         let count = records::tidy(&self.pool, id, limit).await?;
         let graph = rushdino_context::maintain_context_graph(&self.pool, 5, 0.05).await?;
-        Ok(count
-            + graph.anchors_flagged_noisy
-            + graph.supersedes_edges_added
-            + graph.contradicts_edges_added)
+        Ok(count + graph.anchors_flagged_noisy)
     }
 }

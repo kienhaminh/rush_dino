@@ -187,6 +187,8 @@ async fn fresh_database_migrates_and_reopens() {
             20270126000028,
             20270126000029,
             20270126000030,
+            20270126000031,
+            20270126000032,
         ]
     );
 
@@ -406,17 +408,6 @@ async fn performance_indexes_and_pragmas_are_applied() {
         .unwrap();
     assert_eq!(busy_timeout, 10_000);
 
-    let redundant_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_observations_sequence')",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(
-        !redundant_exists,
-        "redundant idx_observations_sequence should be dropped"
-    );
-
     let expected_indexes = [
         "idx_agent_messages_created_id",
         "idx_agent_messages_active_state",
@@ -434,16 +425,13 @@ async fn performance_indexes_and_pragmas_are_applied() {
         "idx_messages_created",
         "idx_conversations_owner_kind_updated",
         "idx_conversations_created",
-        "idx_derived_records_kind_status_target",
         "idx_dream_changes_status_gate",
         "idx_dream_changes_record",
-        "idx_dream_regression_cases_record_created",
         "idx_agent_loop_runs_message",
         "idx_tool_logs_created",
         "idx_tool_invocations_created_status",
         "idx_channels_state_created",
         "idx_agent_loops_last_status_updated",
-        "idx_observations_kind_created",
     ];
     for name in expected_indexes {
         let exists: bool = sqlx::query_scalar(
@@ -873,4 +861,462 @@ fn backup_pruning_never_follows_redirected_folders() {
         assert_eq!(prune_migration_backups(&db, Some(cutoff)), 0);
         assert_eq!(std::fs::read(copy).unwrap(), b"manual");
     }
+}
+
+/// An old database with every migration before `version`.
+async fn database_before(version: i64) -> sqlx::SqliteConnection {
+    use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection};
+    let mut conn = sqlx::SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(":memory:")
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    conn.ensure_migrations_table().await.unwrap();
+    for migration in MIGRATOR.iter().take_while(|m| m.version < version) {
+        conn.apply(migration).await.unwrap();
+    }
+    conn
+}
+
+async fn apply(conn: &mut sqlx::SqliteConnection, version: i64) {
+    use sqlx::migrate::Migrate;
+    let migration = MIGRATOR.iter().find(|m| m.version == version).unwrap();
+    conn.apply(migration).await.unwrap();
+}
+
+/// Items of the retired derived layer become plain notes, and never reach a wider audience.
+#[tokio::test]
+async fn retired_memory_becomes_notes_for_the_same_readers() {
+    const RETIRE: i64 = 20270126000031;
+    let mut conn = database_before(RETIRE).await;
+    const MAIN: &str = "11111111-1111-4111-8111-111111111111";
+    const WRITER: &str = "22222222-2222-4222-8222-222222222222";
+    sqlx::query("INSERT OR IGNORE INTO bots(id,slug,is_main) SELECT ?1,'main',1 WHERE NOT EXISTS (SELECT 1 FROM bots WHERE is_main=1)")
+        .bind(MAIN)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let main: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bots(id,slug) VALUES(?1,'writer')")
+        .bind(WRITER)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO dream_runs(id,trigger,status,started_at,observations) VALUES('dream','manual','completed','now',2)",
+        "INSERT INTO private_instruction_sources(message_id) VALUES('secret-message')",
+        "INSERT INTO observations(id,source_id,provenance,kind,content,evidence_json,created_at) VALUES
+            ('open','s1','user','feedback','x','{}','now'),
+            ('private','s2','user','feedback','x','{\"userMessageId\":\"secret-message\"}','now')",
+        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
+            SELECT 'kept','general',id,'Already a note','bot','now' FROM bots WHERE is_main=1",
+    ] {
+        sqlx::query(statement).execute(&mut conn).await.unwrap();
+    }
+    let writer_scope = format!("bot:{WRITER}");
+    let writer_target = format!("agent:{WRITER}");
+    // id, kind, status, target, memory scope, team eligible, evidence, conditions, text
+    type Item<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        &'a str,
+        i64,
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let items: [Item; 16] = [
+        (
+            "tabs",
+            "memory",
+            "active",
+            None,
+            "general",
+            0,
+            "[]",
+            "in Rust files",
+            "Prefers tabs",
+        ),
+        (
+            "own",
+            "memory",
+            "active",
+            None,
+            &writer_scope,
+            0,
+            "[]",
+            "",
+            "Writer only",
+        ),
+        (
+            "space",
+            "memory",
+            "active",
+            None,
+            "space:one",
+            0,
+            "[]",
+            "",
+            "Space fact",
+        ),
+        (
+            "gone-bot", "memory", "active", None, "bot:gone", 0, "[]", "", "Orphan",
+        ),
+        (
+            "odd",
+            "memory",
+            "active",
+            None,
+            "project",
+            0,
+            "[]",
+            "",
+            "Unknown scope",
+        ),
+        (
+            "retired", "memory", "retired", None, "general", 0, "[]", "", "Not used",
+        ),
+        (
+            "same",
+            "memory",
+            "active",
+            None,
+            "general",
+            0,
+            "[]",
+            "",
+            "Already a note",
+        ),
+        (
+            "twin-a", "memory", "active", None, "general", 0, "[]", "", "Twice",
+        ),
+        (
+            "twin-b", "memory", "active", None, "general", 0, "[]", "", "Twice",
+        ),
+        (
+            "to-main",
+            "guidance",
+            "active",
+            Some("main"),
+            "general",
+            0,
+            "[]",
+            "",
+            "Main advice",
+        ),
+        (
+            "to-writer",
+            "guidance",
+            "active",
+            Some(&writer_target),
+            "general",
+            0,
+            "[]",
+            "",
+            "Writer advice",
+        ),
+        (
+            "in-space",
+            "guidance",
+            "active",
+            Some(&writer_target),
+            "space:one",
+            0,
+            "[]",
+            "",
+            "Space advice",
+        ),
+        (
+            "team",
+            "guidance",
+            "active",
+            Some("team"),
+            "general",
+            1,
+            "[\"open\"]",
+            "",
+            "Team advice",
+        ),
+        (
+            "team-private",
+            "guidance",
+            "active",
+            Some("team"),
+            "general",
+            1,
+            "[\"private\"]",
+            "",
+            "Private advice",
+        ),
+        (
+            "team-old",
+            "guidance",
+            "active",
+            Some("team"),
+            "general",
+            0,
+            "[\"open\"]",
+            "",
+            "Unvetted advice",
+        ),
+        (
+            "skill",
+            "guidance",
+            "active",
+            Some("skill:writing"),
+            "general",
+            0,
+            "[]",
+            "",
+            "Skill advice",
+        ),
+    ];
+    for (id, kind, status, target, scope, team, evidence, conditions, text) in items {
+        sqlx::query(
+            "INSERT INTO derived_records(id,kind,subject,attribute,claim_scope,polarity,conditions,
+                target,text,evidence_json,status,version,created_at,updated_at,memory_scope,team_delivery_eligible)
+             VALUES(?1,?2,'user','topic','global','positive',?3,?4,?5,?6,?7,1,'now','then',?8,?9)",
+        )
+        .bind(id).bind(kind).bind(conditions).bind(target).bind(text).bind(evidence).bind(status)
+        .bind(scope).bind(team)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+    for statement in [
+        "INSERT INTO dream_changes(id,dream_id,operation,record_id,text,evidence_json,status,created_at) VALUES
+            ('shown','dream','add','tabs','Prefers tabs','[\"open\"]','applied','now'),
+            ('hidden','dream','add','team-private','Private advice','[\"private\"]','applied','now')",
+        "INSERT INTO dream_issues(id,agent_id,detector,signature,model,cohort,priority,status,tasks,occurrences,created_at,updated_at,change_id)
+            VALUES('issue','main','d','s','m','c',1,'improved',1,1,'now','now','shown')",
+        "INSERT INTO kg_nodes(id,kind,layer,summary,scope_kind,degree,event_at,updated_at) VALUES
+            ('mem:tabs','mem','memory','x','team',1,'now','now'), ('obs:open','obs','memory','x','team',0,'now','now'),
+            ('subj:tabs','anchor','entity','x','team',1,'now','now'), ('subj:lone','anchor','entity','x','team',0,'now','now'),
+            ('task:1','task','operational','x','team',2,'now','now'), ('bot:w','bot','entity','x','team',1,'now','now')",
+        "INSERT INTO kg_edges(src,dst,rel,edge_class,weight,provenance,created_at) VALUES
+            ('mem:tabs','subj:tabs','about','anchor',1,'runtime','now'), ('mem:tabs','task:1','distilled_from','causal',1,'runtime','now'),
+            ('task:1','bot:w','assigned','structural',1,'runtime','now')",
+    ] {
+        sqlx::query(statement).execute(&mut conn).await.unwrap();
+    }
+
+    apply(&mut conn, RETIRE).await;
+
+    let notes: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT id,scope,owner,content FROM memory_items WHERE kind='lesson' ORDER BY id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    let note = |id: &str, scope: &str, owner: &str, text: &str| {
+        (
+            id.to_owned(),
+            scope.to_owned(),
+            owner.to_owned(),
+            text.to_owned(),
+        )
+    };
+    assert_eq!(
+        notes,
+        [
+            note("kept", "general", &main, "Already a note"),
+            note("own", &writer_scope, WRITER, "Writer only"),
+            note("space", "space:one", &main, "Space fact"),
+            note(
+                "tabs",
+                "general",
+                &main,
+                "Prefers tabs\nWhen: in Rust files"
+            ),
+            note("team", "general", &main, "Team advice"),
+            note("to-main", &format!("bot:{main}"), &main, "Main advice"),
+            note("to-writer", &writer_scope, WRITER, "Writer advice"),
+            note("twin-b", "general", &main, "Twice"),
+        ]
+    );
+    let found: String = sqlx::query_scalar(
+        "SELECT m.id FROM memory_lessons_fts f JOIN memory_lessons m ON m.rowid=f.rowid
+         WHERE memory_lessons_fts MATCH 'tabs'",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(found, "tabs");
+
+    // History keeps its order, its link to the note, and what it withheld.
+    let history: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT c.id,c.record_id,p.redacted FROM dream_changes c JOIN dream_proposals p USING(id) ORDER BY c.rowid",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        [
+            ("shown".into(), "tabs".into(), false),
+            ("hidden".into(), "team-private".into(), true)
+        ]
+    );
+    let nodes: Vec<(String, i64)> = sqlx::query_as("SELECT id,degree FROM kg_nodes ORDER BY id")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        nodes,
+        [
+            ("bot:w".into(), 1),
+            ("subj:lone".into(), 0),
+            ("task:1".into(), 1)
+        ]
+    );
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE name LIKE '%derived_record%' OR name LIKE '%observations%'
+         OR name LIKE 'retired_%' OR name IN ('dream_regression_cases','dream_priority_sources','dream_changes_kept')",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert!(broken.is_empty());
+
+    // A new entry is still archived, without its private wording.
+    sqlx::query("INSERT INTO dream_changes(id,dream_id,operation,detail_json,status,created_at) VALUES('next','dream','retire','{}','applied','now')")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let archived: (String, bool) =
+        sqlx::query_as("SELECT kind,redacted FROM dream_proposals WHERE id='next'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(archived, ("memory".into(), true));
+}
+
+/// Notes and instructions of one bot, Space or chat join the shared memory and keep saying where
+/// they apply. Nothing is lost except what nobody could read.
+#[tokio::test]
+async fn separate_memories_become_one() {
+    const SHARE: i64 = 20270126000032;
+    let mut conn = database_before(SHARE).await;
+    sqlx::raw_sql(
+        "INSERT INTO bots(id,slug,is_main) SELECT '11111111-1111-4111-8111-111111111111','main',1 WHERE NOT EXISTS (SELECT 1 FROM bots WHERE is_main=1);
+         INSERT INTO bots(id,slug,display_name) VALUES('22222222-2222-4222-8222-222222222222','writer','Writer');
+         INSERT INTO spaces(id,name,path) VALUES('s','Acme','/acme');
+         INSERT INTO group_chats(id,title,lead,created_at,updated_at) VALUES('g','Launch',(SELECT id FROM bots WHERE is_main=1),'now','now');
+         INSERT OR IGNORE INTO conversations(id,title,source,created_at,updated_at) VALUES
+            ('desktop','Dino','desktop','now','now'), ('c','Pricing','session','now','now');
+         INSERT INTO memory_lessons(id,scope,owner,content,attribute,provenance,updated_at) VALUES
+            ('general','general','22222222-2222-4222-8222-222222222222','Shared','','bot','now'),
+            ('main','bot:'||(SELECT id FROM bots WHERE is_main=1),(SELECT id FROM bots WHERE is_main=1),'From Dino','notes','bot','now'),
+            ('lesson','bot:22222222-2222-4222-8222-222222222222','22222222-2222-4222-8222-222222222222','Learned','','bot','now'),
+            ('rules','bot:22222222-2222-4222-8222-222222222222','22222222-2222-4222-8222-222222222222','Short lines','rules','bot','now'),
+            ('gone','bot:gone','gone','Lost','','bot','now'),
+            ('space','space:s','22222222-2222-4222-8222-222222222222','Uses Rust','','bot','now'),
+            ('direct','conversation:desktop','x','Direct','','bot','now'),
+            ('chat','conversation:c','22222222-2222-4222-8222-222222222222','Ten euros','','bot','now'),
+            ('group','conversation:group:g','22222222-2222-4222-8222-222222222222','Friday','','bot','now'),
+            ('told','conversation:group:g','22222222-2222-4222-8222-222222222222','Ship it','','operator:group:msg','now'),
+            ('told-topic','conversation:group:g','22222222-2222-4222-8222-222222222222','Call it Alpha','Name','operator:group:msg2','now');
+         UPDATE memory_lessons SET content='Shorter lines',version=2 WHERE id='rules';
+         INSERT INTO claim_attributes(name,description,created_at) VALUES('tone','x','now'),('length','x','now');
+         INSERT INTO pinned_instructions(id,text,original_text,subject,attribute,scope_owner,created_at,updated_at,always_apply) VALUES
+            ('team','Be kind','Be kind','user','tone','','now','now',1),
+            ('main-same','Be kind','Be kind','user','tone',(SELECT id FROM bots WHERE is_main=1),'now','now',1),
+            ('main-length','Be brief','Be brief','user','length',(SELECT id FROM bots WHERE is_main=1),'now','now',0),
+            ('writer','Be formal','Be formal','user','tone','22222222-2222-4222-8222-222222222222','now','now',1),
+            ('lost','Be lost','Be lost','user','tone','gone','now','now',1);",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    apply(&mut conn, SHARE).await;
+
+    let items: Vec<(String, String)> =
+        sqlx::query_as("SELECT id,content FROM memory_items ORDER BY kind,id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    let expected = [
+        ("chat", "In the chat “Pricing”: Ten euros"),
+        ("direct", "Direct"),
+        ("general", "Shared"),
+        ("group", "In the group Launch: Friday"),
+        ("lesson", "Learned"),
+        ("main", "From Dino"),
+        ("rules", "For Writer: Shorter lines"),
+        ("space", "In Acme: Uses Rust"),
+        ("main-length", "Be brief"),
+        ("team", "Be kind"),
+        ("told", "In the group Launch: Ship it"),
+        ("told-topic", "In the group Launch: Call it Alpha"),
+        ("writer", "For Writer: Be formal"),
+    ];
+    assert_eq!(items, expected.map(|(id, text)| (id.into(), text.into())));
+    let topics: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id,attribute,always_apply FROM pinned_instructions
+         WHERE superseded_by IS NULL AND removed_at IS NULL ORDER BY id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    let expected = [
+        ("main-length", "length", false),
+        ("team", "tone", true),
+        ("told", "instruction told", false),
+        ("told-topic", "name told-top", false),
+        ("writer", "writer tone", true),
+    ];
+    assert_eq!(
+        topics,
+        expected.map(|(id, topic, standing)| (id.into(), topic.into(), standing))
+    );
+    let earlier: String =
+        sqlx::query_scalar("SELECT content FROM memory_lesson_versions WHERE id='rules'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(earlier, "For Writer: Short lines");
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT m.id FROM memory_lessons_fts f JOIN memory_lessons m ON m.rowid=f.rowid
+         WHERE memory_lessons_fts MATCH 'acme'
+         UNION ALL SELECT p.id FROM pinned_instructions_fts f JOIN pinned_instructions p ON p.rowid=f.rowid
+         WHERE pinned_instructions_fts MATCH 'formal'",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(found, ["space", "writer"]);
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Deleting a bot leaves what it wrote. An old notes file still names its bot.
+    sqlx::raw_sql(
+        "INSERT INTO bot_notes(bot_id,version,text,source,created_at) VALUES('22222222-2222-4222-8222-222222222222',1,'Old file','import','now');
+         DELETE FROM bots WHERE id='22222222-2222-4222-8222-222222222222'",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM memory_items WHERE owner='22222222-2222-4222-8222-222222222222' AND id IN ('lesson','notes:22222222-2222-4222-8222-222222222222') ORDER BY id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["Learned", "For Writer: Old file"]);
 }

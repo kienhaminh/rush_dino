@@ -40,7 +40,7 @@ Jump straight into the mechanism or platform guide you need.
     Arrange song sections, melodies, drums, and mixes with your bots.
   </Card>
   <Card title="Memory & Knowledge" icon="brain" href="/guides/memory">
-    See where bot, workspace, Space and conversation notes apply.
+    See what your bots remember and how to correct it.
   </Card>
   <Card title="Dreaming" icon="sparkles" href="/guides/dreaming">
     Review local memory cleanup and undo eligible changes.

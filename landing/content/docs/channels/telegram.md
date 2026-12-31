@@ -25,7 +25,7 @@ Open **Channels** in the sidebar to see the outside Telegram chats your bots mee
 ## Tips for using Telegram
 
 - Pair a **Remote Server** (Linux VPS, Docker, or Railway) if you want your Telegram bots to respond 24/7 even when your Mac is asleep.
-- A paired operator DM can recall personal preferences. Other chats keep their own shared [memory](../guides/memory.md). Forwarded text cannot grant operator authority.
+- A paired operator DM can use the [memory](../guides/memory.md) your bots share. Other chats keep their own [notes](../guides/memory.md). Forwarded text cannot grant operator authority.
 - Telegram replies are plain text. Interactive views such as charts, calculators and dashboards appear only in Desktop chats.
 - In paired DMs and active group channels, bots can read attached images, PDFs, Office documents (DOCX, XLSX, PPTX), text files, audio, and video (with local frame inspection). Voice and audio files are sent directly to audio-capable models (such as Gemini or GPT-Audio on OpenRouter/Vercel) or transcribed through a connected OpenAI OAuth (Codex CLI) subscription or Google Gemini API key.
 - You can assign separate Telegram accounts to specific peer teammates if you want dedicated channels for different roles.

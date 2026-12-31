@@ -371,13 +371,7 @@ api_routes! {
         POST routes::dreams::undo => "Undo a change the Dreamer applied, as wrong, unclear or not now",
     }
     "/api/dreams/records" {
-        GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
-    }
-    "/api/dreams/collisions" {
-        GET routes::dreams::list_collisions => "List unresolved near-collision memory records",
-    }
-    "/api/dreams/collisions/:id/resolve" {
-        POST routes::dreams::resolve_collision => "Resolve a near-collision entry (keep_both, keep_new, keep_existing)",
+        GET routes::dreams::records => "List the notes the bots keep",
     }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",

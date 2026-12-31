@@ -1,6 +1,5 @@
-//! Select and edit under the same write lock, within each
-//! owner and scope. Never copy chat or private lesson text into the journal.
-use super::{apply::insert_applied, store::insert_change, DreamChange};
+//! Select and edit under the same write lock. Never copy chat or private lesson text into the journal.
+use super::{store::insert_change, DreamChange};
 use rushdino_common::{AppError, Result};
 use serde_json::json;
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -18,13 +17,7 @@ pub(crate) async fn tidy(pool: &SqlitePool, dream: &str, limit: usize) -> Result
         done += chats(&mut tx, dream, limit - done).await?;
     }
     if done < limit {
-        done += derived(&mut tx, dream, limit - done).await?;
-    }
-    if done < limit {
         done += repeated_notes(&mut tx, dream, limit - done).await?;
-    }
-    if done < limit {
-        done += conflicts(&mut tx, dream, limit - done).await?;
     }
     crate::runs::count_operations(&mut tx, dream, done).await?;
     tx.commit().await?;
@@ -44,7 +37,7 @@ fn retirement(dream: &str, reason: &str) -> DreamChange {
 async fn expired_lessons(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT id,version FROM memory_lessons
-         WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%'
+         WHERE removed_at IS NULL
          AND expires_at IS NOT NULL AND julianday(expires_at)<=julianday('now')
          ORDER BY expires_at,id LIMIT ?1",
     )
@@ -66,13 +59,13 @@ async fn lessons(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
     let rows: Vec<(String, i64, String, i64)> = sqlx::query_as(
         "WITH ranked AS (
             SELECT id,version,first_value(id) OVER w AS kept,first_value(version) OVER w AS kept_version
-            FROM memory_lessons WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%'
+            FROM memory_lessons WHERE removed_at IS NULL
             AND (id,version) NOT IN (
                 SELECT json_extract(detail_json,'$.lessonId'),json_extract(detail_json,'$.version')+1
                 FROM dream_changes WHERE undone_at IS NOT NULL AND json_extract(detail_json,'$.maintenance')='lesson'
             )
             WINDOW w AS (
-                PARTITION BY scope,owner,attribute,model_id,tool_name,expires_at,
+                PARTITION BY attribute,model_id,tool_name,expires_at,
                     trim(replace(content,char(13,10),char(10))) ORDER BY updated_at DESC,id
             )
          ) SELECT id,version,kept,kept_version FROM ranked WHERE id<>kept ORDER BY id LIMIT ?1",
@@ -105,7 +98,7 @@ async fn repeated_notes(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64>
         "WITH notes AS (
             SELECT id,version,content,substr(content,1,(length(content)-2)/2) AS first_half,
                 substr(content,1,(length(content)-4)/3) AS third
-            FROM memory_lessons WHERE removed_at IS NULL AND provenance NOT LIKE 'operator:group:%' AND length(content)>512
+            FROM memory_lessons WHERE removed_at IS NULL AND length(content)>512
         ), candidates AS (
             SELECT id,version,CASE
               WHEN content=first_half||char(10,10)||first_half THEN first_half
@@ -168,53 +161,6 @@ async fn chats(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
         insert_change(tx, &change).await?;
     }
     Ok(rows.len() as i64)
-}
-
-async fn derived(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
-    let rows: Vec<(String,i64,String)> = sqlx::query_as(
-        "WITH ranked AS (
-            SELECT id,version,text,row_number() OVER (
-                PARTITION BY memory_scope,claim_scope,target,subject,attribute,polarity,conditions,
-                             tier,text,qualifiers_json,evidence_json,issue ORDER BY updated_at DESC,id
-            ) AS n FROM derived_records r WHERE kind='memory' AND status='active' AND NOT EXISTS (
-            SELECT 1 FROM dream_changes d WHERE d.record_id=r.id AND d.undone_at IS NOT NULL
-         )) SELECT id,version,text FROM ranked WHERE n>1 ORDER BY id LIMIT ?1",
-    ).bind(limit).fetch_all(&mut **tx).await?;
-    let count = rows.len() as i64;
-    for (id, version, text) in rows {
-        let mut change = retirement(dream, "Archived an exact duplicate memory");
-        change.record_id = Some(id);
-        change.base_version = Some(version);
-        change.text = Some(text);
-        insert_applied(tx, &change).await?;
-    }
-    Ok(count)
-}
-
-// Opposite polarities require an operator decision. Never infer which value is stale.
-async fn conflicts(tx: &mut Tx<'_>, dream: &str, limit: i64) -> Result<i64> {
-    let rows: Vec<(String,String)> = sqlx::query_as(
-        "SELECT a.id,b.id FROM derived_records a JOIN derived_records b
-         ON a.kind=b.kind AND a.status=b.status AND a.memory_scope=b.memory_scope
-         AND a.claim_scope=b.claim_scope AND a.target IS b.target AND a.subject=b.subject
-         AND a.attribute=b.attribute AND a.conditions=b.conditions AND a.qualifiers_json=b.qualifiers_json
-         WHERE a.kind='memory' AND a.status='active' AND a.polarity<>b.polarity
-         AND (a.created_at,a.id)>(b.created_at,b.id) AND NOT EXISTS (
-            SELECT 1 FROM dream_changes d WHERE d.operation='near_collision'
-            AND ((d.record_id=a.id AND json_extract(d.inputs_json,'$[0]')=b.id)
-              OR (d.record_id=b.id AND json_extract(d.inputs_json,'$[0]')=a.id))
-         ) ORDER BY a.id,b.id LIMIT ?1",
-    ).bind(limit).fetch_all(&mut **tx).await?;
-    let count = rows.len() as i64;
-    for (new, old) in rows {
-        let mut change = DreamChange::new(dream, "near_collision", "logged");
-        change.record_id = Some(new);
-        change.inputs.push(old);
-        change.detail = json!({"differs":["polarity"]});
-        change.reason = Some("Opposing values for the same memory attribute".into());
-        insert_change(tx, &change).await?;
-    }
-    Ok(count)
 }
 
 pub(super) async fn restore(tx: &mut Tx<'_>, change: &DreamChange) -> Result<()> {

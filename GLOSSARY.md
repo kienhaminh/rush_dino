@@ -91,8 +91,8 @@ _Avoid_: Inbox alerts, pending approvals
 ### Memory & Knowledge
 
 **Memory**:
-Persistent recalled facts and observations retained across conversations for future turns.
-_Avoid_: Fact store, long-term notes
+What bots carry into later conversations: the operator's instructions and the notes bots keep. All bots share one Memory; an outside chat keeps its own notes.
+_Avoid_: Fact store, long-term notes, bot memory
 
 **Context Map**:
 The indexed graph of related entities, messages, notes, and policies that bots search to locate relevant context.
@@ -111,7 +111,7 @@ A reusable, installable procedure bundle that extends how a bot handles a specia
 _Avoid_: Plugin, macro
 
 **Dreaming**:
-Background consolidation that reviews completed episodes and distills durable observations and guidance for future turns.
+Background upkeep that tidies notes: repeats, expired notes and links in the Context Map.
 _Avoid_: Sleep consolidation, nightly sync
 
 ### Execution & Devices

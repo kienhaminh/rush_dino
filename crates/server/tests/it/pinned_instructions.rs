@@ -54,7 +54,7 @@ async fn editor_system_prompt(h: &ToolHarness, probe: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
+async fn direct_chat_saves_shared_instructions_on_the_first_turn_without_jev() {
     const PERSONAL: &str = "Từ nay riêng em hãy dùng nhãn Mộc cho báo cáo.";
     const TEAM: &str = "Từ nay cả team hãy dùng nhãn Lam cho báo cáo.";
     const EDITOR: &str =
@@ -72,19 +72,19 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         let text = last["content"].as_str()?;
         let (_, receipt) = text.split_once(" | request ")?;
         let (receipt, _) = receipt.split_once(']')?;
-        let (content, scope, attribute) = if text.contains(PERSONAL) {
-            (PERSONAL, "self", "report label")
+        let (content, attribute) = if text.contains(PERSONAL) {
+            (PERSONAL, "report label")
         } else if text.contains(TEAM) {
-            (TEAM, "team", "report label")
+            (TEAM, "email label")
         } else if text.contains(EDITOR) {
-            (EDITOR, "self", "editor duties")
+            (EDITOR, "editor duties")
         } else if text.contains(SPACE) {
-            (SPACE, "self", "chart units")
+            (SPACE, "chart units")
         } else {
             return None;
         };
         Some(json!({"tool":"memory", "args": {
-            "action":"save","kind":"instruction", "always_apply":content != SPACE, "content":content, "scope":scope,
+            "action":"save","kind":"instruction", "always_apply":content != SPACE, "content":content,
             "source_message_id":receipt, "attribute":attribute
         }}))
     }));
@@ -96,7 +96,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         .to_owned();
     let first = h.api.get(PINS).await;
     assert_eq!(first["pins"][0]["text"], PERSONAL, "{first}");
-    assert_eq!(first["pins"][0]["scopeOwner"], main_id);
+    assert_eq!(first["pins"][0]["sourceBotId"], main_id);
     let judge_status = wait_until("pin tool metric", || async {
         sqlx::query_scalar::<_, String>(
             "SELECT judge_status FROM tool_invocations WHERE tool_name='memory' LIMIT 1",
@@ -113,7 +113,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     assert_eq!(pins.len(), 2, "{rows}");
     assert!(pins
         .iter()
-        .any(|p| p["text"] == TEAM && p["scopeOwner"] == ""));
+        .any(|p| p["text"] == TEAM && p["delivered"] == true));
 
     h.api
         .post(
@@ -130,7 +130,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     let peer_prompt = editor_system_prompt(&h, PROBE).await;
     assert!(peer_prompt.contains("You are Mai."), "{peer_prompt}");
     assert!(peer_prompt.contains(TEAM), "{peer_prompt}");
-    assert!(!peer_prompt.contains(PERSONAL), "{peer_prompt}");
+    assert!(peer_prompt.contains(PERSONAL), "{peer_prompt}");
 
     h.api
         .post(
@@ -143,16 +143,14 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         rows["pins"]
             .as_array()?
             .iter()
-            .find(|p| {
-                p["text"] == EDITOR && p["scopeOwner"] == editor_id && p["sourceBotId"] == editor_id
-            })
+            .find(|p| p["text"] == EDITOR && p["sourceBotId"] == editor_id)
             .cloned()
     })
     .await;
 
     let next = editor_system_prompt(&h, "Vai trò của em hiện tại là gì?").await;
     assert!(next.contains(EDITOR) && next.contains(TEAM), "{next}");
-    assert!(!next.contains(TASK) && !next.contains(PERSONAL), "{next}");
+    assert!(next.contains(PERSONAL) && !next.contains(TASK), "{next}");
 
     let space = crate::personal_space::local_space(&h.api, &[("chart.txt", "text")]).await;
     let route = format!("/api/spaces/{space}/files");
@@ -170,49 +168,23 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         .await;
     assert!(chat["round"].is_null(), "{chat}");
     let rows = h.api.get(PINS).await;
-    assert!(
-        !rows["pins"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["text"] == SPACE),
-        "{rows}"
-    );
-    let group_id = sent["file"]["groupId"].as_str().unwrap();
-    let group_chat = format!("group:{group_id}:{main_id}");
-    let pool = h.state.pool();
-    let scopes =
-        rushdino_agent::memory::unified::turn_scopes(&pool, &main_id, None, &group_chat, true)
-            .await;
-    assert_eq!(scopes, [format!("conversation:group:{group_id}")]);
-    let saved = rushdino_agent::memory::unified::search(&pool, &scopes, "biểu đồ", 5)
-        .await
-        .unwrap();
-    assert_eq!(saved.len(), 1, "{saved:?}");
-    assert_eq!(saved[0].content, SPACE);
-    assert_eq!(saved[0].owner, main_id);
-    assert!(saved[0].provenance.starts_with("operator:group:"));
-    let unrelated = vec![
-        "general".into(),
-        format!("bot:{main_id}"),
-        format!("space:{space}"),
-        "conversation:group:other".into(),
-    ];
-    let outside = rushdino_agent::memory::unified::search(&pool, &unrelated, "biểu đồ", 50)
-        .await
-        .unwrap();
-    assert!(
-        !outside.iter().any(|item| item.content == SPACE),
-        "{outside:?}"
-    );
+    // Said in a file's chat, it still reaches every bot in every chat.
+    let saved = rows["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["text"] == SPACE)
+        .unwrap_or_else(|| panic!("{rows}"));
+    assert_eq!(saved["sourceBotId"], main_id);
+    assert_eq!(saved["alwaysApply"], false);
     let (status, body) = h.api.call(Method::DELETE, "/api/bots/editor", None).await;
     assert!(status.is_success(), "{body}");
     let pins = h.api.get(PINS).await;
     let pins = pins["pins"].as_array().unwrap();
-    assert!(!pins.iter().any(|p| p["text"] == EDITOR));
-    assert!(pins.iter().any(|p| p["text"] == TEAM));
-    assert!(pins.iter().any(|p| p["text"] == PERSONAL));
-    assert!(!pins.iter().any(|p| p["text"] == SPACE));
+    // What the user told a deleted bot stays with the team.
+    for text in [EDITOR, TEAM, PERSONAL, SPACE] {
+        assert!(pins.iter().any(|p| p["text"] == text), "{text}");
+    }
     h.stop().await;
 }
 

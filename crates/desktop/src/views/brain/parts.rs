@@ -1,10 +1,11 @@
-//! Small pieces the Brain tabs share: list rows and groups, headings, key/value rows, stat
-//! tiles, the item quote, the inspector frame, its trail and avatar stack, and states.
+//! Small pieces the Brain tabs share, so Memory, History and Skills read as one page: the reading
+//! column, a section of items in two columns, the item itself, key/value rows, the item quote, the
+//! inspector frame, its trail and avatar stack, and states.
 
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -15,70 +16,280 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, KeyboardStop as _, RADIUS_SM, RushTheme, SmoothDiv, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    self, KeyboardStop as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY,
 };
-use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
+use crate::views::chat::avatar::render_bot_avatar;
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 use crate::theme::TypeScale as _;
 
-/// Include the focus ring's 1px border in the row inset.
-const ROW_PAD_X: f32 = 9.0;
-const ROW_PAD_Y: f32 = 7.0;
-/// The trail's icon column (mock `.br-ev`).
-const TRAIL_ICON: f32 = 20.0;
-/// Avatars a stack shows before it counts the rest.
-const STACK_MAX: usize = 6;
+/// How far a row's fill reaches past its text on each side, its 1px focus edge included.
+const ROW_REACH: f32 = 9.0;
+/// The tabs' reading column.
+const COLUMN_MAX_WIDTH: f32 = 960.0;
+/// The leading mark of a trail step: an avatar or an icon.
+pub(super) const MARK: f32 = 20.0;
 
-/// A group or inspector heading with an optional count.
-fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme) -> gpui::Div {
-    h_flex()
-        .h(px(20.0))
-        .gap_2()
-        .items_center()
-        .text_color(rush.text_subtle)
-        .child(theme::detail_heading(title, &rush))
-        .when_some(count, |this, count| {
-            this.child(
-                div()
-                    .font_weight(crate::fonts::UI_BODY_WEIGHT)
-                    .type_size(TYPE_MICRO)
-                    .child(count.to_string()),
-            )
-        })
+/// The square a list item leads with: a bot's face or an icon.
+const TILE: f32 = 40.0;
+/// A bot's face in its tile.
+const TILE_FACE: f32 = 28.0;
+/// Items a section shows before its heading opens the rest: three lines of two.
+const SECTION_SHOWN: usize = 6;
+/// The narrowest an item may be; where two do not fit side by side they stand in one column.
+const ITEM_MIN_WIDTH: f32 = 320.0;
+/// Half the space between the two columns' fills.
+const ITEM_GAP: f32 = 6.0;
+
+/// One item of a list: its tile, a title over one muted line, and what sets it apart at the end.
+/// The inspector has the rest.
+pub(super) struct Item {
+    pub tile: AnyElement,
+    pub title: SharedString,
+    pub detail: SharedString,
+    /// The detail takes the lines it needs: the item has nowhere to open it.
+    pub wrap: bool,
+    pub tags: Vec<AnyElement>,
+    /// A short fact in figures or a few words, such as the day.
+    pub side: Option<SharedString>,
+    pub control: Option<AnyElement>,
+    pub error: Option<String>,
 }
 
-pub(super) fn group<R: IntoElement>(
-    title: impl Into<SharedString>,
-    count: Option<usize>,
-    rows: Vec<R>,
-    rush: RushTheme,
-) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .child(heading(title, count, rush))
-        // Rows reach past the group by their inset, so their text lines up with its heading.
-        .child(v_flex().mx(px(-ROW_PAD_X)).children(rows))
+impl Item {
+    pub fn new(
+        tile: AnyElement,
+        title: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            tile,
+            title: title.into(),
+            detail: detail.into(),
+            wrap: false,
+            tags: Vec::new(),
+            side: None,
+            control: None,
+            error: None,
+        }
+    }
+
+    pub fn content(self, rush: RushTheme) -> gpui::Div {
+        let detail = div()
+            .min_w_0()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_muted)
+            .map(|text| {
+                if self.wrap {
+                    text.line_clamp(4).text_ellipsis()
+                } else {
+                    text.truncate()
+                }
+            })
+            .child(self.detail);
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .child(self.tile)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_size(TYPE_BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(self.title),
+                    )
+                    .child(detail)
+                    .children(self.error.map(|error| trail_detail(error, rush.danger))),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .items_center()
+                    .children(self.tags)
+                    .children(
+                        self.side
+                            .map(|side| time(side).text_color(rush.text_subtle)),
+                    )
+                    .children(self.control),
+            )
+    }
+}
+
+/// The tile's square, `child` in its middle.
+fn tile(child: AnyElement, rush: RushTheme) -> AnyElement {
+    h_flex()
+        .size(px(TILE))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(theme::RADIUS_MD)
+        .bg(rush.fill)
+        .child(child)
         .into_any_element()
 }
 
-/// A list row (mock `.br-m`): a title over a meta line. Tab reaches it; choosing it again
-/// closes the inspector.
-pub(super) fn list_row(
+pub(super) fn icon_tile(icon: KitIcon, rush: RushTheme) -> AnyElement {
+    let icon = Icon::new(icon).size(theme::ICON_TILE).text_color(rush.icon);
+    tile(icon.into_any_element(), rush)
+}
+
+pub(super) fn bot_tile(id: &str, agents: &[AgentSummary], rush: RushTheme, cx: &App) -> AnyElement {
+    let agent = agents.iter().find(|agent| agent.id == id);
+    tile(render_bot_avatar(agent, id, TILE_FACE, cx), rush)
+}
+
+/// Which of a section's items show, and whether its heading opens the rest.
+pub(super) struct Shown {
+    /// What [`BrainView::toggle`] opens and closes.
+    pub key: String,
+    pub open: bool,
+    /// Every item shows whatever the user chose, as while searching.
+    pub all: bool,
+    /// None show until the section is opened.
+    pub folded: bool,
+}
+
+/// A heading over its items in two columns, on the page itself. A long section shows its first
+/// items and its heading opens the rest.
+pub(super) fn section_grid(
+    title: impl Into<SharedString>,
+    shown: Shown,
+    mut items: Vec<AnyElement>,
+    rush: RushTheme,
+    cx: &mut gpui::Context<BrainView>,
+) -> AnyElement {
+    let Shown {
+        key,
+        open,
+        all,
+        folded,
+    } = shown;
+    let count = items.len();
+    let first = match (all, folded) {
+        (true, _) => count,
+        (_, true) => 0,
+        _ => count.min(SECTION_SHOWN),
+    };
+    let rest = items.split_off(first);
+    let id = format!("brain-section-{key}");
+    let line = h_flex().min_w_0().gap_1p5().items_center().child(
+        div()
+            .min_w_0()
+            .truncate()
+            .type_size(TYPE_HEADLINE)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rush.text)
+            .child(title.into()),
+    );
+    let heading = if rest.is_empty() {
+        line.py_1().into_any_element()
+    } else {
+        let line = line
+            .child(
+                Icon::new(theme::disclosure_icon(open))
+                    .size(theme::ICON_MD)
+                    .flex_shrink_0()
+                    .text_color(rush.icon),
+            )
+            .child(time(count.to_string()).text_color(rush.text_subtle));
+        let row = div()
+            .id(id.clone())
+            .max_w_full()
+            .px(px(ROW_REACH - 1.0))
+            .py(px(3.0))
+            .child(line);
+        h_flex()
+            .mx(px(-ROW_REACH))
+            .child(activatable(
+                theme::pick_row(row, false, &rush),
+                rush,
+                cx,
+                move |this, _, cx| this.toggle(&key, cx),
+            ))
+            .into_any_element()
+    };
+    v_flex()
+        .w_full()
+        .gap_2()
+        .child(heading)
+        .child(
+            v_flex()
+                .w_full()
+                .when(first > 0, |this| this.child(columns(items)))
+                .when(!rest.is_empty(), |this| {
+                    this.child(theme::reveal(format!("{id}-rest"), open, columns(rest)))
+                }),
+        )
+        .into_any_element()
+}
+
+/// `items` two abreast, or in one column where the page is too narrow for two.
+fn columns(items: Vec<AnyElement>) -> gpui::Div {
+    let odd = items.len() % 2 == 1;
+    let cell = || {
+        div()
+            .flex_grow(1.0)
+            .flex_basis(relative(0.5))
+            .min_w(px(ITEM_MIN_WIDTH))
+            .px(px(ITEM_GAP))
+    };
+    h_flex()
+        .mx(px(-ROW_REACH - ITEM_GAP))
+        .flex_wrap()
+        .items_start()
+        .children(items.into_iter().map(|item| cell().child(item)))
+        // Holds the last line's second column, so an odd item keeps its width.
+        .when(odd, |this| this.child(cell()))
+}
+
+/// `items` one under another, for a list read in order.
+pub(super) fn single_column(items: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .mx(px(-ROW_REACH))
+        .children(items)
+        .into_any_element()
+}
+
+/// A tab's scrolling page: its groups in one reading column, centred while there is room.
+pub(super) fn page(id: &'static str, groups: Vec<AnyElement>, padding: gpui::Pixels) -> AnyElement {
+    div()
+        .id(id)
+        .size_full()
+        .overflow_y_scrollbar()
+        .child(
+            v_flex().w_full().items_center().child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(COLUMN_MAX_WIDTH) + padding * 2.0)
+                    .gap_8()
+                    .p(padding)
+                    .children(groups),
+            ),
+        )
+        .into_any_element()
+}
+
+/// An item that opens beside the list; choosing it again closes the inspector. Tab reaches it.
+pub(super) fn list_item(
     id: impl Into<SharedString>,
     item: Selected,
     selected: bool,
+    content: Item,
     rush: RushTheme,
     cx: &mut gpui::Context<BrainView>,
-) -> SmoothDiv {
-    let row = v_flex()
-        .id(id.into())
-        .w_full()
-        .gap(px(2.0))
-        .px(px(ROW_PAD_X))
-        .py(px(ROW_PAD_Y));
+) -> AnyElement {
+    let row = item_frame(id).child(content.content(rush));
     activatable(
         theme::pick_row(row, selected, &rush),
         rush,
@@ -88,31 +299,27 @@ pub(super) fn list_row(
             this.select(toggled, window, cx);
         },
     )
+    .into_any_element()
 }
 
-/// A row's one-line title: one step above its meta line.
-pub(super) fn row_title(text: impl Into<SharedString>, rush: RushTheme) -> gpui::Div {
-    div()
-        .truncate()
-        .type_size(TYPE_BODY)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rush.text)
-        .child(text.into())
+/// An item with nothing to open, on the same lines as [`list_item`].
+pub(super) fn plain_item(id: impl Into<SharedString>, content: impl IntoElement) -> AnyElement {
+    item_frame(id)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .child(content)
+        .into_any_element()
 }
 
-/// A row's one-line meta text in `color`.
-pub(super) fn row_meta(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
-    div()
-        .truncate()
-        .type_size(TYPE_MICRO)
-        .text_color(color)
-        .child(text.into())
+fn item_frame(id: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    div().id(id.into()).w_full().px(px(ROW_REACH - 1.0)).py_2()
 }
 
 /// A label on the left, its value on the right (mock `.br-kv`).
 pub(super) fn kv_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> AnyElement {
     h_flex()
-        .min_h(px(28.0))
+        .min_h(px(36.0))
+        .py_1p5()
         .gap_3()
         .items_center()
         .type_size(TYPE_SECONDARY)
@@ -145,51 +352,57 @@ pub(super) fn mono(text: impl Into<SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
-/// A compact strip of three statistics.
-pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyElement {
-    h_flex()
-        .w_full()
-        .gap_2()
-        .children(tiles.into_iter().map(|(label, value)| {
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    // Labels stay on one line so the three tiles keep one height.
-                    div()
-                        .truncate()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .type_size(TYPE_SECONDARY)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(value),
-                )
-        }))
-        .into_any_element()
-}
-
 /// An inspector section: a heading over its rows.
 pub(super) fn section(title: &'static str, rows: Vec<AnyElement>, rush: RushTheme) -> AnyElement {
     v_flex()
         .w_full()
         .gap_2()
-        .child(heading(title, None, rush))
+        .child(theme::detail_heading(title, &rush))
         .child(v_flex().w_full().children(rows))
         .into_any_element()
 }
 
-/// The list column's loading line.
-pub(super) fn loading(label: &'static str, rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
-    theme::loading_line(label, &rush)
-        .p(padding)
+/// The inspector's facts on one sheet, a hairline between them.
+pub(super) fn facts(title: &'static str, rows: Vec<AnyElement>, rush: RushTheme) -> AnyElement {
+    v_flex()
+        .w_full()
+        .gap_2()
+        .child(theme::detail_heading(title, &rush))
+        .child(theme::grouped_rows(rows, &rush))
         .into_any_element()
+}
+
+/// A tab before its first answer: one section whose items stand where the real ones will.
+pub(super) fn loading(padding: gpui::Pixels, rush: RushTheme, cx: &App) -> AnyElement {
+    let items = (0..8)
+        .map(|n: usize| {
+            plain_item(
+                format!("brain-loading-{n}"),
+                theme::skeleton_row(
+                    "brain-skeleton",
+                    n,
+                    Some(px(TILE)),
+                    TYPE_BODY,
+                    Some(TYPE_SECONDARY),
+                    &rush,
+                    cx,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let heading = theme::skeleton_text(
+        "brain-skeleton-heading",
+        px(120.0),
+        TYPE_HEADLINE,
+        &rush,
+        cx,
+    );
+    let group = v_flex()
+        .w_full()
+        .gap_2()
+        .child(div().py_1().child(heading))
+        .child(columns(items));
+    page("brain-loading", vec![group.into_any_element()], padding)
 }
 
 /// A centred message, with an optional action.
@@ -219,14 +432,10 @@ pub(super) fn load_error(
         .into_any_element()
 }
 
-/// A one-line note in the list column, such as a secondary source that failed.
-pub(super) fn inline_note(
-    text: impl Into<SharedString>,
-    rush: RushTheme,
-    padding: gpui::Pixels,
-) -> AnyElement {
+/// A one-line note over the groups, such as a secondary source that failed.
+pub(super) fn inline_note(text: impl Into<SharedString>, rush: RushTheme) -> AnyElement {
     theme::error_line(&text.into(), &rush)
-        .px(padding)
+        .px(theme::GROUP_INSET)
         .into_any_element()
 }
 
@@ -408,7 +617,7 @@ pub(super) fn trail(steps: Vec<TrailStep>, rush: RushTheme) -> Vec<AnyElement> {
                 .gap_2()
                 .child(
                     v_flex()
-                        .w(px(TRAIL_ICON))
+                        .w(px(MARK))
                         .flex_shrink_0()
                         .items_center()
                         .child(connector(index > 0).h(px(2.0)))
@@ -471,46 +680,6 @@ pub(super) fn trail_detail(text: impl Into<SharedString>, color: Hsla) -> AnyEle
         .type_size(TYPE_MICRO)
         .text_color(color)
         .child(text.into())
-        .into_any_element()
-}
-
-/// Overlapping bot avatars, each cutting a gap shaped like itself, in `face` (the panel
-/// behind them), into the one before; past [`STACK_MAX`] the rest are counted.
-pub(super) fn avatar_stack(
-    ids: &[String],
-    agents: &[AgentSummary],
-    face: Hsla,
-    rush: RushTheme,
-    cx: &App,
-) -> AnyElement {
-    const STACK_AVATAR: f32 = 18.0;
-    let shown = ids.len().min(STACK_MAX);
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .children(ids[..shown].iter().enumerate().map(|(index, id)| {
-            div()
-                .flex()
-                .when(index > 0, |this| {
-                    this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE))
-                })
-                .child(render_stacked_bot_avatar(
-                    agents.iter().find(|a| &a.id == id),
-                    id,
-                    STACK_AVATAR,
-                    face,
-                    cx,
-                ))
-        }))
-        .when(ids.len() > shown, |this| {
-            this.child(
-                div()
-                    .pl_1()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(format!("+{}", ids.len() - shown)),
-            )
-        })
         .into_any_element()
 }
 

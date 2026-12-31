@@ -1,84 +1,28 @@
-//! Memory search (ADR 0048, 0049): the Memory records dreams distilled in the scopes the turn may
-//! recall, and the Observations they have not consolidated yet. No Memory file is read.
+//! Operator memory search: the notes and instructions Main can use in this conversation.
+
+use std::sync::Arc;
 
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
     caller::TurnAuthority,
-    memory_scope::RecallScopes,
-    observations::ObservationStore,
     pinned_instructions::{PinnedInstructions, DEFAULT_BUDGET_CHARS},
     runtime_context::ToolExecutionContext,
 };
 
 const DEFAULT_MAX_RESULTS: usize = 6;
 const SEARCH_MEMORY_SOFT_BUDGET_CHARS: usize = 6_000;
+
 pub struct MemoryRecall {
-    observations: ObservationStore,
+    pool: Arc<SqlitePool>,
 }
 
 impl MemoryRecall {
-    pub fn new(observations: ObservationStore) -> Self {
-        Self { observations }
-    }
-
-    /// Unconsolidated Observations that share a query term in `scopes`.
-    async fn observations(
-        &self,
-        scopes: &RecallScopes,
-        query: &str,
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        Ok(self
-            .observations
-            .search_unconsolidated(query, limit, scopes)
-            .await?
-            .into_iter()
-            .map(|observation| {
-                json!({
-                    "id": observation.id,
-                    "sourceId": observation.source_id,
-                    "content": observation.content,
-                    "provenance": observation.provenance,
-                    "kind": observation.kind,
-                    "evidence": observation.evidence,
-                    "createdAt": observation.created_at,
-                    "unconsolidated": true
-                })
-            })
-            .collect())
-    }
-
-    /// Active Memory records in the scopes `context` may recall.
-    async fn records(
-        &self,
-        scopes: &RecallScopes,
-        query: &str,
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        let pool = self.observations.pool();
-        Ok(
-            crate::memory::derived_records::search_memory(pool, query, limit, &scopes.keys())
-                .await?
-                .into_iter()
-                .map(|record| {
-                    json!({
-                        "id": record.id,
-                        "text": record.text,
-                        "subject": record.subject,
-                        "attribute": record.attribute,
-                        "memoryScope": record.memory_scope,
-                        "conditions": record.conditions,
-                        "qualifiers": record.qualifiers,
-                        "tier": record.tier,
-                        "evidence": record.evidence,
-                        "updatedAt": record.updated_at
-                    })
-                })
-                .collect(),
-        )
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
     /// Search sources independently: a damaged store does not hide other results.
@@ -93,15 +37,7 @@ impl MemoryRecall {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
-        let pool = self.observations.pool();
-        let actor = context.actor();
-        let scopes = RecallScopes::for_turn_with_conversation(
-            pool,
-            actor,
-            context.mission_id.as_deref(),
-            context.conversation_id.as_deref(),
-        )
-        .await;
+        let pool = &self.pool;
         if crate::channel_turn::channel_of_context(context).is_some()
             || context.telegram_card_dm_id.is_some()
             || context.channel_group
@@ -118,44 +54,9 @@ impl MemoryRecall {
             ));
         }
         let mut errors = Vec::new();
-        let memory = part(
-            "memory",
-            self.records(&scopes, query, limit).await,
-            &mut errors,
-        );
-        let observations = part(
-            "observations",
-            self.observations(&scopes, query, limit).await,
-            &mut errors,
-        );
-        let guidance = part(
-            "guidance",
-            crate::memory::derived_records::search_guidance(
-                pool,
-                query,
-                limit,
-                &scopes.keys(),
-                actor,
-                true,
-            )
-            .await,
-            &mut errors,
-        );
-        for item in &guidance {
-            let hash = rushdino_common::digest::sha256_hex(item.text.as_bytes());
-            crate::memory::exposure::record(pool, actor, "guidance", &item.id, &hash).await;
-        }
-        let keys = crate::memory::unified::turn_scopes(
-            pool,
-            actor,
-            context.mission_id.as_deref(),
-            context.conversation_id.as_deref().unwrap_or_default(),
-            true,
-        )
-        .await;
         let items = part(
             "lessons",
-            crate::memory::unified::search(pool, &keys, query, limit).await,
+            crate::memory::unified::search(pool, query, limit).await,
             &mut errors,
         );
         let lessons: Vec<_> = items
@@ -169,10 +70,7 @@ impl MemoryRecall {
                     .active()
                     .await?
                     .into_iter()
-                    .filter(|pin| {
-                        (pin.scope_owner.is_empty() || pin.scope_owner == actor)
-                            && matches_query(query, &format!("{} {}", pin.text, pin.attribute))
-                    })
+                    .filter(|pin| matches_query(query, &format!("{} {}", pin.text, pin.attribute)))
                     .take(limit)
                     .collect::<Vec<_>>())
             }
@@ -181,12 +79,8 @@ impl MemoryRecall {
         );
         let mut payload = json!({
             "query": query,
-            "memory": memory,
-            "observations": observations,
-            "guidance": guidance,
             "lessons": lessons,
             "instructions": pins,
-
             "errors": errors
         });
         enforce_soft_budget(&mut payload, SEARCH_MEMORY_SOFT_BUDGET_CHARS);
@@ -211,13 +105,7 @@ fn matches_query(query: &str, text: &str) -> bool {
 }
 
 fn enforce_soft_budget(payload: &mut Value, max_chars: usize) {
-    let trim_order = [
-        "instructions",
-        "lessons",
-        "observations",
-        "guidance",
-        "memory",
-    ];
+    let trim_order = ["instructions", "lessons"];
     while payload.to_string().len() > max_chars {
         let mut trimmed_any = false;
         for key in trim_order {

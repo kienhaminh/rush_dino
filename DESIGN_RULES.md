@@ -11,7 +11,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 
 ## Layout and containers
 
-- **Containers**: A section is a heading and content on the page. Wrap in a container only as one unit (list, dialog, floating menu), never nested; separate inside with spacing, weight, or one hairline (e.g., before destructive actions). Repeat items as list rows, not tile grids.
+- **Containers**: A section is a heading and content on the page. Wrap in a container only as one unit (list, dialog, floating menu), never nested; separate inside with spacing, weight, or one hairline (e.g., before destructive actions). Repeat items as list rows, not tile grids; items of an icon, a title and one line may stand two abreast, unframed, as in Brain.
 - **Rows**: Label and explanation left, value or action right, stable height; fills only for hover, selection, and focus. Separate navigation, groups, conversations, and task queues with spacing alone.
 - **Disclosure**: Lead with identity, one-line state, summary, and main action; put lists, long text, logs, and occasional actions behind a disclosure row, hide empty parts, and keep each row and dialog to one job.
 - **Scroll and alignment**: One scroll owner per region; keep close controls and action footers reachable. Left-align text; center only an empty or failed page notice.

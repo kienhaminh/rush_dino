@@ -25,7 +25,7 @@ use rushdino_desktop::client::state_transfer::{
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, DerivedRecord, PinnedInstruction, SkillRecord, SkillUser,
+    BrainChange, BrainData, BrainLoad, NoteRecord, PinnedInstruction, SkillRecord, SkillUser,
     UndoState,
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
@@ -80,7 +80,7 @@ const SMALL: (f32, f32) = (960.0, 680.0);
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
 /// The app sidebar header's Hide sidebar, Search and New chat buttons (centres; header row 46 px).
-const HIDE_SIDEBAR: f32 = 214.0;
+const HIDE_SIDEBAR: f32 = 184.0;
 const SIDEBAR_SEARCH: f32 = 204.0;
 
 /// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
@@ -94,15 +94,22 @@ fn page_x0(w: f32) -> f32 {
     side_width(w)
 }
 
-/// Centre of the Skills tab, after Memory in the Brain header.
-fn skills_tab_x(w: f32) -> f32 {
+/// Centre of the Brain header's Memory tab; History and Skills stand after it.
+fn memory_tab_x(w: f32) -> f32 {
     let sidebar = side_width(w);
-    let memory = if sidebar > 0.0 {
-        sidebar + 112.0
+    if sidebar > 0.0 {
+        sidebar + 115.0
     } else {
-        221.0
-    };
-    memory + 72.0
+        231.0
+    }
+}
+
+fn history_tab_x(w: f32) -> f32 {
+    memory_tab_x(w) + 72.0
+}
+
+fn skills_tab_x(w: f32) -> f32 {
+    memory_tab_x(w) + 135.0
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -672,35 +679,40 @@ fn scenes() -> Vec<Scene> {
             ),
         ),
         click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
-        // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Learning, loading and error. The tabs sit in the header row; the
-        // Memory rows used below are a pin (152), Guidance (262), a bot's (409) and a
-        // project's memory with inline code (502).
+        // Brain: Memory in one look, a section opened, the inspector (docked and floating),
+        // History with Undo, Skills, loading and error. The tabs sit in the header row.
+        // Memory items used below, the first of each section: an instruction (141), the whole
+        // team (267), Dino (519) and a Space (645).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 152.0)
+                (472.0 + shift(w), 141.0)
             })
         },
         Scene {
             small: true,
-            ..click_scene("brain_record_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 502.0)
-            })
+            ..steps_scene(
+                "brain_record_inspector",
+                setup_brain,
+                Some(|w, _| (472.0 + shift(w), 267.0)),
+                &[],
+                None,
+            )
         },
-        click_scene("brain_guidance_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 262.0)
-        }),
-        click_scene("brain_bot_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 409.0)
-        }),
+        steps_scene(
+            "brain_note_inspector",
+            setup_brain,
+            Some(|w, _| (472.0 + shift(w), 370.0)),
+            &[],
+            None,
+        ),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 502.0)),
+            Some(|w, _| (472.0 + shift(w), 267.0)),
             &[],
             Some("escape"),
         ),
@@ -732,7 +744,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 502.0)),
+            Some(|w, _| (300.0 + shift(w), 267.0)),
             &[],
             None,
         ),
@@ -747,36 +759,44 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_history",
             setup_brain,
-            Some(|w, _| (w - 56.0, 66.0)),
+            Some(|w, _| (history_tab_x(w), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
-        // A long code span in the quote wraps inside the inspector, docked and floating.
-        Scene {
-            small: true,
-            ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 610.0)
-            })
-        },
-        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
+        // A long code span in the quote wraps inside the inspector.
+        steps_scene(
+            "brain_long_code_inspector",
+            setup_brain,
+            Some(|w, _| (472.0 + shift(w), 314.0)),
+            &[],
+            None,
+        ),
+        steps_scene("brain_no_match", setup_brain, None, &[], Some("/ z z z")),
+        scene("brain_many", setup_brain_many, true),
+        click_scene("brain_show_all", setup_brain_many, |w, _| {
+            (100.0 + shift(w), 90.0)
+        }),
+        click_scene("brain_history", setup_brain, |w, _| {
+            (history_tab_x(w), 23.0)
+        }),
         click_scene(
             "brain_history_undo_failed",
             setup_brain_undo_failed,
-            |w, _| (w - 56.0, 66.0),
+            |w, _| (history_tab_x(w), 23.0),
         ),
         click_scene("brain_skills", setup_brain, |w, _| (skills_tab_x(w), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
             Some(|w, _| (skills_tab_x(w), 23.0)),
-            &[|w, _| (536.0 + shift(w), 152.0)],
+            &[|w, _| (536.0 + shift(w), 123.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
-            Some(|w, _| (w - 56.0, 66.0)),
-            &[|w, _| (w - 56.0, 196.0)],
+            Some(|w, _| (history_tab_x(w), 23.0)),
+            &[|w, _| (w - 50.0, 105.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -5602,38 +5622,6 @@ fn setup_metrics_devmode_off(state: &mut AppState) {
 }
 
 fn brain_fixture() -> BrainData {
-    let record = |id: &str, kind: &str, text: &str, evidence: usize, updated: &str| DerivedRecord {
-        id: id.to_owned(),
-        scope: "global".to_owned(),
-        kind: kind.to_owned(),
-        subject: "user".to_owned(),
-        attribute: "workflow".to_owned(),
-        tier: "short_term".to_owned(),
-        text: text.to_owned(),
-        evidence: (0..evidence).map(|i| format!("obs-{id}-{i}")).collect(),
-        status: "active".to_owned(),
-        version: 1,
-        created_at: "2026-11-12T09:00:00Z".to_owned(),
-        updated_at: updated.to_owned(),
-        ..Default::default()
-    };
-    let mut guidance = record(
-        "rec-guidance",
-        "guidance",
-        "When a test fails, say so with the output before anything else.",
-        4,
-        "2026-11-27T09:00:00Z",
-    );
-    guidance.target = Some("main".to_owned());
-    guidance.conditions = "a test fails".to_owned();
-    let mut retired = record(
-        "rec-old",
-        "memory",
-        "The web app uses npm.",
-        1,
-        "2026-11-13T09:00:00Z",
-    );
-    retired.status = "retired".to_owned();
     // Merged at 03:10 today in the local zone, so its row shows the same change on every run.
     let merged_today = chrono::Local::now()
         .date_naive()
@@ -5641,50 +5629,78 @@ fn brain_fixture() -> BrainData {
         .and_then(|at| at.and_local_timezone(chrono::Local).single())
         .expect("03:10 today exists locally")
         .to_rfc3339();
-    let in_project = |mut record: DerivedRecord| {
-        record.memory_scope = "space:repo-rushdino".to_owned();
-        record
+    let note = |id: &str, bot: &str, topic: &str, text: &str, updated: &str| NoteRecord {
+        id: id.to_owned(),
+        attribute: topic.to_owned(),
+        target: Some(format!("agent:{bot}")),
+        text: text.to_owned(),
+        version: 1,
+        updated_at: updated.to_owned(),
     };
-    let mut builder_only = record(
-        "rec-clippy",
-        "memory",
-        "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
-        2,
-        "2026-11-22T09:00:00Z",
-    );
-    builder_only.memory_scope = "bot:builder".to_owned();
     let records = vec![
-        in_project(record(
+        note(
+            "note-owner",
+            "main",
+            "release_owner",
+            "Mai owns the release checklist; ask before changing it.",
+            "2026-11-28T09:00:00Z",
+        ),
+        note(
+            "note-lang",
+            "main",
+            "ngôn ngữ",
+            "Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ kỹ thuật và tên lệnh.",
+            "2026-11-29T09:00:00Z",
+        ),
+        note(
+            "rec-guidance",
+            "main",
+            "",
+            "Say so with the output before anything else. When: a test fails",
+            "2026-11-27T09:00:00Z",
+        ),
+        note(
+            "note-build",
+            "builder",
+            "desktop_build",
+            "A warm desktop build takes about a minute; a cold one takes ten.",
+            "2026-11-26T09:00:00Z",
+        ),
+        note(
+            "rec-clippy",
+            "builder",
+            "",
+            "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
+            "2026-11-22T09:00:00Z",
+        ),
+        note(
             "rec-bun",
-            "memory",
-            "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
-            3,
+            "main",
+            "package_manager",
+            "In rush_dino: the web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
             &merged_today,
-        )),
-        record(
+        ),
+        note(
             "rec-short",
-            "memory",
+            "main",
+            "answer_style",
             "You like short answers that keep technical terms as they are.",
-            6,
             "2026-11-25T09:00:00Z",
         ),
-        in_project(record(
+        note(
             "rec-branch",
-            "memory",
-            "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
-            2,
+            "builder",
+            "branches",
+            "In rush_dino: branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
             "2026-11-20T09:00:00Z",
-        )),
-        in_project(record(
+        ),
+        note(
             "rec-schema",
-            "memory",
-            "Schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
-            1,
-            "2026-11-18T09:00:00Z",
-        )),
-        builder_only,
-        guidance,
-        retired,
+            "builder",
+            "schema_changes",
+            "In rush_dino: schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
+            "2026-11-28T12:00:00Z",
+        ),
     ];
     let pin = |id: &str, text: &str, delivered: bool| PinnedInstruction {
         id: id.to_owned(),
@@ -5853,6 +5869,31 @@ fn brain_fixture() -> BrainData {
 fn setup_brain(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = brain_fixture();
+}
+
+/// A full install: more instructions than show at once, one of them long and naming one bot, and
+/// dozens of notes.
+fn setup_brain_many(state: &mut AppState) {
+    setup_brain(state);
+    if let BrainLoad::Ready(pins) = &mut state.brain.pins {
+        let first = pins[0].clone();
+        pins.extend((0..7).map(|n| PinnedInstruction {
+            id: format!("pin-many-{n}"),
+            text: format!("Viết báo cáo số {n} thật ngắn, nêu kết quả trước rồi mới đến cách làm."),
+            ..first.clone()
+        }));
+        pins[1].text =
+            "For Ankylo: Khi sửa giao diện, luôn chụp ảnh trước và sau ở cả nền sáng lẫn nền tối, \
+            rồi gửi kèm trong pull request để Nguyễn Hoàng Phương Uyên xem trước khi merge."
+                .to_owned();
+    }
+    if let BrainLoad::Ready(records) = &mut state.brain.records {
+        let first = records[0].clone();
+        records.extend((0..40).map(|n| NoteRecord {
+            id: format!("note-many-{n}"),
+            ..first.clone()
+        }));
+    }
 }
 
 fn setup_brain_collapsed(state: &mut AppState) {

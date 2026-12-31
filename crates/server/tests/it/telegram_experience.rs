@@ -24,8 +24,8 @@ async fn maintenance_does_not_extract_lessons_or_leak_between_home_and_group() {
         .unwrap();
     const PRIVATE_NOTE: &str = "The bindery workshop stores its private stock in locker 452.";
     sqlx::query(
-        "INSERT INTO memory_lessons (id, scope, owner, content, provenance, updated_at)
-         VALUES ('bindery-note', 'bot:' || ?1, ?1, ?2, 'operator', datetime('now'))",
+        "INSERT INTO memory_lessons (id, owner, content, provenance, updated_at)
+         VALUES ('bindery-note', ?1, ?2, 'operator', datetime('now'))",
     )
     .bind(&main_id)
     .bind(PRIVATE_NOTE)

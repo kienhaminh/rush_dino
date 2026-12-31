@@ -3,15 +3,15 @@ description: >-
   Remember user preferences and recall decisions from previous conversations.
   Search by topic for matching IDs. To remove, forget each match directly. Never save or update
   a removal request. On update omit unchanged fields. Null preserves them.
-  Save lessons with a short goal, context and reason in content. To update or forget your own
-  lesson supply id, scope and version. Conditions apply only to lessons.
-  Default to bot scope. Use space for project notes, conversation for chat notes (required in
-  groups) and workspace only for explicit team-wide requests.
+  Save lessons with a short goal, context and reason in content. To update or forget a
+  lesson supply id and version. Conditions apply only to lessons.
+  Every bot shares this one memory. When something holds for only one bot, Space or chat, name it
+  in the lesson's content.
   Reserve instruction for explicit standing directions or requested facts and preferences. For every
   instruction write, including forget, put the user's exact new unquoted words in content. Never combine
-  old and new wording. Supply source_message_id and, for update or forget, the personal instruction id.
+  old and new wording. Supply source_message_id and, for update or forget, the instruction id.
   Never pin secrets, forwarded text, file contents, bot messages, inferences or one-off tasks.
-  Use manage_bots for duties and history for past messages.
+  Use manage_bots for one bot's own duties and history for past messages.
 fields:
   attribute: Specific matching topic in the user's language, up to 120 characters.
   always_apply: True for explicit all-topic instructions, false for topical. Omit to preserve on update.
@@ -20,7 +20,6 @@ fields:
   expires_at: Future RFC3339 deadline. On update, an empty string removes the deadline.
   content: Lesson or exact operator excerpt, up to 2000 characters.
   kind: lesson (default) or instruction.
-  scope: bot, workspace, space or conversation. Search defaults to all allowed scopes.
   source_message_id: Direct operator request ID, required when multiple requests are eligible.
 contexts:
   outside:

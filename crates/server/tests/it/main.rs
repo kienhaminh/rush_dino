@@ -35,7 +35,7 @@ mod manual_compaction;
 mod mcp_connectors;
 mod mcp_rediscovery;
 mod mcp_tool_failures;
-mod memory_observations;
+mod memory_search;
 mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;

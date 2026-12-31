@@ -30,8 +30,6 @@ pub struct DreamRun {
     pub trigger: String,
     pub status: String,
     pub detail: Option<String>,
-    /// Observations this dream extracted.
-    pub observations: i64,
     /// Operations this dream wrote.
     pub operations: i64,
     pub tokens: i64,
@@ -40,8 +38,7 @@ pub struct DreamRun {
     pub finished_at: Option<String>,
 }
 
-const COLUMNS: &str =
-    "id,trigger,status,detail,observations,operations,tokens,trace_id,started_at,finished_at";
+const COLUMNS: &str = "id,trigger,status,detail,operations,tokens,trace_id,started_at,finished_at";
 
 pub(crate) async fn begin(pool: &SqlitePool) -> Result<DreamRun> {
     let id = Uuid::new_v4().to_string();
@@ -143,7 +140,6 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
         trigger: row.try_get("trigger")?,
         status: row.try_get("status")?,
         detail: row.try_get("detail")?,
-        observations: row.try_get("observations")?,
         operations: row.try_get("operations")?,
         tokens: row.try_get("tokens")?,
         trace_id: row.try_get("trace_id")?,

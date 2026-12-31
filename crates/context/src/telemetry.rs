@@ -1,21 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 
 use rushdino_common::Result;
 
 use crate::{
     map_builder::InMemoryGraph,
-    store::{
-        ensure_stub_node_in, get_snapshot, recompute_degrees, record_telemetry, upsert_edge_in,
-        TelemetryRecord,
-    },
-    types::{
-        mem_node_id, EdgeClass, EdgeProvenance, MapManifest, NodeKind, NodeLayer, ScopeKind,
-        TelemetrySignal, UpsertEdge, ViewerScope,
-    },
+    store::{get_snapshot, recompute_degrees, record_telemetry, TelemetryRecord},
+    types::{MapManifest, NodeKind, TelemetrySignal, ViewerScope},
 };
 
 const MISS_BFS_MAX_HOPS: u8 = 6;
@@ -46,8 +39,6 @@ pub struct AnchorNoiseReport {
 pub struct MaintenanceReport {
     pub degrees_recomputed: bool,
     pub anchors_flagged_noisy: usize,
-    pub supersedes_edges_added: usize,
-    pub contradicts_edges_added: usize,
     pub noise_reports: Vec<AnchorNoiseReport>,
 }
 
@@ -326,33 +317,9 @@ pub async fn analyze_anchor_noise(
     Ok(reports)
 }
 
-#[derive(Debug, Clone)]
-struct DerivedRowLite {
-    id: String,
-    kind: String,
-    subject: String,
-    attribute: String,
-    memory_scope: String,
-    polarity: String,
-    status: String,
-    text: String,
-    updated_at: String,
-}
-
-fn scope_for_derived(memory_scope: &str) -> (ScopeKind, String) {
-    if let Some(space) = memory_scope.strip_prefix("space:") {
-        (ScopeKind::Space, space.to_owned())
-    } else if let Some(bot) = memory_scope.strip_prefix("bot:") {
-        (ScopeKind::Bot, bot.to_owned())
-    } else {
-        (ScopeKind::Team, String::new())
-    }
-}
-
 /// Offline Layer-3 graph maintenance:
 /// 1. Reconciles exact node degrees.
 /// 2. Flags noisy anchors (`non_transmissive = 1`) from passive telemetry.
-/// 3. Synthesizes deterministic `supersedes` and `contradicts` causal edges across `derived_records`.
 pub async fn maintain_context_graph(
     pool: &SqlitePool,
     min_appearances: usize,
@@ -377,183 +344,9 @@ pub async fn maintain_context_graph(
         }
     }
 
-    // Layer-3 semantic enrichment on derived_records (zero LLM cost).
-    let rows = sqlx::query(
-        "SELECT id, kind, subject, attribute, memory_scope, polarity, status, text, updated_at
-         FROM derived_records
-         WHERE status IN ('active', 'superseded')
-         ORDER BY updated_at DESC, id ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut groups: BTreeMap<(String, String, String, String), Vec<DerivedRowLite>> =
-        BTreeMap::new();
-    for row in rows {
-        let rec = DerivedRowLite {
-            id: row.try_get("id")?,
-            kind: row.try_get("kind")?,
-            subject: row.try_get("subject")?,
-            attribute: row.try_get("attribute")?,
-            memory_scope: row.try_get("memory_scope")?,
-            polarity: row.try_get("polarity")?,
-            status: row.try_get("status")?,
-            text: row.try_get("text")?,
-            updated_at: row.try_get("updated_at")?,
-        };
-        groups
-            .entry((
-                rec.kind.clone(),
-                rec.subject.to_ascii_lowercase(),
-                rec.attribute.to_ascii_lowercase(),
-                rec.memory_scope.clone(),
-            ))
-            .or_default()
-            .push(rec);
-    }
-
-    let now = Utc::now().to_rfc3339();
-    let mut supersedes_edges_added = 0usize;
-    let mut contradicts_edges_added = 0usize;
-
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    for items in groups.into_values() {
-        let active_items: Vec<&DerivedRowLite> =
-            items.iter().filter(|r| r.status == "active").collect();
-        let superseded_items: Vec<&DerivedRowLite> =
-            items.iter().filter(|r| r.status == "superseded").collect();
-
-        if let Some(newest_active) = active_items.first() {
-            let newest_id = mem_node_id(&newest_active.id);
-            let (sk, sid) = scope_for_derived(&newest_active.memory_scope);
-            for old in superseded_items {
-                if old.id == newest_active.id {
-                    continue;
-                }
-                let old_id = mem_node_id(&old.id);
-                let existed: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM kg_edges WHERE src = ?1 AND dst = ?2 AND rel = 'supersedes' AND active = 1)",
-                )
-                .bind(&newest_id)
-                .bind(&old_id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if existed {
-                    continue;
-                }
-                ensure_stub_node_in(
-                    &mut tx,
-                    &newest_id,
-                    NodeKind::Mem,
-                    NodeLayer::Memory,
-                    sk,
-                    &sid,
-                    &newest_active.text,
-                    &newest_active.updated_at,
-                )
-                .await?;
-                ensure_stub_node_in(
-                    &mut tx,
-                    &old_id,
-                    NodeKind::Mem,
-                    NodeLayer::Memory,
-                    sk,
-                    &sid,
-                    &old.text,
-                    &old.updated_at,
-                )
-                .await?;
-                sqlx::query("UPDATE kg_nodes SET status = 'superseded' WHERE id = ?1")
-                    .bind(&old_id)
-                    .execute(&mut *tx)
-                    .await?;
-                upsert_edge_in(
-                    &mut tx,
-                    &UpsertEdge {
-                        src: newest_id.clone(),
-                        dst: old_id,
-                        rel: "supersedes".to_owned(),
-                        edge_class: EdgeClass::Causal,
-                        weight: 1.0,
-                        provenance: EdgeProvenance::Dreaming,
-                        created_at: now.clone(),
-                    },
-                )
-                .await?;
-                supersedes_edges_added += 1;
-            }
-        }
-
-        // Contradicts between active items of opposite polarity in the same slot
-        if active_items.len() >= 2 {
-            let newest = active_items[0];
-            for other in active_items.iter().skip(1) {
-                if newest.polarity == other.polarity {
-                    continue;
-                }
-                let src_id = mem_node_id(&newest.id);
-                let dst_id = mem_node_id(&other.id);
-                let existed: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM kg_edges WHERE src = ?1 AND dst = ?2 AND rel = 'contradicts' AND active = 1)",
-                )
-                .bind(&src_id)
-                .bind(&dst_id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if existed {
-                    continue;
-                }
-                let (sk, sid) = scope_for_derived(&newest.memory_scope);
-                ensure_stub_node_in(
-                    &mut tx,
-                    &src_id,
-                    NodeKind::Mem,
-                    NodeLayer::Memory,
-                    sk,
-                    &sid,
-                    &newest.text,
-                    &newest.updated_at,
-                )
-                .await?;
-                ensure_stub_node_in(
-                    &mut tx,
-                    &dst_id,
-                    NodeKind::Mem,
-                    NodeLayer::Memory,
-                    sk,
-                    &sid,
-                    &other.text,
-                    &other.updated_at,
-                )
-                .await?;
-                upsert_edge_in(
-                    &mut tx,
-                    &UpsertEdge {
-                        src: src_id,
-                        dst: dst_id,
-                        rel: "contradicts".to_owned(),
-                        edge_class: EdgeClass::Causal,
-                        weight: 0.90,
-                        provenance: EdgeProvenance::Dreaming,
-                        created_at: now.clone(),
-                    },
-                )
-                .await?;
-                contradicts_edges_added += 1;
-            }
-        }
-    }
-    tx.commit().await?;
-
-    if supersedes_edges_added > 0 || contradicts_edges_added > 0 {
-        recompute_degrees(pool).await?;
-    }
-
     Ok(MaintenanceReport {
         degrees_recomputed: true,
         anchors_flagged_noisy,
-        supersedes_edges_added,
-        contradicts_edges_added,
         noise_reports,
     })
 }

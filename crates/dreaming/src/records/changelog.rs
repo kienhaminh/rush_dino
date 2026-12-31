@@ -14,7 +14,7 @@ pub struct BrainChange {
     pub at: String,
     /// `dreamer`; for a pin creation, the authoring bot ID or `operator` for a legacy route.
     pub actor: String,
-    /// `memory`, `guidance` or `pin`.
+    /// `memory` or `pin`.
     pub kind: String,
     /// `added`, `edited`, `retired` or `deleted`.
     pub action: String,
@@ -27,8 +27,9 @@ pub struct BrainChange {
     /// The user's own words of a pin, kept across the Dreamer's rewrites.
     pub original_text: Option<String>,
     pub reason: Option<String>,
+    /// The note it changed.
     pub record_id: Option<String>,
-    /// The claim attribute of the record or pin it changed.
+    /// The topic of the note or pin it changed.
     pub attribute: Option<String>,
     pub pin_id: Option<String>,
     pub dream_id: Option<String>,
@@ -55,20 +56,36 @@ const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND
        WHEN 'chat' THEN EXISTS(SELECT 1 FROM channel_memory_items WHERE id=json_extract(detail_json,'$.kept')
             AND channel_id=json_extract(detail_json,'$.channelId') AND updated_at=json_extract(detail_json,'$.stamp')
             AND kind<>'instruction' AND (SELECT count(*) FROM channel_memory_items WHERE channel_id=json_extract(detail_json,'$.channelId'))<30)
-       ELSE NOT EXISTS (\
+       ELSE pin_id IS NOT NULL AND NOT EXISTS (\
      SELECT 1 FROM json_each(COALESCE(json_extract(detail_json,'$.undo.versions'),'{}')) v \
-     WHERE v.value IS NOT COALESCE((SELECT version FROM derived_records WHERE id=v.key), \
-       (SELECT updated_at FROM pinned_instructions WHERE id=v.key))) END)";
+     WHERE v.value IS NOT (SELECT updated_at FROM pinned_instructions WHERE id=v.key)) END)";
+
+/// The wording and topic of the note a maintenance change edited. The journal never copies them,
+/// so they come from the note's own versions.
+fn note_wording(after: bool) -> String {
+    let version = format!(
+        "json_extract(detail_json,'$.version'){}",
+        if after { "" } else { "-1" }
+    );
+    format!(
+        "COALESCE((SELECT content FROM memory_lesson_versions \
+           WHERE id=json_extract(detail_json,'$.lessonId') AND version={version}), \
+         (SELECT content FROM memory_lessons \
+           WHERE id=json_extract(detail_json,'$.lessonId') AND version={version}))"
+    )
+}
 
 /// Brain's changelog, newest first: applied dream changes and operator pins.
 pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>> {
     let rows = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS}, (SELECT kind FROM derived_records WHERE id=dream_changes.record_id) \
-         AS record_kind, COALESCE((SELECT attribute FROM derived_records \
-           WHERE id=dream_changes.record_id), (SELECT attribute FROM pinned_instructions \
-           WHERE id=dream_changes.pin_id)) AS attribute, {UNDOABLE} AS undoable FROM dream_changes \
+        "SELECT {CHANGE_COLUMNS}, COALESCE((SELECT attribute FROM memory_lessons \
+           WHERE id=json_extract(detail_json,'$.lessonId')), (SELECT attribute FROM pinned_instructions \
+           WHERE id=dream_changes.pin_id)) AS attribute, {before} AS note_before, \
+         {after} AS note_after, {UNDOABLE} AS undoable FROM dream_changes \
          WHERE status IN ('applied','approved') \
-         AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?1"
+         AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?1",
+        before = note_wording(false),
+        after = note_wording(true),
     ))
     .bind(limit)
     .fetch_all(pool)
@@ -76,9 +93,16 @@ pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>
     let mut entries = Vec::with_capacity(rows.len());
     for row in &rows {
         let change = map_change(row)?;
-        let kind: Option<String> = row.try_get("record_kind")?;
+        let lesson = change.detail["lessonId"].as_str().map(str::to_owned);
         let undoable: bool = row.try_get("undoable")?;
-        let mut entry = change_entry(change, kind, undoable);
+        let mut entry = change_entry(change, undoable);
+        if lesson.is_some() {
+            entry.record_id = lesson;
+            entry.text = row.try_get("note_after")?;
+            if entry.action == "edited" {
+                entry.previous_text = row.try_get("note_before")?;
+            }
+        }
         entry.attribute = row.try_get("attribute")?;
         entries.push(entry);
     }
@@ -121,7 +145,7 @@ pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>
     Ok(entries)
 }
 
-fn change_entry(change: DreamChange, record_kind: Option<String>, undoable: bool) -> BrainChange {
+fn change_entry(change: DreamChange, undoable: bool) -> BrainChange {
     let operation = change.operation.as_str();
     let pin = PIN_OPERATIONS.contains(&operation);
     let undo = &change.detail["undo"];
@@ -164,11 +188,7 @@ fn change_entry(change: DreamChange, record_kind: Option<String>, undoable: bool
             .clone()
             .unwrap_or_else(|| change.created_at.clone()),
         actor: "dreamer".to_owned(),
-        kind: if pin {
-            "pin".to_owned()
-        } else {
-            record_kind.unwrap_or_else(|| "memory".to_owned())
-        },
+        kind: if pin { "pin" } else { "memory" }.to_owned(),
         action: action.to_owned(),
         operation: change.operation.clone(),
         text,

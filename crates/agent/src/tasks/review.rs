@@ -94,10 +94,10 @@ impl ReviewLesson {
         // Respect explicit forgets. A live conditional note cannot replace
         // an unconditional practice after a model, tool or date change.
         sqlx::query(
-            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
-             SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS(
-                SELECT 1 FROM memory_lessons WHERE owner=?2 AND scope=?3
-                AND (provenance=?5 OR (content=?4 AND (
+            "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at)
+             SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS(
+                SELECT 1 FROM memory_lessons WHERE
+                (provenance=?4 OR (content=?3 AND (
                     (removed_at IS NULL AND attribute='' AND model_id IS NULL AND tool_name IS NULL AND expires_at IS NULL)
                     OR (removed_at IS NOT NULL AND NOT EXISTS(
                         SELECT 1 FROM dream_changes d WHERE d.operation='retire' AND d.undone_at IS NULL
@@ -107,7 +107,6 @@ impl ReviewLesson {
         )
         .bind(id())
         .bind(owner)
-        .bind(crate::memory::scope::bot_scope(owner))
         .bind(practice)
         .bind(source)
         .bind(chrono::Utc::now().to_rfc3339())

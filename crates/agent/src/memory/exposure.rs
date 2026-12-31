@@ -38,10 +38,8 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn records_only_returned_guidance_and_loaded_skill_revisions() {
+    async fn records_only_loaded_skill_revisions() {
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-        sqlx::query("INSERT INTO derived_records(id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope,target) VALUES ('g','guidance','deploy','advice','global','positive','Check deploy logs','active','now','now','general','main'), ('hidden','guidance','deploy','advice','global','positive','Check deploy secrets','active','now','now','general','agent:other')")
-            .execute(pool.as_ref()).await.unwrap();
         let trace = crate::tracing::TraceContext::new(
             crate::tracing::TraceStore::new(pool.clone(), vec![], 2000, 32),
             "trace",
@@ -63,15 +61,6 @@ mod tests {
             ..Default::default()
         };
         crate::tracing::scope::within(Some(&trace), async {
-            let recall = crate::recall::memory::MemoryRecall::new(
-                crate::observations::ObservationStore::new(pool.clone()),
-            );
-            let result = recall
-                .run(&context, serde_json::json!({"query":"deploy"}))
-                .await
-                .unwrap();
-            let value: serde_json::Value = serde_json::from_str(&result).unwrap();
-            assert_eq!(value["guidance"].as_array().unwrap().len(), 1);
             loader
                 .execute_with_context(
                     &context,
@@ -108,18 +97,11 @@ mod tests {
                 .unwrap();
         assert_eq!(
             rows,
-            vec![
-                (
-                    "guidance".into(),
-                    "g".into(),
-                    rushdino_common::digest::sha256_hex(b"Check deploy logs")
-                ),
-                (
-                    "skill".into(),
-                    "writing".into(),
-                    rushdino_common::digest::sha256_hex(bytes)
-                ),
-            ]
+            [(
+                "skill".into(),
+                "writing".into(),
+                rushdino_common::digest::sha256_hex(bytes)
+            )]
         );
     }
 

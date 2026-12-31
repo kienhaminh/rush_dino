@@ -2,7 +2,7 @@
 //! the desktop's "Merge"). Nothing this server has is deleted or overwritten: the bundle only
 //! adds what it lacks. A row whose id this server already has stays this server's. A row that
 //! is the same thing under another id (a Space on the same folder, the same Telegram chat, the
-//! same prompt, a Memory record with the same text) is matched to this server's, and the rows
+//! same prompt) is matched to this server's, and the rows
 //! that point at it follow.
 
 use std::collections::{BTreeMap, HashMap};
@@ -37,7 +37,6 @@ pub(super) const RENUMBERED: &[(&str, &[&str])] = &[
         &["proposal_id", "created_at", "status", "data_json"],
     ),
     ("dream_task_refresh", &["trace_id"]),
-    ("observations", &["source_id"]),
     ("service_usage", &["service", "operation", "created_at"]),
 ];
 
@@ -155,46 +154,13 @@ pub(super) const MATCHES: &[Match] = &[
         ],
     },
     Match {
-        // Memory with the same text about the same thing is this server's record.
-        name: "record",
-        table: "derived_records",
-        id: "id",
-        pairs: "SELECT s.id, MIN(m.id) FROM src.derived_records s JOIN main.derived_records m \
-                ON m.kind = s.kind AND m.subject = s.subject AND m.attribute = s.attribute \
-                AND m.text = s.text AND m.target IS s.target \
-                AND m.memory_scope = CASE WHEN s.memory_scope LIKE 'space:%' THEN \
-                    'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr(s.memory_scope, 7)), substr(s.memory_scope, 7)) \
-                    ELSE s.memory_scope END \
-                AND m.team_delivery_eligible = s.team_delivery_eligible \
-                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.derived_records) \
-                GROUP BY s.id",
-        refs: &[
-            ("derived_record_versions", "record_id"),
-            ("dream_changes", "record_id"),
-            ("dream_regression_cases", "record_id"),
-        ],
-    },
-    Match {
-        name: "observation",
-        table: "observations",
-        id: "id",
-        pairs: "SELECT s.id, MIN(m.id) FROM src.observations s \
-                JOIN main.observations m ON m.source_id = s.source_id \
-                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.observations) \
-                GROUP BY s.id",
-        refs: &[("dream_priority_sources", "observation_id")],
-    },
-    Match {
         name: "dream_issue",
         table: "dream_issues",
         id: "id",
         pairs: "SELECT s.id,m.id FROM src.dream_issues s
                 JOIN main.dream_issues m USING(agent_id,detector,signature,model,cohort)
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.dream_issues)",
-        refs: &[
-            ("dream_priority_sources", "issue_id"),
-            ("dream_reviews", "issue_id"),
-        ],
+        refs: &[("dream_reviews", "issue_id")],
     },
     Match {
         // The same pinned instruction, or the one in force for the same thing: this server's.
@@ -204,8 +170,7 @@ pub(super) const MATCHES: &[Match] = &[
         pairs: "SELECT s.id, MIN(m.id) FROM src.pinned_instructions s \
                 JOIN main.pinned_instructions m ON m.source_message_id = s.source_message_id \
                 OR m.scoped_dedupe_key = s.scoped_dedupe_key \
-                OR (s.superseded_by IS NULL AND s.removed_at IS NULL AND m.scope_owner = s.scope_owner \
-                AND m.superseded_by IS NULL AND m.removed_at IS NULL \
+                OR (s.superseded_by IS NULL AND s.removed_at IS NULL AND m.superseded_by IS NULL AND m.removed_at IS NULL \
                 AND m.subject = s.subject AND m.attribute = s.attribute) \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.pinned_instructions) \
                 GROUP BY s.id",
@@ -431,18 +396,6 @@ fn mapped_expr(
             "CASE WHEN {alias}.\"conversation_id\" LIKE 'okf-resource:%' THEN \
              'okf-resource:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"conversation_id\", 14)), substr({alias}.\"conversation_id\", 14)) \
              ELSE COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.\"conversation_id\"), {alias}.\"conversation_id\") END"
-        ),
-        ("memory_lessons", "scope") => format!(
-            "CASE WHEN {alias}.scope LIKE 'space:%' THEN
-                'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old=substr({alias}.scope,7)),substr({alias}.scope,7))
-             WHEN {alias}.scope LIKE 'conversation:%' THEN
-                'conversation:' || COALESCE((SELECT new FROM temp.merge_conversation WHERE old=substr({alias}.scope,14)),substr({alias}.scope,14))
-             ELSE {alias}.scope END"
-        ),
-        ("derived_records", "memory_scope") => format!(
-            "CASE WHEN {alias}.\"memory_scope\" LIKE 'space:%' THEN \
-             'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"memory_scope\", 7)), substr({alias}.\"memory_scope\", 7)) \
-             ELSE {alias}.\"memory_scope\" END"
         ),
         ("context_policy_bindings", "scope_id") => format!(
             "CASE {alias}.scope_kind \
@@ -711,7 +664,6 @@ async fn drop_dangling(
 struct Cursors {
     messages: i64,
     tool_logs: i64,
-    observations: i64,
     channel_messages: i64,
 }
 
@@ -722,9 +674,6 @@ async fn cursors(conn: &mut SqliteConnection) -> Result<Cursors> {
             .fetch_one(&mut *conn)
             .await?,
         tool_logs: newest("SELECT COALESCE(MAX(rowid), 0) FROM main.tool_logs")
-            .fetch_one(&mut *conn)
-            .await?,
-        observations: newest("SELECT COALESCE(MAX(sequence), 0) FROM main.observations")
             .fetch_one(&mut *conn)
             .await?,
         channel_messages: newest("SELECT COALESCE(MAX(rowid), 0) FROM main.channel_messages")
@@ -742,11 +691,6 @@ async fn advance_cursors(conn: &mut SqliteConnection, before: &Cursors) -> Resul
         ("message_rowid", before.messages, after.messages),
         ("measured_rowid", before.messages, after.messages),
         ("tool_rowid", before.tool_logs, after.tool_logs),
-        (
-            "observation_sequence",
-            before.observations,
-            after.observations,
-        ),
     ] {
         sqlx::query(&format!(
             "UPDATE main.dream_checkpoints SET \"{column}\" = ?2 WHERE \"{column}\" >= ?1"

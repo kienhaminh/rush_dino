@@ -13,7 +13,7 @@ pub struct MemoryArgs {
     pub action: MemoryAction,
 }
 
-/// Memory: distilled records, Observations not yet consolidated and memory-file excerpts.
+/// Memory: the notes bots keep and your instructions.
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     /// Search Memory
@@ -81,30 +81,13 @@ fn print_memory(data: &serde_json::Value) {
             .filter_map(|item| item[field].as_str().map(str::to_owned))
             .collect()
     };
-    let memory = items("memory", "text");
-    let observations = items("observations", "content");
-    let files: Vec<String> = data["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|hit| {
-            format!(
-                "{}:{} {}",
-                hit["path"].as_str().unwrap_or("-"),
-                hit["line"],
-                hit["snippet"].as_str().unwrap_or("").replace('\n', " ")
-            )
-        })
-        .collect();
-    if memory.is_empty() && observations.is_empty() && files.is_empty() {
+    let instructions = items("instructions", "text");
+    let notes = items("lessons", "content");
+    if instructions.is_empty() && notes.is_empty() {
         println!("  {} Nothing found.\n", "i".yellow());
         return;
     }
-    for (label, lines) in [
-        ("Memory", memory),
-        ("Not yet consolidated", observations),
-        ("Memory files", files),
-    ] {
+    for (label, lines) in [("Your instructions", instructions), ("Notes", notes)] {
         if !lines.is_empty() {
             println!("  {label}:");
             for line in lines {

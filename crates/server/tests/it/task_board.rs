@@ -284,9 +284,9 @@ async fn check_coordinator(mixed: bool) {
     let peer=h.api.post("/api/bots",json!({"name":"reviewer","description":"editor","systemPrompt":"Check headline accuracy.","inboxEnabled":true,"create":true,"greet":false})).await;
     let peer_id = peer["id"].as_str().unwrap();
     sqlx::query(
-        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
-        ('worker-note','bot:'||?1,?1,'alpha goal specialist marker','test','now'),
-        ('source-note','conversation:desktop','local','alpha goal requester marker','test','now')",
+        "INSERT INTO memory_lessons(id,owner,content,provenance,updated_at) VALUES
+        ('worker-note',?1,'alpha goal specialist marker','test','now'),
+        ('source-note','local','alpha goal requester marker','test','now')",
     )
     .bind(peer_id)
     .execute(&*h.state.pool())
@@ -455,8 +455,11 @@ async fn check_coordinator(mixed: bool) {
                 .to_string()
                 .contains("Review this delegated submission.")
         }) {
-            assert!(!review["messages"].to_string().contains("specialist marker"));
-            assert!(!review["messages"].to_string().contains("requester marker"));
+            // The reviewer sees the notes behind the work it reviews, whoever took them.
+            let review = review["messages"].to_string();
+            for marker in ["specialist marker", "requester marker"] {
+                assert_eq!(review.contains(marker), review.contains("alpha-goal"));
+            }
         }
         let mut worker_system = None;
         for request in turns {
@@ -466,11 +469,9 @@ async fn check_coordinator(mixed: bool) {
             assert_eq!(prompt.matches("# Operating Principles").count(), 1);
             if prompt.contains("Check headline accuracy.") {
                 assert_ne!(prompt.contains("alpha-goal"), prompt.contains("beta-goal"));
-                assert_eq!(
-                    prompt.contains("specialist marker"),
-                    prompt.contains("alpha-goal")
-                );
-                assert!(!prompt.contains("requester marker"));
+                for marker in ["specialist marker", "requester marker"] {
+                    assert_eq!(prompt.contains(marker), prompt.contains("alpha-goal"));
+                }
                 assert!(!request["tools"]
                     .as_array()
                     .unwrap()

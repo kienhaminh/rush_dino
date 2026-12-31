@@ -7,23 +7,16 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-mod apply;
 mod changelog;
-mod collisions;
 mod maintenance;
 mod queries;
 mod store;
 mod undo;
 
 pub use changelog::{changelog, BrainChange};
-pub use collisions::{
-    list_collisions, resolve_collision, CollisionRecordView, CollisionResolution, NearCollision,
-};
 pub(crate) use maintenance::tidy;
-pub use queries::{cases, journal, list};
+pub use queries::journal;
 pub use undo::undo;
-
-pub use rushdino_agent::memory::derived_records::{map_record, DerivedRecord, RECORD_COLUMNS};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,15 +24,15 @@ pub struct DreamChange {
     pub id: String,
     pub dream_id: String,
     pub operation: String,
+    /// The item an earlier change edited in the retired derived store. A note kept from it has
+    /// the same id.
     pub record_id: Option<String>,
-    /// Records the change replaces or relates, for `merge`, `split` and `flag_conflict`.
+    /// What the change replaced or related.
     pub inputs: Vec<String>,
-    /// The record version the change edits; applying requires it to be current.
     pub base_version: Option<i64>,
     pub text: Option<String>,
     pub detail: Value,
     pub evidence: Vec<String>,
-    /// `waiting` (Guidance held for a second episode before its comprehension test),
     /// `applied`, `undone`, `dropped` or `logged`; changes from before the Dreamer applied
     /// everything itself may also read `approved`, `rejected` or `expired`.
     pub status: String,
@@ -57,24 +50,6 @@ pub struct DreamChange {
 
 /// The Pinned instruction operations: each names its pins in `inputs`, the first in `pin_id`.
 pub(crate) const PIN_OPERATIONS: [&str; 3] = ["pin_rephrase", "pin_retire", "pin_delete"];
-
-/// A comprehension case of a Guidance item, from its test or a rerun under a later model.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegressionCase {
-    pub change_id: String,
-    #[serde(skip)]
-    pub bot_id: String,
-    /// The request shown to the runtime model.
-    pub episode: String,
-    /// Whether the item applies to it.
-    pub applies: bool,
-    /// The runtime model that read it.
-    pub model: String,
-    /// Whether that model predicted `applies`.
-    pub passed: bool,
-    pub created_at: String,
-}
 
 /// Why the operator undid a change.
 pub const UNDO_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];

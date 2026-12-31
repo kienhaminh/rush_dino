@@ -1,7 +1,7 @@
 //! The one-time import of the old Memory files into SQLite (docs/features/memory.md, One store).
 //!
-//! `MEMORY.md` and `memory/**/*.md` become General records, one per paragraph, with the file and
-//! line as evidence; `agents/<id>/MEMORY.md` becomes that bot's first seat notes version and
+//! `MEMORY.md` and `memory/**/*.md` become notes, one per paragraph, naming the file and
+//! line they came from; `agents/<id>/MEMORY.md` becomes that bot's first seat notes version and
 //! `memory/agents/<id>/tasks.md` its task log rows. Each file is then renamed to
 //! `<name>.imported`. The import runs once: its rows and a marker commit together, so a failure
 //! leaves no row and every file as it was and the next start tries again, and after the marker no
@@ -258,28 +258,18 @@ async fn import_general(
     let now = Utc::now().to_rfc3339();
     let mut added = 0;
     for (line, text) in paragraphs(content) {
-        let id = stable_id(&[relative, &line.to_string(), &text]);
-        let evidence = serde_json::to_string(&[format!("operator file {relative}#L{line}")])
-            .map_err(|error| AppError::Agent(error.to_string()))?;
+        // No attribute: recall reads one as the note's topic, and a file position is not one.
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO derived_records (id, kind, subject, attribute, \
-             claim_scope, polarity, tier, text, evidence_json, status, version, created_at, \
-             updated_at, memory_scope) \
-             VALUES (?1, 'memory', ?2, ?3, 'global', 'positive', 'long_term', ?4, ?5, \
-             'active', 1, ?6, ?6, 'general')",
+            "INSERT OR IGNORE INTO memory_lessons (id, owner, content, provenance, updated_at) \
+             VALUES (?1, COALESCE((SELECT id FROM bots WHERE is_main = 1), 'main'), ?2, ?3, ?4)",
         )
-        .bind(&id)
-        .bind(relative)
-        .bind(format!("line {line}"))
+        .bind(stable_id(&[relative, &line.to_string(), &text]))
         .bind(&text)
-        .bind(&evidence)
+        .bind(format!("legacy:import:{relative}#L{line}"))
         .bind(&now)
         .execute(&mut **tx)
         .await?;
-        if result.rows_affected() > 0 {
-            rushdino_context::sync_derived_record_by_id_in(tx, &id, None).await?;
-            added += result.rows_affected() as usize;
-        }
+        added += result.rows_affected() as usize;
     }
     Ok(added)
 }
