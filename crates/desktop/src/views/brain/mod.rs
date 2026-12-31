@@ -1,6 +1,6 @@
-//! Brain page (docs/features/memory.md, "The desktop Brain screen"): a header row with the
-//! Memory, Skills and Learning tabs and the search, a second row with the tab's own controls
-//! (Scope and filters, Learning's sections), the tab's list, and an inspector.
+//! Brain page (docs/features/memory.md, "The desktop Brain screen"): one header row with the
+//! Memory, History and Skills tabs, the filter and the search, the tab's groups of rows in one
+//! column, and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
 mod load;
@@ -21,9 +21,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
-use crate::models::brain::{
-    BrainData, BrainTab, EscapeStep, MemoryFilter, ScopeNames, escape_step, tab_count,
-};
+use crate::models::brain::{BrainTab, EscapeStep, MemoryFilter, ScopeNames, escape_step};
 use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
@@ -70,8 +68,6 @@ pub struct BrainView {
     leaving: Option<Selected>,
     /// How much of the inspector is on screen, from this render's slide.
     inspector_share: f32,
-    /// Memory shows the changelog instead of the list.
-    history: bool,
     /// Whether Brain was the open page at the last state change; opening it reloads.
     was_open: bool,
     /// Take focus at the next render, so `/` and Esc reach the page once it opens.
@@ -94,11 +90,7 @@ impl BrainView {
             }
             _ => {}
         });
-        let state_sub = cx.observe_in(&app_state, window, |this, state, window, cx| {
-            // Turning Developer mode off while on Learning moves to Memory.
-            if !BrainTab::shown(state.read(cx).developer_mode).contains(&this.tab) {
-                this.set_tab(BrainTab::Memory, window, cx);
-            }
+        let state_sub = cx.observe(&app_state, |this, state, cx| {
             let open = state.read(cx).active_section == NavSection::Brain;
             if open && !this.was_open {
                 this.needs_focus = true;
@@ -120,7 +112,6 @@ impl BrainView {
             selected: None,
             leaving: None,
             inspector_share: 0.0,
-            history: false,
             was_open: false,
             needs_focus: open,
             _subscriptions: vec![search_sub, state_sub],
@@ -149,7 +140,6 @@ impl BrainView {
         self.tab = tab;
         self.selected = None;
         self.leaving = None;
-        self.history = false;
         self.search_open = false;
         self.search.update(cx, |s, cx| {
             s.set_value("", window, cx);
@@ -223,12 +213,7 @@ impl BrainView {
                 cx.stop_propagation();
             }
             "escape" => {
-                let step = escape_step(
-                    self.selected.is_some(),
-                    self.search_shown(),
-                    &self.query,
-                    self.history,
-                );
+                let step = escape_step(self.selected.is_some(), self.search_shown(), &self.query);
                 match step {
                     Some(EscapeStep::CloseInspector) => self.select(None, window, cx),
                     Some(EscapeStep::ClearSearch) => {
@@ -244,7 +229,6 @@ impl BrainView {
                         self.search_open = false;
                         window.focus(&self.focus_handle, cx);
                     }
-                    Some(EscapeStep::LeaveHistory) => self.history = false,
                     None => return,
                 }
                 cx.notify();
@@ -265,28 +249,22 @@ impl BrainView {
                     .child("/"),
             )
         });
-        div().w(px(220.0)).child(field).into_any_element()
+        div().min_w_0().w(px(220.0)).child(field).into_any_element()
     }
 
-    /// The first header row (drags the window): the page's name and the tabs with their
-    /// counts at the left, the search at the right.
+    /// The first header row (drags the window): the page's name and the tabs at the
+    /// left, the tab's `filter` and the search at the right.
     pub(super) fn top_row(
         &self,
-        data: &BrainData,
+        filter: Option<AnyElement>,
         rush: RushTheme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.app_state.read(cx);
-        let options: Vec<(BrainTab, gpui::SharedString)> = BrainTab::shown(state.developer_mode)
+        let options = BrainTab::ALL
             .iter()
-            .map(|&tab| {
-                let label = match tab_count(data, tab) {
-                    Some(n) => format!("{} {n}", tab.label()),
-                    None => tab.label().to_owned(),
-                };
-                (tab, label.into())
-            })
+            .map(|&tab| (tab, tab.label().into()))
             .collect();
         let pad = crate::theme::page_content_padding(window);
         let start = crate::shell::row_start(pad, state, window);
@@ -331,28 +309,8 @@ impl BrainView {
             )
             .child(tabs)
             .child(window_drag(div().id("brain-drag")).flex_1().h_full())
+            .children(filter)
             .child(search)
-            .into_any_element()
-    }
-
-    /// The tab's second row (40px, drags the window): `leading` then `trailing` at its end.
-    pub(super) fn sub_row(
-        &self,
-        id: &'static str,
-        leading: Vec<AnyElement>,
-        trailing: Vec<AnyElement>,
-        window: &Window,
-    ) -> AnyElement {
-        let pad = crate::theme::page_content_padding(window);
-        h_flex()
-            .h(px(40.0))
-            .flex_shrink_0()
-            .px(pad)
-            .gap_3()
-            .items_center()
-            .children(leading)
-            .child(window_drag(div().id(id)).flex_1().h_full())
-            .children(trailing)
             .into_any_element()
     }
 }
@@ -360,6 +318,7 @@ impl BrainView {
 fn search_label(tab: BrainTab) -> &'static str {
     match tab {
         BrainTab::Memory => "Search memories",
+        BrainTab::History => "Search changes",
         BrainTab::Skills => "Search skills",
     }
 }
@@ -408,7 +367,9 @@ impl Render for BrainView {
             side_panel_share("brain-inspector", self.selected.is_some(), window, cx);
 
         let content = match self.tab {
-            BrainTab::Memory => memory::render(self, &data, &context, floating, rush, window, cx),
+            BrainTab::Memory | BrainTab::History => {
+                memory::render(self, &data, &context, floating, rush, window, cx)
+            }
             BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
         };
         div()

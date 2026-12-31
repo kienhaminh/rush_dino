@@ -18,6 +18,6 @@ Maintenance runs locally without calling a model. It does not mine transcripts f
 
 ## Review changes
 
-Open **Brain → Memory → History** to inspect changes. Undo is available when the record can still be safely restored. A newer edit can prevent undo so that the newer text is preserved.
+Open **Brain → History** to inspect changes. Undo is available when the record can still be safely restored. A newer edit can prevent undo so that the newer text is preserved.
 
 Only one maintenance run can run at a time. Scheduled checks use the configured time window and idle catch-up settings. A run with nothing to clean can appear as skipped.

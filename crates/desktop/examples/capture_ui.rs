@@ -26,8 +26,8 @@ use rushdino_desktop::client::state_transfer::{
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, DerivedRecord, PinnedInstruction, SkillRecord, SkillUser,
-    UndoState,
+    BrainChange, BrainData, BrainLoad, CollisionRecordView, DerivedRecord, NearCollision,
+    PinnedInstruction, SkillRecord, SkillUser, UndoState,
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
@@ -87,7 +87,7 @@ const OPAQUE: &str = "_opaque";
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
 /// The app sidebar header's Hide sidebar, Search and New chat buttons (centres; header row 46 px).
-const HIDE_SIDEBAR: f32 = 214.0;
+const HIDE_SIDEBAR: f32 = 184.0;
 const SIDEBAR_SEARCH: f32 = 204.0;
 
 /// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
@@ -101,15 +101,22 @@ fn page_x0(w: f32) -> f32 {
     side_width(w)
 }
 
-/// Centre of the Skills tab, after Memory in the Brain header.
-fn skills_tab_x(w: f32) -> f32 {
+/// Centre of the Brain header's Memory tab; History and Skills stand after it.
+fn memory_tab_x(w: f32) -> f32 {
     let sidebar = side_width(w);
-    let memory = if sidebar > 0.0 {
-        sidebar + 112.0
+    if sidebar > 0.0 {
+        sidebar + 115.0
     } else {
-        221.0
-    };
-    memory + 72.0
+        231.0
+    }
+}
+
+fn history_tab_x(w: f32) -> f32 {
+    memory_tab_x(w) + 72.0
+}
+
+fn skills_tab_x(w: f32) -> f32 {
+    memory_tab_x(w) + 135.0
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -679,35 +686,35 @@ fn scenes() -> Vec<Scene> {
             ),
         ),
         click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
-        // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Learning, loading and error. The tabs sit in the header row; the
-        // Memory rows used below are a pin (152), Guidance (262), a bot's (409) and a
-        // project's memory with inline code (502).
+        // Brain: Memory list, inspector (docked and floating), the filter, conflicts, History with
+        // Undo, Skills, loading and error. The tabs sit in the header row; the Memory rows used
+        // below are a pin (137), Guidance (267), a bot's (448) and a project's memories with
+        // inline code (560) and with a long path (668).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 152.0)
+                (472.0 + shift(w), 137.0)
             })
         },
         Scene {
             small: true,
             ..click_scene("brain_record_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 502.0)
+                (472.0 + shift(w), 560.0)
             })
         },
         click_scene("brain_guidance_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 262.0)
+            (472.0 + shift(w), 267.0)
         }),
         click_scene("brain_bot_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 409.0)
+            (472.0 + shift(w), 448.0)
         }),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 502.0)),
+            Some(|w, _| (472.0 + shift(w), 560.0)),
             &[],
             Some("escape"),
         ),
@@ -739,7 +746,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 502.0)),
+            Some(|w, _| (300.0 + shift(w), 560.0)),
             &[],
             None,
         ),
@@ -754,7 +761,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_history",
             setup_brain,
-            Some(|w, _| (w - 56.0, 66.0)),
+            Some(|w, _| (history_tab_x(w), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
@@ -762,28 +769,46 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 610.0)
+                (472.0 + shift(w), 668.0)
             })
         },
-        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
+        click_scene("brain_filter_menu", setup_brain, |w, _| (w - 100.0, 23.0)),
+        steps_scene(
+            "brain_filtered",
+            setup_brain,
+            Some(|w, _| (w - 100.0, 23.0)),
+            &[],
+            Some("down down down down enter"),
+        ),
+        steps_scene(
+            "brain_no_match",
+            setup_brain,
+            Some(|w, _| (w - 100.0, 23.0)),
+            &[],
+            Some("up enter / z z z"),
+        ),
+        scene("brain_conflicts", setup_brain_conflicts, false),
+        click_scene("brain_history", setup_brain, |w, _| {
+            (history_tab_x(w), 23.0)
+        }),
         click_scene(
             "brain_history_undo_failed",
             setup_brain_undo_failed,
-            |w, _| (w - 56.0, 66.0),
+            |w, _| (history_tab_x(w), 23.0),
         ),
         click_scene("brain_skills", setup_brain, |w, _| (skills_tab_x(w), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
             Some(|w, _| (skills_tab_x(w), 23.0)),
-            &[|w, _| (536.0 + shift(w), 152.0)],
+            &[|w, _| (536.0 + shift(w), 137.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
-            Some(|w, _| (w - 56.0, 66.0)),
-            &[|w, _| (w - 56.0, 196.0)],
+            Some(|w, _| (history_tab_x(w), 23.0)),
+            &[|w, _| (w - 50.0, 129.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -5876,6 +5901,42 @@ fn brain_fixture() -> BrainData {
 fn setup_brain(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = brain_fixture();
+}
+
+/// Two notes that disagree wait for a choice, one of them refused by the server; a staged note
+/// and one in Vietnamese stand below.
+fn setup_brain_conflicts(state: &mut AppState) {
+    setup_brain(state);
+    let version = |text: &str| CollisionRecordView {
+        text: text.to_owned(),
+        attribute: "package manager".to_owned(),
+        ..Default::default()
+    };
+    let conflict = |id: &str, new: &str, old: &str| NearCollision {
+        change_id: id.to_owned(),
+        new_record: version(new),
+        existing_record: version(old),
+        ..Default::default()
+    };
+    state.brain.collisions = BrainLoad::Ready(vec![
+        conflict("col-1", "The web app uses `bun`.", "The web app uses npm."),
+        conflict(
+            "col-2",
+            "Releases go out on Friday.",
+            "Never release on a Friday.",
+        ),
+    ]);
+    state.brain.collision_action.insert(
+        "col-2".to_owned(),
+        UndoState::Failed("The server timed out.".to_owned()),
+    );
+    if let BrainLoad::Ready(records) = &mut state.brain.records {
+        records[1].status = "staged".to_owned();
+        records[1].text = "Khi viết kịch bản cho Nguyễn Hoàng Phương Uyên, dùng câu nói ngắn, \
+            tự nhiên, giữ nguyên thuật ngữ kỹ thuật và luôn kèm một ví dụ cụ thể để người nghe \
+            dễ hình dung, trừ khi bản nháp hôm đó nói khác."
+            .to_owned();
+    }
 }
 
 fn setup_brain_collapsed(state: &mut AppState) {

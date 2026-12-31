@@ -262,38 +262,20 @@ impl BrainData {
 pub enum BrainTab {
     #[default]
     Memory,
+    /// What changed in Memory, newest first, with Undo.
+    History,
     Skills,
 }
 
 impl BrainTab {
-    pub const ALL: [Self; 2] = [Self::Memory, Self::Skills];
-
-    pub fn shown(_developer_mode: bool) -> &'static [Self] {
-        &Self::ALL
-    }
+    pub const ALL: [Self; 3] = [Self::Memory, Self::History, Self::Skills];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Memory => "Memory",
+            Self::History => "History",
             Self::Skills => "Skills",
         }
-    }
-}
-
-/// The tab's count, once its data is loaded.
-pub fn tab_count(data: &BrainData, tab: BrainTab) -> Option<usize> {
-    match tab {
-        BrainTab::Memory => {
-            let records = data.records.ready()?;
-            let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
-            Some(
-                memory_entries(records, pins, &[])
-                    .iter()
-                    .filter(|e| e.status == StatusFilter::InUse)
-                    .count(),
-            )
-        }
-        BrainTab::Skills => data.skills.ready().map(Vec::len),
     }
 }
 
@@ -370,31 +352,32 @@ impl StatusFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Order {
-    #[default]
-    Recent,
-    MostUsed,
-}
-
-impl Order {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Recent => "Recent",
-            Self::MostUsed => "Most Used",
-        }
-    }
-}
-
 /// The Memory tab's filter. `scope`/`actor` of `None` mean all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryFilter {
     pub scope: Option<String>,
     pub kind: KindFilter,
     pub actor: Option<String>,
-    pub order: Order,
     pub status: StatusFilter,
     pub query: String,
+}
+
+impl MemoryFilter {
+    /// What the filter narrows `tab` to, one name a part, empty while it shows everything.
+    /// History has no scope or status, so those only count on Memory.
+    pub fn parts(&self, tab: BrainTab, names: &ScopeNames) -> Vec<String> {
+        let memory = tab == BrainTab::Memory;
+        let scope = self.scope.as_deref().filter(|_| memory);
+        let mut parts: Vec<String> = scope.map(|key| names.label(key)).into_iter().collect();
+        if self.kind != KindFilter::All {
+            parts.push(self.kind.label().to_owned());
+        }
+        parts.extend(self.actor.as_deref().map(actor_label));
+        if memory && self.status != StatusFilter::InUse {
+            parts.push(self.status.label().to_owned());
+        }
+        parts
+    }
 }
 
 /// The actors who can have learned something, in menu order.
@@ -416,8 +399,6 @@ pub struct MemoryEntry {
     pub actor: String,
     pub created_at: String,
     pub updated_at: String,
-    /// Measured uses; only Guidance has them.
-    pub uses: Option<i64>,
     /// Observations a record rests on.
     pub evidence: usize,
     /// Waiting silently in `staged` until the target bot sleeps past cooldown.
@@ -570,7 +551,6 @@ pub fn memory_entries(
                 .unwrap_or_else(|| learned_by(&record.id, changes)),
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
-            uses: None,
             evidence: record.evidence.len(),
             staged: record.status == "staged",
             search: search.join("\n").to_lowercase(),
@@ -589,7 +569,6 @@ pub fn memory_entries(
         actor: pin_actor(pin, changes),
         created_at: pin.created_at.clone(),
         updated_at: pin.updated_at.clone(),
-        uses: None,
         evidence: 0,
         staged: false,
         search: [pin.text.as_str(), &pin.subject, &pin.attribute]
@@ -634,13 +613,7 @@ pub fn filter_entries<'a>(
         .filter(|e| filter.actor.as_ref().is_none_or(|actor| &e.actor == actor))
         .filter(|e| matches_words(&filter.query, &e.search))
         .collect();
-    shown.sort_by(|left, right| {
-        let by_use = match filter.order {
-            Order::MostUsed => right.uses.unwrap_or(-1).cmp(&left.uses.unwrap_or(-1)),
-            Order::Recent => std::cmp::Ordering::Equal,
-        };
-        by_use.then_with(|| right.updated_at.cmp(&left.updated_at))
-    });
+    shown.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
     shown
 }
 
@@ -690,7 +663,7 @@ pub fn scope_counts(
     .collect()
 }
 
-/// Groups already-filtered entries by scope, General first, keeping their order.
+/// Groups already-filtered entries by scope key, General first, keeping their order.
 pub fn group_by_scope<'a>(
     entries: Vec<&'a MemoryEntry>,
     names: &ScopeNames,
@@ -704,24 +677,22 @@ pub fn group_by_scope<'a>(
     }
     groups
         .into_values()
-        .map(|items| (names.label(&items[0].scope), items))
+        .map(|items| (items[0].scope.clone(), items))
         .collect()
 }
 
-/// Where a row's item came from: a pin is the user's words; a record rests on Observations.
-pub fn entry_source(entry: &MemoryEntry) -> String {
-    let observations = plural(entry.evidence, "observation", "observations");
-    match entry.kind {
-        EntryKind::Pinned => "Pinned (your words)".to_owned(),
-        EntryKind::Guidance => format!("Guidance ({observations})"),
-        EntryKind::Memory if entry.evidence == 0 => "Working note".to_owned(),
-        EntryKind::Memory => observations,
+/// Where a row's item came from, as a sentence: a pin is the user's words; a record was learned
+/// from Observations, or noted down by a bot.
+pub fn entry_origin(entry: &MemoryEntry) -> String {
+    let actor = actor_label(&entry.actor);
+    match (entry.kind, entry.evidence) {
+        (EntryKind::Pinned, _) => "From your own words".to_owned(),
+        (_, 0) => format!("Noted by {actor}"),
+        (_, n) => format!(
+            "Learned by {actor} from {}",
+            plural(n, "observation", "observations")
+        ),
     }
-}
-
-/// A Guidance item's measured uses ("31×"); nothing else is measured yet.
-pub fn uses_label(entry: &MemoryEntry) -> Option<String> {
-    entry.uses.map(|uses| format!("{}×", uses.max(0)))
 }
 
 // ---- Inline code
@@ -869,6 +840,32 @@ pub fn filter_changes<'a>(
         .collect()
 }
 
+/// Changes under the day they happened ("Today", "Yesterday", "12 Nov"), newest day first and
+/// newest change first within it.
+pub fn group_by_day<'a, Tz: TimeZone>(
+    mut changes: Vec<&'a BrainChange>,
+    now: &DateTime<Tz>,
+) -> Vec<(String, Vec<&'a BrainChange>)>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    // Times from different zones do not sort as text.
+    changes.sort_by_key(|change| std::cmp::Reverse(parse_at(&change.at, now)));
+    let yesterday = now.date_naive().pred_opt();
+    let mut days: Vec<(String, Vec<&BrainChange>)> = Vec::new();
+    for change in changes {
+        let day = match parse_at(&change.at, now) {
+            Some(at) if Some(at.date_naive()) == yesterday => "Yesterday".to_owned(),
+            _ => format_day(&change.at, now),
+        };
+        match days.last_mut() {
+            Some((label, items)) if *label == day => items.push(change),
+            _ => days.push((day, vec![change])),
+        }
+    }
+    days
+}
+
 /// An entry's change today: "Edited" at "10:10".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentChange {
@@ -934,24 +931,16 @@ pub enum EscapeStep {
     CloseInspector,
     ClearSearch,
     HideSearch,
-    LeaveHistory,
 }
 
-/// Esc closes the inspector, then clears search, then hides it, then leaves History.
-pub fn escape_step(
-    inspector_open: bool,
-    search_shown: bool,
-    query: &str,
-    history: bool,
-) -> Option<EscapeStep> {
+/// Esc closes the inspector, then clears search, then hides it.
+pub fn escape_step(inspector_open: bool, search_shown: bool, query: &str) -> Option<EscapeStep> {
     if inspector_open {
         Some(EscapeStep::CloseInspector)
     } else if !query.is_empty() {
         Some(EscapeStep::ClearSearch)
-    } else if search_shown {
-        Some(EscapeStep::HideSearch)
     } else {
-        history.then_some(EscapeStep::LeaveHistory)
+        search_shown.then_some(EscapeStep::HideSearch)
     }
 }
 
@@ -988,7 +977,9 @@ pub fn undo_error(status: Option<u16>, message: &str) -> String {
 
 // ---- Labels
 
-fn sentence_case(text: &str) -> String {
+/// A server key or name as a heading: "package_manager" is "Package manager".
+pub fn sentence_case(text: &str) -> String {
+    let text = text.replace('_', " ");
     let text = text.trim();
     let mut chars = text.chars();
     chars
@@ -1048,6 +1039,14 @@ where
         Some(at) => at.format("%-d %b %Y").to_string(),
         None => iso.to_owned(),
     }
+}
+
+/// The time of day, "16:42", for a row that stands under its day.
+pub fn format_clock<Tz: TimeZone>(iso: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    parse_at(iso, now).map_or_else(|| iso.to_owned(), |at| at.format("%H:%M").to_string())
 }
 
 /// A changelog time: "16:42" today, else the day.

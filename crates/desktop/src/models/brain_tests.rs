@@ -219,27 +219,6 @@ fn filter_by_kind_status_actor_scope_and_query() {
 }
 
 #[test]
-fn most_used_puts_guidance_entries_consistently() {
-    let used = record("r2", "guidance", "active", "Ask", "2026-11-01T09:00:00Z");
-    let records = vec![
-        record("r1", "memory", "active", "New", "2026-11-20T09:00:00Z"),
-        used,
-    ];
-    let entries = memory_entries(&records, &[], &[]);
-    let order: Vec<&str> = filter_entries(
-        &entries,
-        &MemoryFilter {
-            order: Order::MostUsed,
-            ..Default::default()
-        },
-    )
-    .into_iter()
-    .map(|e| e.id.as_str())
-    .collect();
-    assert_eq!(order, ["r1", "r2"]);
-}
-
-#[test]
 fn scopes_count_shown_entries_general_first() {
     let mut project = record("r4", "memory", "active", "x", "2026-11-15T09:00:00Z");
     project.scope = "space:rushdino".to_owned();
@@ -266,8 +245,8 @@ fn scopes_count_shown_entries_general_first() {
         filter_entries(&entries, &MemoryFilter::default()),
         &ScopeNames::default(),
     );
-    let labels: Vec<&str> = groups.iter().map(|(label, _)| label.as_str()).collect();
-    assert_eq!(labels, ["General", "rushdino"]);
+    let keys: Vec<&str> = groups.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(keys, ["general", "space:rushdino"]);
 }
 
 // Failure cases: a project or bot shows its raw id although its name is known, an unknown
@@ -302,7 +281,7 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
     let groups: Vec<String> =
         group_by_scope(filter_entries(&entries, &MemoryFilter::default()), &names)
             .into_iter()
-            .map(|(label, _)| label)
+            .map(|(key, _)| names.label(&key))
             .collect();
     assert_eq!(groups, ["General", "Ankylo", "p-gone", "Zebra app"]);
 }
@@ -427,10 +406,10 @@ fn trail_phrases_follow_the_operation() {
     assert_eq!(change_was(&reworded), None);
 }
 
-// Failure cases: a row hides a Guidance item's kind or its measured uses, or a pin loses
-// "your words".
+// Failure cases: a row does not say who learned it, counts "1 observations", claims
+// observations a note never had, or a pin loses "your own words".
 #[test]
-fn rows_name_their_source_and_uses() {
+fn rows_say_where_they_came_from() {
     let mut guidance = record(
         "r1",
         "guidance",
@@ -441,32 +420,85 @@ fn rows_name_their_source_and_uses() {
     guidance.evidence = vec!["o1".to_owned(), "o2".to_owned()];
     let mut memory = record("r2", "memory", "active", "Facts", "2026-11-14T09:00:00Z");
     memory.evidence = vec!["o1".to_owned()];
-    let entries = memory_entries(&[guidance, memory], &[pin("p1", "Ask", None)], &[]);
-    let by_id = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
-    assert_eq!(entry_source(by_id("r1")), "Guidance (2 observations)");
-    assert_eq!(entry_source(by_id("r2")), "1 observation");
-    assert_eq!(entry_source(by_id("p1")), "Pinned (your words)");
-    assert_eq!(uses_label(by_id("r2")), None);
+    let note = record("r3", "memory", "active", "Note", "2026-11-14T09:00:00Z");
+    let by_main = change("c1", "main", "added", Some("r3"), "2026-11-14T09:00:00Z");
+    let entries = memory_entries(
+        &[guidance, memory, note],
+        &[pin("p1", "Ask", None)],
+        &[by_main],
+    );
+    let origins: Vec<String> = entries.iter().map(entry_origin).collect();
+    assert_eq!(
+        origins,
+        [
+            "Learned by Dreamer from 2 observations",
+            "Learned by Dreamer from 1 observation",
+            "Noted by Dino",
+            "From your own words",
+        ]
+    );
 }
 
-// Failure cases: Esc leaves search before closing the inspector, hides a search that still
-// holds a query, or leaves History while search is open.
+// Failure cases: the button claims a filter that History ignores, or hides one in force.
 #[test]
-fn escape_closes_inspector_then_clears_and_hides_search_then_history() {
-    let step = |inspector: bool, search_open: bool, query: &str, history: bool| {
-        escape_step(inspector, search_open, query, history)
-    };
+fn the_filter_names_only_what_narrows_the_tab() {
+    let names = ScopeNames::default();
+    let mut filter = MemoryFilter::default();
+    assert!(filter.parts(BrainTab::Memory, &names).is_empty());
+    filter.scope = Some("general".to_owned());
+    filter.kind = KindFilter::Guidance;
+    filter.actor = Some("main".to_owned());
+    filter.status = StatusFilter::Retired;
     assert_eq!(
-        step(true, true, "bun", true),
+        filter.parts(BrainTab::Memory, &names),
+        ["General", "Guidance", "Dino", "Retired"]
+    );
+    assert_eq!(
+        filter.parts(BrainTab::History, &names),
+        ["Guidance", "Dino"]
+    );
+}
+
+// Failure cases: a day shows twice, days or times run oldest first, or a day is taken in the
+// server's zone (17:30 UTC is already tomorrow at +07:00).
+#[test]
+fn history_groups_changes_by_local_day() {
+    let at = |id: &str, at: &str| change(id, "dreamer", "edited", None, at);
+    let changes = [
+        at("old", "2026-11-12T09:00:00Z"),
+        at("early", "2026-11-29T17:30:00Z"),
+        at("late", "2026-11-30T09:00:00Z"),
+        at("yesterday", "2026-11-29T09:00:00Z"),
+    ];
+    let days: Vec<(String, Vec<&str>)> = group_by_day(changes.iter().collect(), &now())
+        .into_iter()
+        .map(|(day, items)| (day, items.iter().map(|c| c.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("Today".to_owned(), vec!["late", "early"]),
+            ("Yesterday".to_owned(), vec!["yesterday"]),
+            ("12 Nov".to_owned(), vec!["old"]),
+        ]
+    );
+    assert_eq!(format_clock("2026-11-29T17:30:00Z", &now()), "00:30");
+}
+
+// Failure cases: Esc leaves search before closing the inspector, or hides a search that still
+// holds a query.
+#[test]
+fn escape_closes_inspector_then_clears_and_hides_search() {
+    assert_eq!(
+        escape_step(true, true, "bun"),
         Some(EscapeStep::CloseInspector)
     );
     assert_eq!(
-        step(false, true, "bun", true),
+        escape_step(false, true, "bun"),
         Some(EscapeStep::ClearSearch)
     );
-    assert_eq!(step(false, true, "", true), Some(EscapeStep::HideSearch));
-    assert_eq!(step(false, false, "", true), Some(EscapeStep::LeaveHistory));
-    assert_eq!(step(false, false, "", false), None);
+    assert_eq!(escape_step(false, true, ""), Some(EscapeStep::HideSearch));
+    assert_eq!(escape_step(false, false, ""), None);
 }
 
 #[test]
@@ -618,6 +650,14 @@ fn skills_split_yours_and_built_in_by_name() {
     assert_eq!(built_in.len(), 1);
 }
 
+// Failure case: a conflict is headed by the raw key the server stores.
+#[test]
+fn a_server_key_reads_as_a_heading() {
+    assert_eq!(sentence_case(" package_manager "), "Package manager");
+    assert_eq!(sentence_case("ngôn ngữ"), "Ngôn ngữ");
+    assert_eq!(sentence_case(""), "");
+}
+
 #[test]
 fn path_segments_are_escaped() {
     assert_eq!(path_segment("c-1_A"), "c-1_A");
@@ -645,22 +685,6 @@ fn a_reload_keeps_ready_data_on_screen() {
     data.begin_load();
     assert!(data.records.ready().is_some());
     assert!(data.pins.is_loading());
-}
-
-#[test]
-fn tab_counts_follow_loaded_data() {
-    let data = BrainData {
-        records: BrainLoad::Ready(vec![
-            record("r1", "memory", "active", "a", "x"),
-            record("r2", "memory", "retired", "b", "x"),
-        ]),
-        pins: BrainLoad::Ready(vec![pin("p1", "c", None)]),
-        skills: BrainLoad::Ready(vec![SkillRecord::default()]),
-        ..Default::default()
-    };
-    assert_eq!(tab_count(&data, BrainTab::Memory), Some(2));
-    assert_eq!(tab_count(&data, BrainTab::Skills), Some(1));
-    assert_eq!(tab_count(&BrainData::default(), BrainTab::Memory), None);
 }
 
 #[test]
