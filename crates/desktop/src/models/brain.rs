@@ -306,6 +306,10 @@ pub struct MemoryEntry {
     pub pinned: bool,
     /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
     pub scope: String,
+    /// What the note is about, as a heading, when its bot named a topic.
+    pub topic: Option<String>,
+    /// The bot that took the note.
+    pub noted_by: Option<String>,
     pub text: String,
     pub status: EntryStatus,
     pub updated_at: String,
@@ -434,6 +438,12 @@ fn entry_scope(record: &DerivedRecord) -> String {
     }
 }
 
+/// A note's topic as a heading; the catch-all topics say nothing about it.
+fn topic(attribute: &str) -> Option<String> {
+    let topic = sentence_case(attribute);
+    (!matches!(topic.as_str(), "" | "Notes" | "Rules")).then_some(topic)
+}
+
 pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
     let from_records = records.iter().filter_map(|record| {
         let status = record_state(&record.status)?;
@@ -449,6 +459,8 @@ pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> 
             id: record.id.clone(),
             pinned: false,
             scope: entry_scope(record),
+            topic: topic(&record.attribute),
+            noted_by: record.target.as_deref().and_then(target_bot),
             text: record.text.clone(),
             status,
             updated_at: record.updated_at.clone(),
@@ -460,6 +472,8 @@ pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> 
         id: pin.id.clone(),
         pinned: true,
         scope: pin.scope_key(),
+        topic: None,
+        noted_by: None,
         text: pin.text.clone(),
         status: if pin.superseded_by.is_some() {
             EntryStatus::Retired
@@ -752,9 +766,9 @@ pub fn undo_error(status: Option<u16>, message: &str) -> String {
 
 // ---- Labels
 
-/// A server key or name as a heading: "package_manager" is "Package manager".
+/// A server key or name as a heading: "package_manager" and "package-manager" are "Package manager".
 pub fn sentence_case(text: &str) -> String {
-    let text = text.replace('_', " ");
+    let text = text.replace(['_', '-'], " ");
     let text = text.trim();
     let mut chars = text.chars();
     chars
@@ -780,10 +794,6 @@ pub fn action_label(action: &str) -> &str {
         "deleted" => "Deleted",
         other => other,
     }
-}
-
-pub fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 // ---- Time

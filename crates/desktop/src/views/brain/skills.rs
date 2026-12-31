@@ -1,11 +1,12 @@
 //! The Skills tab: installed skills, yours then built-in, with an inspector for details.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled, Window, div};
-use gpui_component::v_flex;
+use gpui_component::{Icon, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::brain::{BrainData, BrainLoad, SkillRecord, group_skills, plural};
-use crate::theme::{ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TagTone, tag};
+use crate::models::brain::{BrainData, BrainLoad, SkillRecord, group_skills, sentence_case};
+use crate::theme::{ActiveRushTheme as _, ICON_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TagTone, tag};
 
 use super::parts;
 use super::{BrainContext, BrainView, Selected};
@@ -78,15 +79,20 @@ pub(super) fn render(
             if items.is_empty() {
                 continue;
             }
-            let count = items.len();
-            let rows: Vec<_> = items
+            let items = items
                 .into_iter()
                 .map(|skill| {
                     let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
-                    skill_row(skill, main_name, is_selected, rush, cx)
+                    skill_item(skill, is_selected, rush, cx)
                 })
                 .collect();
-            sections.push(parts::group(None, label, Some(count), rows, rush));
+            let shown = parts::Shown {
+                key: label.to_owned(),
+                open: false,
+                all: true,
+                folded: false,
+            };
+            sections.push(parts::section_grid(label, shown, items, rush, cx));
         }
         parts::page("brain-skills-scroll", sections, padding)
     };
@@ -102,35 +108,43 @@ pub(super) fn render(
     parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
-fn skill_row(
+fn skill_item(
     skill: &SkillRecord,
-    main_name: &str,
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let mut row = parts::Row::named(skill.name.clone(), skill.description.clone());
-    if !skill.enabled {
-        row.tags
+    let icon = if skill.plugin_id.is_some() {
+        KitIcon::Plug
+    } else if skill.is_built_in {
+        KitIcon::Boxes
+    } else {
+        KitIcon::Sparkles
+    };
+    let mut item = parts::Item::new(
+        parts::icon_tile(icon, rush),
+        sentence_case(&skill.name),
+        skill.description.clone(),
+    );
+    if skill.enabled {
+        item.control = Some(
+            Icon::new(KitIcon::Check)
+                .size(ICON_LG)
+                .text_color(rush.text_subtle)
+                .into_any_element(),
+        );
+    } else {
+        item.tags
             .push(tag("Off", TagTone::Neutral, &rush).into_any_element());
     }
-    row.side = Some(used_by(skill, main_name).into());
-    parts::list_row(
+    parts::list_item(
         format!("brain-skill-{}", skill.name),
         Selected::Skill(skill.name.clone()),
         selected,
-        row,
+        item,
         rush,
         cx,
     )
-}
-
-fn used_by(skill: &SkillRecord, main_name: &str) -> String {
-    match skill.used_by.as_slice() {
-        [] => format!("{main_name} only"),
-        [one] => format!("{main_name} and {}", one.name),
-        many => format!("{main_name} and {}", plural(many.len(), "bot", "bots")),
-    }
 }
 
 fn render_inspector(

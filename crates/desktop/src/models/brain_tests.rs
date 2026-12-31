@@ -493,7 +493,22 @@ fn skills_split_yours_and_built_in_by_name() {
 fn a_server_key_reads_as_a_heading() {
     assert_eq!(sentence_case(" package_manager "), "Package manager");
     assert_eq!(sentence_case("ngôn ngữ"), "Ngôn ngữ");
+    assert_eq!(sentence_case("release-notes"), "Release notes");
     assert_eq!(sentence_case(""), "");
+}
+
+// Failure cases: a catch-all topic heads a note, or the bot that took it is lost.
+#[test]
+fn a_note_is_headed_by_its_topic() {
+    let mut note = record("n", "lesson", "active", "Uses bun", "2026-11-14T09:00:00Z");
+    note.attribute = "package_manager".to_owned();
+    note.target = Some("agent:ankylo".to_owned());
+    let mut plain = note.clone();
+    plain.attribute = "notes".to_owned();
+    let entries = memory_entries(&[note, plain], &[]);
+    assert_eq!(entries[0].topic.as_deref(), Some("Package manager"));
+    assert_eq!(entries[0].noted_by.as_deref(), Some("ankylo"));
+    assert_eq!(entries[1].topic, None);
 }
 
 #[test]
