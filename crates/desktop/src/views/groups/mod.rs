@@ -270,7 +270,7 @@ impl GroupsView {
         }
     }
     pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rush = cx.rush_theme().on_frame();
+        let rush = *cx.rush_theme();
         let rows = self.list().to_vec();
         v_flex()
             .w_full()
@@ -399,20 +399,15 @@ impl Render for GroupsView {
                 .child(header)
                 .child(div().flex_1().min_h_0().w_full().child(feed));
             let toggle = group.is_some().then(|| {
-                crate::shell::details_toggle(
-                    &self.app_state,
-                    "group-details-toggle",
-                    show_details,
-                    {
-                        let groups = cx.weak_entity();
-                        move |_, cx| {
-                            let _ = groups.update(cx, |this, cx| {
-                                this.inspector = !this.inspector;
-                                cx.notify();
-                            });
-                        }
-                    },
-                )
+                crate::shell::details_toggle("group-details-toggle", show_details, {
+                    let groups = cx.weak_entity();
+                    move |_, cx| {
+                        let _ = groups.update(cx, |this, cx| {
+                            this.inspector = !this.inspector;
+                            cx.notify();
+                        });
+                    }
+                })
             });
             // Beside the chat the details slide in; in a narrow window they take the whole page.
             let page = crate::shell::page_width(self.app_state.read(cx), window);

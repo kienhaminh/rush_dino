@@ -19,7 +19,6 @@ use gpui_component::{
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
-use crate::vibrancy::Backdrop;
 
 pub mod accent;
 mod animation;
@@ -28,12 +27,11 @@ mod choices;
 mod clear_window;
 mod dialogs;
 mod focus;
-pub mod glass_box;
-mod glass_button;
 mod marks;
 pub mod menu;
 mod motion;
 mod options;
+#[cfg(target_os = "macos")]
 mod placed;
 pub mod popover;
 mod sideways;
@@ -46,7 +44,6 @@ pub use animation::*;
 pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
-pub use glass_button::*;
 pub use marks::*;
 pub use motion::*;
 pub use options::*;
@@ -77,23 +74,22 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii: five for components, then one that is not a component's
+/// Corner radii: six for components, then one that is not a component's
 /// corner. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
 /// Chips, swatches, check marks.
 pub const RADIUS_SM: Pixels = px(6.0);
-/// Rows, menu items and small cards.
-pub const RADIUS_MD: Pixels = px(10.0);
+/// Everything of [`CONTROL_HEIGHT`] (buttons, icon buttons, fields, segmented controls), and the
+/// rows, menu items and small cards beside them.
+pub const RADIUS_MD: Pixels = px(8.0);
 /// Half of a one-row box to write in ([`capsule_field`]), which keeps it as the text grows.
 pub const RADIUS_CAPSULE: Pixels = px(18.0);
-/// Lists, panels, menus, hover cards and notes that pass; half of [`CONTROL_HEIGHT`], so a field
-/// of several lines turns its corners like a control of one.
-pub const RADIUS_LG: Pixels = px(14.0);
-/// A sheet of its own over the page: a popover, a dialog, the "Needs you" list. Its corner turns
-/// in step with the rows, fields and round buttons set into it.
-pub const RADIUS_SHEET: Pixels = px(20.0);
-/// What is round from end to end: buttons, fields, segmented controls and the capsules of a header
-/// row, as macOS draws its controls of [`CONTROL_HEIGHT`]; tags, dots and portraits.
+/// Lists, panels, menus, hover cards and notes that pass.
+pub const RADIUS_LG: Pixels = px(12.0);
+/// A sheet of its own over the page: a popover, a dialog, the chat box, the "Needs you" list. Its
+/// corner turns in step with the rows, fields and buttons set into it.
+pub const RADIUS_SHEET: Pixels = px(14.0);
+/// What is round from end to end: tags, dots, switches, portraits and the send button.
 pub const RADIUS_PILL: Pixels = px(999.0);
 /// The ends of thin data marks (chart bars, legend keys, meter fills, playheads), never a
 /// component.
@@ -109,10 +105,9 @@ pub const ICON_TILE: Pixels = px(20.0);
 
 /// The one control height (`DESIGN_RULES.md` "Controls"): every button, icon button, field,
 /// select and segmented control is 28px tall, in a dialog footer, a toolbar or a list row alike.
-/// Only frameless inline icons ([`icon_button_xs`]) are smaller, and in a header row the
-/// controls stand on capsules a little taller ([`TOOLBAR_HEIGHT`]).
+/// Only frameless inline icons ([`icon_button_xs`]) are smaller.
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
-/// Side inset of a labelled button, clear of its round ends.
+/// Side inset of a labelled button.
 const BUTTON_INSET: Pixels = px(12.0);
 /// Label size of buttons and segments, the one macOS gives its own controls.
 const BUTTON_TEXT: Pixels = TYPE_SECONDARY;
@@ -320,10 +315,6 @@ pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
 pub struct RushTheme {
     pub preference: AppearancePreference,
     pub is_dark: bool,
-    /// What lies under the window's frame, which decides what the frame may paint.
-    pub backdrop: Backdrop,
-    /// A real page under the Metal view, never a simulated backdrop.
-    pub native_toolbar: bool,
 
     pub chrome: Hsla,
     pub canvas: Hsla,
@@ -431,8 +422,6 @@ impl RushTheme {
         Self {
             preference: AppearancePreference::Dark,
             is_dark: true,
-            backdrop: Backdrop::Opaque,
-            native_toolbar: false,
 
             chrome: hex(0x0D0D10),
             canvas: hex(0x131316),
@@ -509,8 +498,6 @@ impl RushTheme {
         Self {
             preference: AppearancePreference::Light,
             is_dark: false,
-            backdrop: Backdrop::Opaque,
-            native_toolbar: false,
 
             chrome: hex(0xF5F5F8),
             canvas: hex(0xFFFFFF),
@@ -577,10 +564,10 @@ impl RushTheme {
         }
     }
 
-    /// The same theme for what is drawn on a sheet of the system's glass (`crate::glass`), where
-    /// nothing opaque may cover the sheet: faces are tints of the text, a field is a lighter
-    /// pane, and quieter text is the text let through, so it follows what shines from behind
-    /// instead of sinking into it. What floats over the sheet keeps its opaque `raised` face.
+    /// The same theme for what is drawn on a sheet of the system's glass (`crate::glass`: a popover,
+    /// the menu bar's panel), where nothing opaque may cover the sheet: faces are tints of the
+    /// text, a field is a lighter pane, and quieter text is the text let through, so it follows
+    /// what shines from behind instead of sinking into it.
     pub fn on_glass(mut self) -> Self {
         let text = self.text;
         let [item, fill, selection, accent] = if self.is_dark {
@@ -623,9 +610,9 @@ impl RushTheme {
     pub fn shadow_float(&self) -> Vec<BoxShadow> {
         let ink = self.shadow_ink();
         let [contact, near, far] = if self.is_dark {
-            [0.30, 0.28, 0.36]
+            [0.24, 0.22, 0.28]
         } else {
-            [0.05, 0.07, 0.12]
+            [0.04, 0.05, 0.08]
         };
         vec![
             BoxShadow::new(px(0.0), px(1.0), ink.opacity(contact)).blur_radius(px(3.0)),
@@ -639,58 +626,21 @@ impl RushTheme {
         ]
     }
 
-    /// What floats just over the content it belongs to (the name pill above a conversation, "Jump
-    /// to latest"): the same light as [`Self::shadow_float`], closer to the page and without its
+    /// What floats just over the content it belongs to (the chat box): the same light as [`Self::shadow_float`], closer to the page and without its
     /// ring, since these draw their own edge.
     #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_lift(&self) -> Vec<BoxShadow> {
         let ink = self.shadow_ink();
         let [contact, soft] = if self.is_dark {
-            [0.24, 0.30]
+            [0.20, 0.20]
         } else {
-            [0.04, 0.07]
+            [0.03, 0.04]
         };
         vec![
             BoxShadow::new(px(0.0), px(1.0), ink.opacity(contact)).blur_radius(px(2.0)),
             BoxShadow::new(px(0.0), px(6.0), ink.opacity(soft))
                 .blur_radius(px(20.0))
                 .spread_radius(px(-6.0)),
-        ]
-    }
-
-    /// The chat box, which has no edge: all that parts it from the page is this, so it is denser
-    /// than [`Self::shadow_lift`] close to the box, and wider.
-    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
-    pub fn shadow_edgeless(&self) -> Vec<BoxShadow> {
-        let ink = self.shadow_ink();
-        let [contact, near, far] = if self.is_dark {
-            [0.36, 0.28, 0.32]
-        } else {
-            [0.10, 0.06, 0.10]
-        };
-        vec![
-            BoxShadow::new(px(0.0), px(0.5), ink.opacity(contact)).blur_radius(px(2.0)),
-            BoxShadow::new(px(0.0), px(3.0), ink.opacity(near)).blur_radius(px(10.0)),
-            BoxShadow::new(px(0.0), px(10.0), ink.opacity(far))
-                .blur_radius(px(32.0))
-                .spread_radius(px(-6.0)),
-        ]
-    }
-
-    /// The soft light a bot's portrait gives off in its own `color`, painted behind the portrait
-    /// as the shadow of a shape a little smaller than it.
-    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
-    pub fn aura(&self, color: Hsla) -> Vec<BoxShadow> {
-        let [core, spill] = if self.is_dark {
-            [0.20, 0.12]
-        } else {
-            [0.22, 0.14]
-        };
-        vec![
-            BoxShadow::new(px(0.0), px(0.0), color.opacity(core)).blur_radius(px(48.0)),
-            BoxShadow::new(px(0.0), px(0.0), color.opacity(spill))
-                .blur_radius(px(96.0))
-                .spread_radius(px(24.0)),
         ]
     }
 
@@ -736,27 +686,6 @@ impl RushTheme {
     /// looks like a selection or an alert.
     pub fn focus_edge(&self) -> Hsla {
         hex(0x84848F)
-    }
-
-    /// Fill of the window frame (header row, app sidebar): `chrome`, its tint over the blurred
-    /// desktop, or nothing over glass. Only the shell root paints it, once.
-    pub fn chrome_frame(&self) -> Hsla {
-        match self.backdrop {
-            Backdrop::Opaque => self.chrome,
-            Backdrop::Blurred => self
-                .chrome
-                .alpha(crate::vibrancy::chrome_tint_alpha(self.is_dark)),
-            Backdrop::Glass => self.chrome.alpha(0.0),
-        }
-    }
-
-    /// The theme for what is drawn on the window's frame, the app sidebar above all: over glass
-    /// it takes [`Self::on_glass`]'s colours. The `canvas` beside it keeps the plain theme.
-    pub fn on_frame(self) -> Self {
-        match self.backdrop {
-            Backdrop::Glass => self.on_glass(),
-            Backdrop::Opaque | Backdrop::Blurred => self,
-        }
     }
 
     pub fn for_mode(is_dark: bool, preference: AppearancePreference) -> Self {
@@ -996,13 +925,7 @@ pub fn apply_appearance(
     if let Some(accent) = accent::current(cx) {
         rush = rush.with_accent(accent);
     }
-    rush.backdrop = crate::vibrancy::current(cx);
-    #[cfg(target_os = "macos")]
-    {
-        rush.native_toolbar = cx.has_global::<crate::toolbar_glass::Planes>();
-    }
     cx.set_global(rush);
-    crate::vibrancy::follow(is_dark, cx);
 
     let target_mode = if is_dark {
         ThemeMode::Dark
@@ -1186,8 +1109,6 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
         }
     }
 
-    /// For a field that floats over the content it writes into (the chat box): it has no edge,
-    /// focused or not, and stands apart by [`RushTheme::shadow_edgeless`].
     pub fn floating(mut self) -> Self {
         self.floating = true;
         self
@@ -1205,12 +1126,11 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
                 .when(focused, |frame| frame.border_color(rush.focus_edge()))
                 .into_any_element();
         }
-        if glass_box::on_glass_box(window, cx) {
-            // What light and shadow there is along its edge is the glass's own.
-            let frame = self.frame.bg(gpui::transparent_black());
-            return glass_box::cut_glass(frame, RADIUS_SHEET, window, cx);
-        }
-        self.frame.shadow(rush.shadow_edgeless()).into_any_element()
+        self.frame
+            .border_1()
+            .border_color(rush.hair2)
+            .shadow(rush.shadow_lift())
+            .into_any_element()
     }
 }
 
@@ -1220,10 +1140,10 @@ pub fn capsule_field<T: Styled>(frame: T, rush: &RushTheme) -> T {
     frame.rounded(RADIUS_CAPSULE).bg(rush.fill)
 }
 
-/// Standard single-line field, the one control size: forms, dialogs and inspectors alike. A
-/// capsule like the controls beside it; an edge comes with focus only.
+/// Standard single-line field, the one control size: forms, dialogs and inspectors alike. An edge
+/// comes with focus only.
 pub fn field_control<T: Styled + Sizable>(control: T, rush: &RushTheme) -> T {
-    field_look(field_size(control), rush).rounded(RADIUS_PILL)
+    field_look(field_size(control), rush).rounded(RADIUS_MD)
 }
 
 fn field_size<T: Styled + Sizable>(control: T) -> T {
@@ -1336,7 +1256,7 @@ pub fn color_select(
             h_flex()
                 .h(CONTROL_HEIGHT)
                 .px(BUTTON_INSET)
-                .rounded(RADIUS_PILL)
+                .rounded(RADIUS_MD)
                 .bg(rush.tonal)
                 .text_size(FIELD_TEXT)
                 .text_color(rush.text)
@@ -1522,9 +1442,9 @@ pub fn sheet_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
     floating_surface(surface, rush).rounded(RADIUS_SHEET)
 }
 
-/// [`floating_surface`] round from end to end, for one row of tools or words.
+/// [`floating_surface`] for one row of tools or words.
 pub fn capsule_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
-    floating_surface(surface, rush).rounded(RADIUS_PILL)
+    floating_surface(surface, rush).rounded(RADIUS_LG)
 }
 
 /// Gives a labelled theme button the one control size: height, corner, text and side inset.
@@ -1535,7 +1455,7 @@ fn sized(button: ThemeButton) -> ThemeButton {
         .border_1()
         .h(CONTROL_HEIGHT)
         .px(BUTTON_INSET)
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_MD)
         .type_size(BUTTON_TEXT)
 }
 
@@ -1571,18 +1491,18 @@ pub fn removal_button(id: impl Into<ElementId>) -> ThemeButton {
 /// The only opacity the UI uses for state: a disabled control's content.
 pub const DISABLED_OPACITY: f32 = 0.45;
 
-/// Round ghost icon button (28px, 14px icon), as tall as the buttons and fields beside it. Add `.icon(..)` and, since it has no label, `.tooltip(..)`.
+/// Ghost icon button (28px, 14px icon), as tall as the buttons and fields beside it. Add `.icon(..)` and, since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> ThemeButton {
     ThemeButton::ghost(id)
         .small()
         .size(CONTROL_HEIGHT)
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_MD)
 }
 
 /// The 20px frameless icon inside a line of text or a dense row: a tree's disclosure chevron, a
 /// message's trace link, a chip's dismiss. Never beside labelled buttons.
 pub fn icon_button_xs(id: impl Into<ElementId>) -> ThemeButton {
-    ThemeButton::ghost(id).xsmall().rounded(RADIUS_PILL)
+    ThemeButton::ghost(id).xsmall().rounded(RADIUS_SM)
 }
 
 /// A compact action with the same description on hover and for screen readers.
@@ -1646,7 +1566,7 @@ pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -
         .when(selected, |row| {
             row.bg(rush.selection)
                 .text_color(rush.text)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
         })
         .smooth()
         .transition_bg()
@@ -1658,12 +1578,12 @@ pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -
         })
 }
 
-/// The icon that leads a [`sidebar_row`], in the accent colour as macOS draws its sidebars.
+/// The icon that leads a [`sidebar_row`]. It stays neutral: the row's fill says which is open.
 pub fn sidebar_icon(icon: impl Into<Icon>, rush: &RushTheme) -> Icon {
     icon.into()
         .size(ICON_LG)
         .flex_shrink_0()
-        .text_color(rush.accent_text)
+        .text_color(rush.icon)
 }
 
 /// Section label above a list: Secondary 13/18, `textSubtle`.
@@ -1861,7 +1781,7 @@ pub fn meta_row(
 }
 
 /// Segmented control: a `tonal` track as tall as the controls beside it (`CONTROL_HEIGHT`) with
-/// 2px padding; the chosen segment sits on a `segment_selected` thumb with a `hair` ring and
+/// 2px padding; the chosen segment sits on a `segment_selected` thumb with
 /// `shadowControl`, which slides to the next choice. One tab stop; arrows, Home and End choose
 /// a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
@@ -1974,8 +1894,7 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
         self
     }
 
-    /// Stands in a header row: the track is the row's capsule ([`toolbar_face`]), and the chosen
-    /// segment a tint on it.
+    /// The tabs of a page, in its header row: no track, only a quiet fill behind the chosen one.
     pub fn toolbar(mut self) -> Self {
         self.toolbar = true;
         self
@@ -1996,25 +1915,19 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let disabled = self.disabled;
         let fill = self.fill;
         let toolbar = self.toolbar;
-        // On a capsule the segments are as tall as the buttons beside them, on one of the same.
+        // Without a track the segments are as tall as the buttons beside them.
         let (inset, segment) = if toolbar {
-            (toolbar_padding(&rush), CONTROL_HEIGHT)
+            (px(0.0), CONTROL_HEIGHT)
         } else {
             (SEGMENT_INSET, CONTROL_HEIGHT - SEGMENT_INSET * 2.0)
         };
+        let corner = RADIUS_MD - inset;
         let chosen = move |face: Div| {
-            let face = face.h(segment).rounded(RADIUS_PILL).border_1();
+            let face = face.h(segment).rounded(corner);
             if toolbar {
-                face.bg(if rush.native_toolbar {
-                    rush.on_glass().selection
-                } else {
-                    rush.selection
-                })
-                .border_color(gpui::transparent_black())
+                face.bg(rush.fill)
             } else {
-                face.bg(rush.segment_selected)
-                    .border_color(rush.hair)
-                    .shadow(rush.shadow_control())
+                face.bg(rush.segment_selected).shadow(rush.shadow_control())
             }
         };
         let state = window.use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
@@ -2051,7 +1964,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let mut track = h_flex()
             .relative()
             .on_children_prepainted(move |bounds, window, cx| {
-                // The glass probe and moving thumb precede the actual options.
+                // The moving thumb precedes the actual options.
                 let segments = &bounds[bounds.len().saturating_sub(count)..];
                 let spans = segment_spans(segments, inset);
                 let moved = state.update(cx, |track, _| {
@@ -2070,11 +1983,8 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .p(inset)
             .gap(SEGMENT_INSET)
             .map(|track| {
-                if toolbar {
-                    toolbar_face(track, &rush)
-                } else {
-                    track.h(CONTROL_HEIGHT).rounded(RADIUS_PILL).bg(rush.tonal)
-                }
+                let track = track.h(CONTROL_HEIGHT).rounded(RADIUS_MD);
+                if toolbar { track } else { track.bg(rush.tonal) }
             })
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
@@ -2102,17 +2012,13 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             let face = if wears_face {
                 chosen(h_flex())
             } else {
-                h_flex()
-                    .h(segment)
-                    .rounded(RADIUS_PILL)
-                    .border_1()
-                    .border_color(gpui::transparent_black())
+                h_flex().h(segment).rounded(corner)
             };
             let seg = face
                 .id(seg_id.clone())
                 .items_center()
                 .justify_center()
-                .px(BUTTON_INSET - SEGMENT_INSET)
+                .px(BUTTON_INSET - px(1.0))
                 .when(fill, |this| this.flex_1())
                 .type_size(BUTTON_TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)

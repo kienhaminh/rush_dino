@@ -10,8 +10,8 @@ use gpui_component::{ThemeStyled as _, h_flex, slider::SliderState, v_flex};
 
 use super::{RADIUS_PILL, RushTheme, TYPE_MICRO, TypeScale as _};
 
-/// The thumb is a capsule lying along its track, as macOS draws it.
-const THUMB: Pixels = px(22.0);
+/// The thumb is round.
+const THUMB: Pixels = px(14.0);
 const THUMB_HEIGHT: Pixels = px(14.0);
 const TRACK: Pixels = px(4.0);
 /// How tall the part that takes the pointer is.

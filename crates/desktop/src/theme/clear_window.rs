@@ -1,27 +1,17 @@
-//! What the app's clear windows have in common: a popover, and the chat box on its glass. Each
-//! belongs to a page, lies in front of it, and never takes its place. AppKit may call gpui back in
+//! The clear window of a popover on glass. It belongs to a page, lies in front of it, and never takes its place. AppKit may call gpui back in
 //! the middle of showing, moving or hiding a window, so those calls are made in a spawned task,
 //! between two updates.
 
 use std::sync::Once;
 
 use gpui::{
-    App, Bounds, Pixels, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    Bounds, Pixels, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions,
 };
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-use crate::glass::Glass;
-use crate::vibrancy::{self, Backdrop};
-
-/// As the main window has it: not on an older macOS, in full screen, or while the system reduces
-/// transparency.
-pub(super) fn has_glass(cx: &App) -> bool {
-    vibrancy::current(cx) == Backdrop::Glass && Glass::offered().is_some()
-}
 
 /// A popover takes the keys while its page stays the app's main window, as with AppKit's own, and
 /// a window that lets every click through takes neither. gpui lets its panels be both. The page

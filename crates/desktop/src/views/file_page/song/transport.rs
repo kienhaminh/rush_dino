@@ -74,13 +74,12 @@ impl FilePage {
             .gap_2()
             .items_center()
             .flex_shrink_0()
-            .child(crate::theme::toolbar_group(
-                [crate::shell::header_icon_button("song-play", icon, label)
+            .child(crate::theme::toolbar_group([
+                crate::shell::header_icon_button("song-play", icon, label)
                     .loading(state.preparing)
                     .disabled(song.total_bars() == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))],
-                &rush,
-            ))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
+            ]))
             .child(
                 h_flex()
                     .gap_2()
@@ -92,24 +91,21 @@ impl FilePage {
                         rush.text_muted,
                     )),
             )
-            .child(crate::theme::toolbar_group(
-                [
-                    action_icon("song-tempo-down", KitIcon::Minus, "Decrease tempo")
-                        .disabled(song.tempo <= 20.0)
-                        .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(-1.0, cx)))
-                        .into_any_element(),
-                    div()
-                        .type_size(TYPE_SECONDARY)
-                        .text_color(rush.text)
-                        .child(format!("{} BPM", song.tempo.round()))
-                        .into_any_element(),
-                    action_icon("song-tempo-up", KitIcon::Plus, "Increase tempo")
-                        .disabled(song.tempo >= 300.0)
-                        .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(1.0, cx)))
-                        .into_any_element(),
-                ],
-                &rush,
-            ))
+            .child(crate::theme::toolbar_group([
+                action_icon("song-tempo-down", KitIcon::Minus, "Decrease tempo")
+                    .disabled(song.tempo <= 20.0)
+                    .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(-1.0, cx)))
+                    .into_any_element(),
+                div()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text)
+                    .child(format!("{} BPM", song.tempo.round()))
+                    .into_any_element(),
+                action_icon("song-tempo-up", KitIcon::Plus, "Increase tempo")
+                    .disabled(song.tempo >= 300.0)
+                    .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(1.0, cx)))
+                    .into_any_element(),
+            ]))
             .child(
                 div()
                     .ml_2()
@@ -120,18 +116,17 @@ impl FilePage {
                     .children(self.mark(place::TEMPO, "Tempo")),
             )
             .child(div().flex_1())
-            .child(crate::theme::toolbar_group(
-                [action_icon(
-                    "song-duplicate-section",
-                    KitIcon::Copy,
-                    "Duplicate selected section",
-                )
-                .disabled(self.song.section.is_none())
-                .on_click(cx.listener(|this, _, _, cx| this.duplicate_section(cx)))],
-                &rush,
-            ))
+            .child(crate::theme::toolbar_group([action_icon(
+                "song-duplicate-section",
+                KitIcon::Copy,
+                "Duplicate selected section",
+            )
+            .disabled(self.song.section.is_none())
+            .on_click(
+                cx.listener(|this, _, _, cx| this.duplicate_section(cx)),
+            )]))
             .child(
-                toolbar_button("song-add-section", &rush)
+                toolbar_button("song-add-section")
                     .icon(KitIcon::Plus)
                     .label("Section")
                     .tooltip("Add a section")

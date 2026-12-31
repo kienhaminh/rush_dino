@@ -791,7 +791,7 @@ impl Gallery {
             )
             .child(t::secondary_button("size-row-edit").label("Connect"))
             .child(t::action_icon("size-row-more", IconName::Ellipsis, "More"));
-        // A page's header row: the title bare, the controls on capsules grouped by what they do.
+        // A page's header row: the title and the controls bare, grouped by what they do.
         let header = h_flex()
             .gap_2()
             .items_center()
@@ -806,22 +806,16 @@ impl Gallery {
             })
             .child(t::toolbar_title(div()).child("My Space"))
             .child(t::segmented("size-header-seg", &choices, self.period, r, pick).toolbar())
-            .child(div().w(px(120.)).child(
-                t::toolbar_search(&self.fields[1], r).on_children_prepainted(|bounds, _, _| {
-                    if let [glass, input] = bounds.as_slice() {
-                        debug_assert_eq!(glass.center().y, input.center().y);
-                        debug_assert_eq!(input.size.height, t::TOOLBAR_HEIGHT);
-                    }
-                }),
-            ))
-            .child(t::toolbar_group(
-                [
-                    t::action_icon("size-header-undo", IconName::Undo2, "Undo"),
-                    t::action_icon("size-header-redo", IconName::Redo2, "Redo").disabled(true),
-                ],
-                r,
-            ))
-            .child(t::toolbar_button("size-header-sort", r).child(t::menu_label("Newest first", r)))
+            .child(
+                div()
+                    .w(px(120.))
+                    .child(t::toolbar_search(&self.fields[1], r)),
+            )
+            .child(t::toolbar_group([
+                t::action_icon("size-header-undo", IconName::Undo2, "Undo"),
+                t::action_icon("size-header-redo", IconName::Redo2, "Redo").disabled(true),
+            ]))
+            .child(t::toolbar_button("size-header-sort").child(t::menu_label("Newest first", r)))
             .child(t::toolbar_primary("size-header-export").label("Export"));
         let toolbar = h_flex()
             .gap_2()
@@ -858,7 +852,7 @@ impl Gallery {
             .child(row("Dialog", r).child(dialog))
             .child(row("Row", r).child(list_row))
             .child(row("Toolbar", r).child(toolbar))
-            .child(row("Header (36)", r).child(header))
+            .child(row("Header (28)", r).child(header))
     }
 
     fn foundations(&self, r: &RushTheme) -> Div {
@@ -930,14 +924,6 @@ impl Gallery {
                         )),
                 ),
             )
-            .child(
-                row("Portrait light", r).child(div().p_4().child(t::portrait_aura(
-                    div().size(px(72.)).rounded(t::RADIUS_PILL).bg(r.accent),
-                    px(72.),
-                    r.accent,
-                    r,
-                ))),
-            )
     }
 }
 
@@ -954,7 +940,9 @@ impl Render for Gallery {
             5 => self.details(&r, cx),
             _ => self.sizes(&r, cx),
         };
-        t::toolbar_page(v_flex().size_full(), &r)
+        v_flex()
+            .size_full()
+            .bg(r.canvas)
             .text_color(r.text)
             .type_size(t::TYPE_SECONDARY)
             .child(

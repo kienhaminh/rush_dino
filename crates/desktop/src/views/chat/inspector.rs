@@ -12,10 +12,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::popover::Popover;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
-    secondary_button,
+    TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, reveal, secondary_button,
 };
-use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::routines::open_routines_dialog;
@@ -173,13 +171,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                                 INSPECTOR_AVATAR_SIZE,
                                 cx,
                             );
-                            let accent = bot_accent(agent.as_ref(), &active_bot_id, rush.is_dark);
-                            column.child(portrait_aura(
-                                portrait,
-                                px(INSPECTOR_AVATAR_SIZE),
-                                accent.fill,
-                                &rush,
-                            ))
+                            column.child(portrait)
                         })
                         .when_some(agent.as_ref(), |column, agent| {
                             let role = agent

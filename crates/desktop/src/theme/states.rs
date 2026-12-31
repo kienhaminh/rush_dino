@@ -156,33 +156,6 @@ pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &Rush
         .child(div().min_w_0().truncate().child(label.into()))
 }
 
-/// A bot's portrait, `size` across, over a soft light in the bot's own `color`: the one place a
-/// page takes on a bot's colour (its details panel, an empty chat). Small avatars in rows stay
-/// plain.
-pub fn portrait_aura(
-    portrait: impl IntoElement,
-    size: Pixels,
-    color: Hsla,
-    rush: &RushTheme,
-) -> Div {
-    // The light comes from a shape well inside the silhouette, so it never shows an edge.
-    let source = size * 0.6;
-    let inset = (size - source) / 2.0;
-    div()
-        .relative()
-        .flex_shrink_0()
-        .child(
-            div()
-                .absolute()
-                .top(inset)
-                .left(inset)
-                .size(source)
-                .rounded(RADIUS_PILL)
-                .shadow(rush.aura(color)),
-        )
-        .child(portrait)
-}
-
 /// A tag's height: a 16px line with a pixel above and below.
 pub const TAG_HEIGHT: gpui::Pixels = px(18.0);
 

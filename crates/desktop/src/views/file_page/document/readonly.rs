@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use super::notion;
 use crate::models::markdown;
 use crate::theme::TypeScale as _;
-use crate::theme::{
-    ActiveRushTheme as _, TYPE_SECONDARY, toolbar_button, toolbar_page, toolbar_title,
-};
+use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, toolbar_button, toolbar_title};
 use crate::views::links;
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -25,8 +23,7 @@ struct ReadonlyView {
 
 impl Render for ReadonlyView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rush = *cx.rush_theme();
-        rush.native_toolbar &= !window.is_fullscreen();
+        let rush = *cx.rush_theme();
         let meta = markdown::frontmatter_meta(&self.content);
         let (_, body) = markdown::parts(&self.content);
         let entity = cx.entity().downgrade();
@@ -58,7 +55,9 @@ impl Render for ReadonlyView {
             .pb(px(96.0))
             .children(header)
             .child(content);
-        toolbar_page(v_flex().size_full(), &rush)
+        v_flex()
+            .size_full()
+            .bg(rush.canvas)
             .text_color(rush.text)
             .children(crate::shell::window_titlebar(self.title.clone(), cx))
             .child(
@@ -96,7 +95,7 @@ impl Render for ReadonlyView {
                     )
                     .when_some(self.local_path.clone(), |row, path| {
                         row.child(
-                            toolbar_button("revision-reveal", &rush)
+                            toolbar_button("revision-reveal")
                                 .label("Show in Finder")
                                 .on_click(move |_, _, _| {
                                     let _ = links::reveal_source(&path);

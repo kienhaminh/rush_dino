@@ -1227,7 +1227,7 @@ impl FilePage {
     }
 
     /// What the text can be shown as, besides the editor, and Save for what was typed.
-    pub(super) fn document_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+    pub(super) fn document_actions(&self, cx: &mut Context<Self>) -> KindActions {
         let tools = self.page_actions(cx);
         let mut named = Vec::new();
         let partial = self.document.is_partial();
@@ -1240,7 +1240,7 @@ impl FilePage {
         {
             let reading = self.artifact.as_ref().is_some_and(|a| a.reading);
             named.push(
-                toolbar_button("artifact-edit", &rush)
+                toolbar_button("artifact-edit")
                     .label(if reading { "Edit" } else { "Reading View" })
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(panel) = &mut this.artifact {
@@ -1262,7 +1262,7 @@ impl FilePage {
                 (false, _) => "Reading View",
             };
             named.push(
-                toolbar_button("file-text-preview", &rush)
+                toolbar_button("file-text-preview")
                     .label(label)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.document.link_selection = None;
@@ -1274,7 +1274,7 @@ impl FilePage {
         }
         if self.document.dirty(cx) {
             named.push(
-                toolbar_button("file-text-save", &rush)
+                toolbar_button("file-text-save")
                     .label("Save")
                     .tooltip("Save  ⌘S")
                     .loading(self.document.is_saving())

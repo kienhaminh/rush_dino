@@ -129,7 +129,7 @@ impl FilePage {
         } else {
             title
         };
-        let KindActions { tools, named } = self.kind_actions(rush, cx);
+        let KindActions { tools, named } = self.kind_actions(cx);
         window_drag(h_flex().id("file-header"))
             .relative()
             .w_full()
@@ -148,14 +148,14 @@ impl FilePage {
             })
             .pr(crate::shell::HEADER_EDGE_INSET)
             .when(self.artifact.is_none(), |row| {
-                row.child(toolbar_group(
-                    [
-                        header_icon_button("file-back", KitIcon::ChevronLeft, "Back").on_click(
-                            cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
-                        ),
-                    ],
-                    &rush,
-                ))
+                row.child(toolbar_group([header_icon_button(
+                    "file-back",
+                    KitIcon::ChevronLeft,
+                    "Back",
+                )
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
+                )]))
             })
             .child(place)
             .children(
@@ -181,11 +181,9 @@ impl FilePage {
             })
             .child(div().flex_1())
             .children(self.faces(cx))
-            .when(!tools.is_empty(), |row| {
-                row.child(toolbar_group(tools, &rush))
-            })
+            .when(!tools.is_empty(), |row| row.child(toolbar_group(tools)))
             .children(named)
-            .child(toolbar_group(self.page_group(panel, cx), &rush))
+            .child(toolbar_group(self.page_group(panel, cx)))
             .into_any_element()
     }
 
@@ -249,12 +247,12 @@ impl FilePage {
         )
     }
 
-    fn kind_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+    fn kind_actions(&self, cx: &mut Context<Self>) -> KindActions {
         match self.kind {
-            FileKind::Video => self.video_actions(rush, cx),
-            FileKind::Song => self.song_actions(rush, cx),
+            FileKind::Video => self.video_actions(cx),
+            FileKind::Song => self.song_actions(cx),
             FileKind::Canvas | FileKind::Slides => self.canvas_actions(cx),
-            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(rush, cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(cx),
             FileKind::Office => self.office_actions(cx),
             _ => KindActions::default(),
         }

@@ -33,7 +33,7 @@ const SHEET_INSET: gpui::Pixels = px(8.0);
 
 /// The sidebar row under the page navigation: shown only while something waits.
 pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     let count = state.needs_you_count();
     if count == 0 {

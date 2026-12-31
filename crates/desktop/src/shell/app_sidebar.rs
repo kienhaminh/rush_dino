@@ -1,6 +1,4 @@
-//! The app sidebar: the one column on the window's frame, left of every page and on glass where
-//! the system has it (`crate::vibrancy`), so it draws with `RushTheme::on_frame`. Top to
-//! bottom: the header row (hide, search, new chat), the page navigation, the Bots roster
+//! The app sidebar: the one column on the window's frame, left of every page. Top to bottom: the header row (hide, search, new chat), the page navigation, the Bots roster
 //! (scrolls) and the footer (quota rings, the update button, Settings). While Settings shows,
 //! the column lists Settings' own pages instead (see [`crate::views::SettingsView`]).
 //!
@@ -169,7 +167,7 @@ fn render(
         return v_flex()
             .id("app-sidebar")
             .size_full()
-            .child(settings_header(window, cx.rush_theme()))
+            .child(settings_header(window))
             .child(nav)
             .into_any_element();
     }
@@ -182,7 +180,6 @@ fn render(
             app_state,
             chat_view,
             window,
-            cx.rush_theme(),
             app_state.read(cx).plugins.view_enabled("browser"),
         ))
         .child(navigation(app_state, cx))
@@ -203,7 +200,6 @@ fn header(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
     window: &Window,
-    rush: &crate::theme::RushTheme,
     browser: bool,
 ) -> AnyElement {
     let chat_view = chat_view.clone();
@@ -221,7 +217,7 @@ fn header(
         .gap(px(2.0))
         .items_center()
         .child(div().flex_1())
-        .child(crate::theme::toolbar_navigation(
+        .child(
             h_flex()
                 .items_center()
                 .gap(px(2.0))
@@ -246,14 +242,13 @@ fn header(
                             window.dispatch_action(Box::new(NewConversation), cx);
                         }),
                 ),
-            rush,
-        ))
+        )
         .into_any_element()
 }
 
 /// Settings' header row: drags the window, clears the traffic lights, and ends with Hide
 /// sidebar (search and new chat belong to the app's pages).
-fn settings_header(window: &Window, rush: &crate::theme::RushTheme) -> AnyElement {
+fn settings_header(window: &Window) -> AnyElement {
     window_drag(h_flex().id("app-sidebar-header"))
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
@@ -266,18 +261,17 @@ fn settings_header(window: &Window, rush: &crate::theme::RushTheme) -> AnyElemen
         .pr_2()
         .items_center()
         .child(div().flex_1())
-        .child(crate::theme::toolbar_navigation(
+        .child(
             h_flex()
                 .items_center()
                 .child(hide_sidebar_button("sidebar-hide")),
-            rush,
-        ))
+        )
         .into_any_element()
 }
 
 /// All pages keep their outline icon when selected. Home also carries the chat dot.
 fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     // Keep a directly opened document reachable when there is no folder browser.
     let direct = state
@@ -359,11 +353,7 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
-        .children(quota::quota_rings(
-            app_state,
-            cx.rush_theme().on_frame(),
-            cx,
-        ))
+        .children(quota::quota_rings(app_state, *cx.rush_theme(), cx))
         .child(div().flex_1())
         .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))
@@ -377,7 +367,7 @@ fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElemen
     if count == 0 {
         return None;
     }
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let app_state = app_state.clone();
     let tooltip = crate::views::settings::count_noun(
         count,
@@ -412,7 +402,7 @@ fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElemen
 }
 
 fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let app_state = app_state.clone();
     div()
         .id("sidebar-operator-avatar")
@@ -433,7 +423,7 @@ fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement 
 /// Settings: the 28px icon button with the server's status dot; the tooltip says how the
 /// server is doing. Chosen while the Settings page shows.
 fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = cx.rush_theme().on_frame();
+    let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     let selected = state.active_section == NavSection::Settings;
     let (dot, tooltip) = match &state.server_status {

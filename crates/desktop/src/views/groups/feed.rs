@@ -18,11 +18,9 @@ use crate::{
     state::AppState,
     theme::{
         ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
-        ghost_button, portrait_aura, section_heading,
+        ghost_button, section_heading,
     },
-    views::chat::avatar::{
-        STACK_OVERLAP_SHARE, bot_accent, render_bot_avatar, render_stacked_bot_avatar,
-    },
+    views::chat::avatar::{STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar},
     views::chat::message_row::{
         MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
         message_clock_time, operator_avatar, should_group_consecutive,
@@ -831,12 +829,7 @@ impl GroupFeed {
             .items_center()
             .justify_center()
             .gap_4()
-            .child(portrait_aura(
-                render_bot_avatar(agent, lead, PORTRAIT, cx),
-                px(PORTRAIT),
-                bot_accent(agent, lead, rush.is_dark).fill,
-                &rush,
-            ))
+            .child(render_bot_avatar(agent, lead, PORTRAIT, cx))
             .child(
                 v_flex()
                     .max_w(px(280.0))

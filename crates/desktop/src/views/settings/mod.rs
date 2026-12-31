@@ -1109,7 +1109,7 @@ impl SettingsView {
     /// The app sidebar's body while Settings shows: "Back to App", then the settings pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rush = cx.rush_theme().on_frame();
+        let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let active = state.active_settings_section;
         let waiting_computers = if devices::devices_visible(state) {

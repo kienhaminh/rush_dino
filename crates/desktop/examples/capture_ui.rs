@@ -13,8 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px,
-    size,
+    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
 };
 use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
@@ -42,7 +41,6 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
-use rushdino_desktop::vibrancy::{self, Backdrop};
 use rushdino_desktop::views::file_page::snapshot::{
     self as page_snapshot, Contents as FileContents,
 };
@@ -76,11 +74,6 @@ mod team;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
-
-/// Scenes captured on a plain frame too, as Windows, Linux, full screen and Reduce transparency
-/// draw it.
-const ON_OPAQUE: [&str; 1] = ["home"];
-const OPAQUE: &str = "_opaque";
 
 /// A click point in window coordinates, given the window's width and height, so
 /// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
@@ -1585,8 +1578,6 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
-        // The window as current macOS draws it: on glass (`glass` paints what stands in for it).
-        vibrancy::pretend(Backdrop::Glass, app);
         // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
         // macOS window on every OS (a Linux capture would add its own title bar).
         rushdino_desktop::shell::use_macos_chrome();
@@ -1627,17 +1618,8 @@ fn main() {
             if scene.small {
                 sizes.push((SMALL, "_small"));
             }
-            if ON_OPAQUE.contains(&scene.name) {
-                sizes.push((LARGE, OPAQUE));
-            }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
-                let backdrop = if suffix == OPAQUE {
-                    Backdrop::Opaque
-                } else {
-                    Backdrop::Glass
-                };
-                cx.update(|app| vibrancy::pretend(backdrop, app));
                 let effective = capture_scene(
                     &mut cx,
                     &app_state,
@@ -1846,12 +1828,7 @@ fn capture_scene(
     let window: AnyWindowHandle = cx
         .open_offscreen_window(size(px(width), px(height)), |window, app| {
             let shell = app.new(|cx| RootShell::new(app_state.clone(), window, cx));
-            let shown: AnyView = if vibrancy::current(app) == Backdrop::Glass {
-                app.new(|_| glass::OnGlass(shell.into())).into()
-            } else {
-                shell.into()
-            };
-            app.new(|cx| Root::new(shown, window, cx))
+            app.new(|cx| Root::new(shell, window, cx))
         })
         .expect("open offscreen RushDino window")
         .into();

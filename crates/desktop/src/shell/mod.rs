@@ -104,7 +104,7 @@ pub fn window_titlebar(
     let rush = *cx.rush_theme();
     Some(
         TitleBar::new()
-            .bg(rush.chrome_frame())
+            .bg(rush.chrome)
             .border_color(rush.hair)
             .child(
                 h_flex()
@@ -345,8 +345,7 @@ mod native_window {
     }
 }
 
-/// An icon button of a header row: bare in the app sidebar's, on a `theme::toolbar_group` in a
-/// page's. One that stands alone there is a `theme::glass_button`.
+/// An icon button of a header row, bare on the page or the sidebar until the pointer is on it.
 pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
@@ -365,7 +364,6 @@ pub fn header_icon_button(
 /// ends the page's header row and keeps that place while the panel slides in under it or away, so
 /// the press that hides the details can be taken back on the spot. Lay it over both, last.
 pub fn details_toggle(
-    app_state: &gpui::Entity<crate::state::AppState>,
     id: &'static str,
     shown: bool,
     act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
@@ -381,36 +379,15 @@ pub fn details_toggle(
         .top(HEADER_EDGE_INSET)
         .right(HEADER_EDGE_INSET)
         .child(
-            header_glass_button(
-                app_state,
-                id,
-                gpui_kit_assets::IconName::PanelRight,
-                label,
-                act,
-            )
-            .toggled(shown),
+            header_icon_button(id, gpui_kit_assets::IconName::PanelRight, label)
+                .toggled(shown)
+                .on_click(move |_, window, cx| act(window, cx)),
         )
-}
-
-/// The system's button is pressed above everything the page draws, also above the scrim of
-/// "Needs You", which any press beside the sheet closes.
-pub(crate) fn header_glass_button(
-    app_state: &gpui::Entity<crate::state::AppState>,
-    id: &'static str,
-    icon: gpui_kit_assets::IconName,
-    label: &'static str,
-    act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
-) -> crate::theme::GlassButton {
-    let app_state = app_state.clone();
-    crate::theme::glass_button(id, icon, label, move |window, cx| {
-        app_state.update(cx, |state, cx| state.close_needs_you(cx));
-        act(window, cx);
-    })
 }
 
 /// The same room above a header row's trailing control and beside it, so it follows the
 /// window's corner (`HEADER_EDGE_INSET * 2.0 + TOOLBAR_HEIGHT == WINDOW_HEADER_HEIGHT`).
-pub const HEADER_EDGE_INSET: gpui::Pixels = gpui::px(8.0);
+pub const HEADER_EDGE_INSET: gpui::Pixels = gpui::px(12.0);
 
 /// Right padding of a header row that [`details_toggle`] ends, with `share` of the panel on
 /// screen: the panel carries the button past the row's end, the row itself gives it room.

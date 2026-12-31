@@ -24,12 +24,12 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
 use crate::models::brain::{BrainTab, EscapeStep, escape_step};
-use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
+use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, segmented_labeled, side_panel_share,
-    toolbar_search_with, toolbar_title,
+    toolbar_search, toolbar_title,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -248,15 +248,13 @@ impl BrainView {
 
     /// The search field in the header row.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
-        let field = toolbar_search_with(&self.search, &rush, |input| {
-            input.suffix(
-                div()
-                    .font_family(MONO_FONT_FAMILY)
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child("/"),
-            )
-        });
+        let field = toolbar_search(&self.search, &rush).suffix(
+            div()
+                .font_family(MONO_FONT_FAMILY)
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
+                .child("/"),
+        );
         div().min_w_0().w(px(220.0)).child(field).into_any_element()
     }
 
@@ -290,16 +288,11 @@ impl BrainView {
         let search = if self.search_shown() {
             self.search_field(rush)
         } else {
-            header_glass_button(
-                &self.app_state,
-                "brain-search",
-                KitIcon::Search,
-                search_label(self.tab),
-                move |window, cx| {
+            header_icon_button("brain-search", KitIcon::Search, search_label(self.tab))
+                .on_click(move |_, window, cx| {
                     search_brain.update(cx, |this, cx| this.open_search(window, cx));
-                },
-            )
-            .into_any_element()
+                })
+                .into_any_element()
         };
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)

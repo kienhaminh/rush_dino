@@ -215,11 +215,7 @@ impl FilePage {
     }
 
     /// Undo, redo, subtitles and Export, in the page's header.
-    pub(in crate::views::file_page) fn video_actions(
-        &self,
-        rush: RushTheme,
-        cx: &mut Context<Self>,
-    ) -> KindActions {
+    pub(in crate::views::file_page) fn video_actions(&self, cx: &mut Context<Self>) -> KindActions {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
             return KindActions::default();
@@ -240,7 +236,7 @@ impl FilePage {
             && (v.player.holds() || v.player.direct() || v.frame_request.is_some())
         {
             named.push(
-                toolbar_button("video-build", &rush)
+                toolbar_button("video-build")
                     .label("Build Preview")
                     .on_click(cx.listener(|this, _, _, cx| this.render_movie(None, cx)))
                     .into_any_element(),
@@ -248,7 +244,7 @@ impl FilePage {
         }
         if !p.captions.is_empty() {
             named.push(
-                toolbar_button("video-srt", &rush)
+                toolbar_button("video-srt")
                     .label("Export SRT")
                     .on_click(
                         cx.listener(|this, _, _, cx| this.export_video(Output::Subtitles, cx)),
@@ -474,44 +470,33 @@ impl FilePage {
                                         .child(format!("/ {}", time(p.frames()))),
                                 ),
                         )
-                        .child(crate::theme::toolbar_group(
-                            [
-                                action_icon(
-                                    "video-back",
-                                    KitIcon::ChevronLeft,
-                                    "Previous frame  ←",
-                                )
+                        .child(crate::theme::toolbar_group([
+                            action_icon("video-back", KitIcon::ChevronLeft, "Previous frame  ←")
                                 .disabled(empty || at == 0)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.seek_video(at.saturating_sub(1), cx),
-                                )),
-                                ghost_button("video-play")
-                                    .icon(if playing {
-                                        KitIcon::Pause
-                                    } else {
-                                        KitIcon::Play
-                                    })
-                                    .w(px(40.))
-                                    .p_0()
-                                    .tooltip(play)
-                                    .accessibility_label(play)
-                                    .disabled(disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        window.focus(&this.focus, cx);
-                                        this.play_video(cx);
-                                    })),
-                                action_icon(
-                                    "video-forward",
-                                    KitIcon::ChevronRight,
-                                    "Next frame  →",
-                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.seek_video(at.saturating_sub(1), cx)
+                                })),
+                            ghost_button("video-play")
+                                .icon(if playing {
+                                    KitIcon::Pause
+                                } else {
+                                    KitIcon::Play
+                                })
+                                .w(px(40.))
+                                .p_0()
+                                .tooltip(play)
+                                .accessibility_label(play)
+                                .disabled(disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    this.play_video(cx);
+                                })),
+                            action_icon("video-forward", KitIcon::ChevronRight, "Next frame  →")
                                 .disabled(at + 1 >= p.frames())
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.seek_video(at + 1, cx)),
                                 ),
-                            ],
-                            &rush,
-                        ))
+                        ]))
                         .child(
                             h_flex()
                                 .flex_1()
@@ -519,27 +504,22 @@ impl FilePage {
                                 .items_center()
                                 .gap_2()
                                 .child(self.frame_menu(p, rush, cx))
-                                .child(crate::theme::toolbar_group(
-                                    [action_icon(
-                                        "video-theater",
-                                        KitIcon::Maximize,
-                                        if v.theater {
-                                            "Show side panels"
-                                        } else {
-                                            "Expand preview"
-                                        },
-                                    )
-                                    .disabled(empty)
-                                    .selected(v.theater)
-                                    .toggled(v.theater)
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.video.theater = !this.video.theater;
-                                            cx.notify();
-                                        },
-                                    ))],
-                                    &rush,
-                                )),
+                                .child(crate::theme::toolbar_group([action_icon(
+                                    "video-theater",
+                                    KitIcon::Maximize,
+                                    if v.theater {
+                                        "Show side panels"
+                                    } else {
+                                        "Expand preview"
+                                    },
+                                )
+                                .disabled(empty)
+                                .selected(v.theater)
+                                .toggled(v.theater)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.video.theater = !this.video.theater;
+                                    cx.notify();
+                                }))])),
                         ),
                 )
             })
@@ -595,7 +575,7 @@ impl FilePage {
     fn frame_menu(&self, p: &Project, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let (shape, fill) = (p.aspect.clone(), p.fill_frame);
         let page = cx.entity().downgrade();
-        toolbar_button("video-frame", &rush)
+        toolbar_button("video-frame")
             .child(menu_label(aspect_ratio(&shape), &rush))
             .accessibility_label(format!("Shape of the video, {}", aspect_ratio(&shape)))
             .dropdown_menu(move |menu: Menu, _, _| {
