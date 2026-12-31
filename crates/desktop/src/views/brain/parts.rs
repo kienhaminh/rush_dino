@@ -33,13 +33,17 @@ pub(super) const MARK: f32 = 20.0;
 /// Avatars a stack shows before it counts the rest.
 const STACK_MAX: usize = 6;
 
-/// What a list row says: the item's text, one quiet sentence under it, and at its end the tags
-/// and the time that set it apart.
+/// A list row on one line: the item's text, or a short name with the text beside it, and at its
+/// end the tags and the day that set it apart. The inspector has the rest.
+#[derive(Default)]
 pub(super) struct Row {
-    /// Who did it, where that leads (History).
+    /// Who did it, or whom it is for, where that leads.
     pub mark: Option<AnyElement>,
-    pub title: SharedString,
-    pub meta: SharedString,
+    /// A name in its own column, so the texts of a group start under each other.
+    name: Option<SharedString>,
+    text: SharedString,
+    /// The text wraps instead of ending in an ellipsis: the row has nowhere to open it.
+    pub wrap: bool,
     pub tags: Vec<AnyElement>,
     /// A short fact in figures or a few words, such as the day.
     pub side: Option<SharedString>,
@@ -47,24 +51,43 @@ pub(super) struct Row {
     pub error: Option<String>,
 }
 
+/// Room for a name: a bot's, a Space's or a skill's, or "Dreamer retired".
+const NAME_COLUMN: f32 = 128.0;
+
 impl Row {
-    pub fn new(title: impl Into<SharedString>, meta: impl Into<SharedString>) -> Self {
+    pub fn new(text: impl Into<SharedString>) -> Self {
         Self {
-            mark: None,
-            title: title.into(),
-            meta: meta.into(),
-            tags: Vec::new(),
-            side: None,
-            control: None,
-            error: None,
+            text: text.into(),
+            ..Self::default()
         }
     }
 
-    /// The row's content. The title takes two lines before it is cut; what stands at the end
-    /// is centred on the title's first line.
+    pub fn named(name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..Self::new(text)
+        }
+    }
+
     pub fn content(self, rush: RushTheme) -> gpui::Div {
         let line = theme::line_height(TYPE_BODY);
-        let ends = !self.tags.is_empty() || self.side.is_some() || self.control.is_some();
+        let alone = self.text.is_empty();
+        let text = div()
+            .min_w_0()
+            .type_size(TYPE_BODY)
+            .text_color(if self.name.is_some() {
+                rush.text_muted
+            } else {
+                rush.text
+            })
+            .map(|text| {
+                if self.wrap {
+                    text.line_clamp(4).text_ellipsis()
+                } else {
+                    text.truncate()
+                }
+            })
+            .child(self.text);
         h_flex()
             .w_full()
             .min_w_0()
@@ -79,45 +102,37 @@ impl Row {
                     .justify_center()
                     .child(mark)
             }))
+            .children(self.name.map(|name| {
+                div()
+                    .min_w_0()
+                    .when(!alone, |name| name.w(px(NAME_COLUMN)).flex_shrink_0())
+                    .truncate()
+                    .type_size(TYPE_BODY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child(name)
+            }))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.0))
-                    .child(
-                        div()
-                            .type_size(TYPE_BODY)
-                            .text_color(rush.text)
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(self.title),
-                    )
-                    .when(!self.meta.is_empty(), |column| {
-                        column.child(
-                            div()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(self.meta),
-                        )
-                    })
+                    .child(text)
                     .children(self.error.map(|error| trail_detail(error, rush.danger))),
             )
-            .when(ends, |row| {
-                row.child(
-                    h_flex()
-                        .h(line)
-                        .flex_shrink_0()
-                        .gap_2()
-                        .items_center()
-                        .children(self.tags)
-                        .children(
-                            self.side
-                                .map(|side| time(side).text_color(rush.text_subtle)),
-                        )
-                        .children(self.control),
-                )
-            })
+            .child(
+                h_flex()
+                    .h(line)
+                    .flex_shrink_0()
+                    .gap_2()
+                    .items_center()
+                    .children(self.tags)
+                    .children(
+                        self.side
+                            .map(|side| time(side).text_color(rush.text_subtle)),
+                    )
+                    .children(self.control),
+            )
     }
 }
 
@@ -189,6 +204,92 @@ pub(super) fn list_row(
     row_place(row)
 }
 
+/// A line of the overview that opens to rows of its own.
+pub(super) struct Fold {
+    /// What [`BrainView::toggle`] opens and closes.
+    pub key: String,
+    pub mark: AnyElement,
+    pub label: SharedString,
+    /// The first of its rows, read beside the label while it is closed.
+    pub preview: SharedString,
+    pub count: usize,
+    pub open: bool,
+    /// Open whatever the user chose, as while searching: it has no chevron and does not close.
+    pub fixed: bool,
+}
+
+/// `fold` as one line, its `rows` under its label while it is open.
+pub(super) fn fold(
+    fold: Fold,
+    rows: Vec<AnyElement>,
+    rush: RushTheme,
+    cx: &mut gpui::Context<BrainView>,
+) -> AnyElement {
+    let Fold {
+        key,
+        mark,
+        label,
+        preview,
+        count,
+        open,
+        fixed,
+    } = fold;
+    let id = format!("brain-fold-{key}");
+    let part = v_flex()
+        .w_full()
+        .pl(px(MARK) + px(12.0))
+        .pb_1()
+        .children(rows);
+    let mut content = Row::named(label, if open { "".into() } else { preview });
+    content.mark = Some(mark);
+    content.side = Some(count.to_string().into());
+    let row = if fixed {
+        plain_row(id.clone(), content.content(rush))
+    } else {
+        content.control = Some(
+            Icon::new(theme::disclosure_icon(open))
+                .size(theme::ICON_MD)
+                .flex_shrink_0()
+                .text_color(rush.icon)
+                .into_any_element(),
+        );
+        let row = row_frame(id.clone()).child(content.content(rush));
+        row_place(activatable(
+            theme::pick_row(row, false, &rush),
+            rush,
+            cx,
+            move |this, _, cx| this.toggle(&key, cx),
+        ))
+    };
+    v_flex()
+        .w_full()
+        .child(row)
+        .child(theme::reveal(format!("{id}-rows"), open, part))
+        .into_any_element()
+}
+
+/// The last line of a group cut short: "Show All 12".
+pub(super) fn more_row(
+    key: &'static str,
+    count: usize,
+    rush: RushTheme,
+    cx: &mut gpui::Context<BrainView>,
+) -> AnyElement {
+    let row = row_frame(format!("brain-more-{key}")).child(
+        div()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_muted)
+            .child(format!("Show All {count}")),
+    );
+    let row = activatable(
+        theme::pick_row(row, false, &rush),
+        rush,
+        cx,
+        move |this, _, cx| this.toggle(key, cx),
+    );
+    row_place(row)
+}
+
 /// A row with nothing to open, on the same lines as [`list_row`].
 pub(super) fn plain_row(id: impl Into<SharedString>, content: impl IntoElement) -> AnyElement {
     row_place(
@@ -200,7 +301,7 @@ pub(super) fn plain_row(id: impl Into<SharedString>, content: impl IntoElement) 
 }
 
 fn row_frame(id: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
-    div().id(id.into()).w_full().px(px(ROW_REACH - 1.0)).py_2()
+    div().id(id.into()).w_full().px(px(ROW_REACH - 1.0)).py_1()
 }
 
 fn row_place(row: impl IntoElement) -> AnyElement {
@@ -285,15 +386,7 @@ pub(super) fn loading(padding: gpui::Pixels, rush: RushTheme, cx: &App) -> AnyEl
         .map(|n: usize| {
             plain_row(
                 format!("brain-loading-{n}"),
-                theme::skeleton_row(
-                    "brain-skeleton",
-                    n,
-                    None,
-                    TYPE_BODY,
-                    Some(TYPE_MICRO),
-                    &rush,
-                    cx,
-                ),
+                theme::skeleton_row("brain-skeleton", n, None, TYPE_BODY, None, &rush, cx),
             )
         })
         .collect::<Vec<_>>();

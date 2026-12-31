@@ -686,36 +686,49 @@ fn scenes() -> Vec<Scene> {
             ),
         ),
         click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
-        // Brain: Memory list, inspector (docked and floating), the filter, conflicts, History with
-        // Undo, Skills, loading and error. The tabs sit in the header row; the Memory rows used
-        // below are a pin (137), Guidance (267), a bot's (448) and a project's memories with
-        // inline code (560) and with a long path (668).
+        // Brain: Memory in one look, its rows opened, the inspector (docked and floating),
+        // conflicts, History with Undo, Skills, loading and error. The tabs sit in the header row.
+        // Memory rows used below: an instruction (123), the rows for Builder (291), Dino (330) and
+        // a Space (369), and the notes that open under each, 38px apart.
         scene("brain", setup_brain, true),
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 137.0)
+                (472.0 + shift(w), 123.0)
             })
         },
+        click_scene("brain_open", setup_brain, |w, _| (472.0 + shift(w), 369.0)),
         Scene {
             small: true,
-            ..click_scene("brain_record_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 560.0)
-            })
+            ..steps_scene(
+                "brain_record_inspector",
+                setup_brain,
+                Some(|w, _| (472.0 + shift(w), 369.0)),
+                &[|w, _| (472.0 + shift(w), 405.0)],
+                None,
+            )
         },
-        click_scene("brain_guidance_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 267.0)
-        }),
-        click_scene("brain_bot_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 448.0)
-        }),
+        steps_scene(
+            "brain_guidance_inspector",
+            setup_brain,
+            Some(|w, _| (472.0 + shift(w), 330.0)),
+            &[|w, _| (472.0 + shift(w), 405.0)],
+            None,
+        ),
+        steps_scene(
+            "brain_note_inspector",
+            setup_brain,
+            Some(|w, _| (472.0 + shift(w), 291.0)),
+            &[|w, _| (472.0 + shift(w), 329.0)],
+            None,
+        ),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 560.0)),
-            &[],
+            Some(|w, _| (472.0 + shift(w), 369.0)),
+            &[|w, _| (472.0 + shift(w), 405.0)],
             Some("escape"),
         ),
         click_scene("brain_search_open", setup_brain, |w, _| (w - 38.0, 23.0)),
@@ -746,8 +759,8 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 560.0)),
-            &[],
+            Some(|w, _| (300.0 + shift(w), 369.0)),
+            &[|w, _| (300.0 + shift(w), 405.0)],
             None,
         ),
         // Every tab with the app sidebar hidden.
@@ -768,25 +781,19 @@ fn scenes() -> Vec<Scene> {
         // A long code span in the quote wraps inside the inspector, docked and floating.
         Scene {
             small: true,
-            ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 668.0)
-            })
+            ..steps_scene(
+                "brain_long_code_inspector",
+                setup_brain,
+                Some(|w, _| (472.0 + shift(w), 369.0)),
+                &[|w, _| (472.0 + shift(w), 480.0)],
+                None,
+            )
         },
-        click_scene("brain_filter_menu", setup_brain, |w, _| (w - 100.0, 23.0)),
-        steps_scene(
-            "brain_filtered",
-            setup_brain,
-            Some(|w, _| (w - 100.0, 23.0)),
-            &[],
-            Some("down down down down enter"),
-        ),
-        steps_scene(
-            "brain_no_match",
-            setup_brain,
-            Some(|w, _| (w - 100.0, 23.0)),
-            &[],
-            Some("up enter / z z z"),
-        ),
+        steps_scene("brain_no_match", setup_brain, None, &[], Some("/ z z z")),
+        scene("brain_many", setup_brain_many, true),
+        click_scene("brain_show_all", setup_brain_many, |w, _| {
+            (472.0 + shift(w), 316.0)
+        }),
         scene("brain_conflicts", setup_brain_conflicts, false),
         click_scene("brain_history", setup_brain, |w, _| {
             (history_tab_x(w), 23.0)
@@ -801,14 +808,14 @@ fn scenes() -> Vec<Scene> {
             "brain_skill_inspector",
             setup_brain,
             Some(|w, _| (skills_tab_x(w), 23.0)),
-            &[|w, _| (536.0 + shift(w), 137.0)],
+            &[|w, _| (536.0 + shift(w), 123.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
             Some(|w, _| (history_tab_x(w), 23.0)),
-            &[|w, _| (w - 50.0, 129.0)],
+            &[|w, _| (w - 50.0, 85.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -5701,7 +5708,40 @@ fn brain_fixture() -> BrainData {
         "2026-11-22T09:00:00Z",
     );
     builder_only.memory_scope = "bot:builder".to_owned();
+    // What bots write today: no evidence and no first day, only who wrote it.
+    let note = |id: &str, bot: &str, scope: &str, text: &str, updated: &str| DerivedRecord {
+        id: id.to_owned(),
+        kind: "lesson".to_owned(),
+        memory_scope: scope.to_owned(),
+        target: Some(format!("agent:{bot}")),
+        text: text.to_owned(),
+        status: "active".to_owned(),
+        version: 1,
+        updated_at: updated.to_owned(),
+        ..Default::default()
+    };
     let records = vec![
+        note(
+            "note-owner",
+            "main",
+            "bot:main",
+            "Mai owns the release checklist; ask before changing it.",
+            "2026-11-28T09:00:00Z",
+        ),
+        note(
+            "note-lang",
+            "main",
+            "general",
+            "Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ kỹ thuật và tên lệnh.",
+            "2026-11-29T09:00:00Z",
+        ),
+        note(
+            "note-build",
+            "builder",
+            "bot:builder",
+            "A warm desktop build takes about a minute; a cold one takes ten.",
+            "2026-11-26T09:00:00Z",
+        ),
         in_project(record(
             "rec-bun",
             "memory",
@@ -5901,6 +5941,33 @@ fn brain_fixture() -> BrainData {
 fn setup_brain(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = brain_fixture();
+}
+
+/// A full install: more instructions than show at once, one of them long and for one bot, and
+/// dozens of notes.
+fn setup_brain_many(state: &mut AppState) {
+    setup_brain(state);
+    if let BrainLoad::Ready(pins) = &mut state.brain.pins {
+        let first = pins[0].clone();
+        pins.extend((0..7).map(|n| PinnedInstruction {
+            id: format!("pin-many-{n}"),
+            text: format!("Viết báo cáo số {n} thật ngắn, nêu kết quả trước rồi mới đến cách làm."),
+            ..first.clone()
+        }));
+        pins[1].scope_owner = "builder".to_owned();
+        pins[1].text = "Khi sửa giao diện, luôn chụp ảnh trước và sau ở cả nền sáng lẫn nền tối, \
+            rồi gửi kèm trong pull request để Nguyễn Hoàng Phương Uyên xem trước khi merge."
+            .to_owned();
+    }
+    if let BrainLoad::Ready(records) = &mut state.brain.records {
+        let first = records[0].clone();
+        records.extend((0..40).map(|n| DerivedRecord {
+            id: format!("note-many-{n}"),
+            memory_scope:
+                ["general", "bot:reviewer", "bot:architect", "bot:build-lead"][n % 4].to_owned(),
+            ..first.clone()
+        }));
+    }
 }
 
 /// Two notes that disagree wait for a choice, one of them refused by the server; a staged note

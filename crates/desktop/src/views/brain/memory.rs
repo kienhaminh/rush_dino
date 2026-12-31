@@ -1,5 +1,5 @@
-//! The Memory and History tabs: records and pins grouped by scope, the changelog by day with
-//! Undo, the filter both share, and the item inspector.
+//! The Memory and History tabs: Memory in one look (instructions, then notes folded under whom
+//! they are for), the changelog with Undo, and the item inspector.
 
 use gpui::{
     Anchor, AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement as _,
@@ -9,14 +9,12 @@ use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::brain::{
-    ACTORS, BrainChange, BrainData, BrainLoad, BrainTab, EntryKind, KindFilter, MemoryEntry,
-    MemoryFilter, NearCollision, StatusFilter, UNDO_REASONS, UndoState, actor_label, can_undo,
-    change_kind_label, change_phrase, change_was, entry_history, entry_origin, filter_changes,
-    filter_entries, format_clock, format_day, format_when, group_by_day, group_by_scope,
-    memory_entries, plain_text, plural, recent_change, record_scope_key, record_state,
-    scope_audience, scope_counts, sentence_case, target_bot,
+    BrainChange, BrainData, BrainLoad, BrainTab, EntryStatus, MemoryEntry, NearCollision,
+    UNDO_REASONS, UndoState, action_label, actor_label, can_undo, change_phrase, change_was,
+    entry_history, filter_changes, format_day, format_when, memory_entries, overview, plain_text,
+    record_scope_key, record_state, scope_audience, sentence_case, target_bot,
 };
-use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, action_icon,
     ghost_button, tag,
@@ -38,15 +36,11 @@ pub(super) fn render(
 ) -> AnyElement {
     let padding = crate::theme::page_content_padding(window);
     let now = chrono::Local::now();
-    let mut filter = view.filter.clone();
-    filter.query = view.query.clone();
-
-    let filter_button = filter_menu(view, data, context, rush, cx);
-    let top_row = view.top_row(Some(filter_button), rush, window, cx);
+    let top_row = view.top_row(rush, window, cx);
     let body = if view.tab == BrainTab::History {
-        render_history(view, data, context, &filter, &now, rush, padding, cx)
+        render_history(view, data, context, &now, rush, padding, cx)
     } else {
-        render_list(view, data, context, &filter, &now, rush, padding, cx)
+        render_overview(view, data, context, &now, rush, padding, cx)
     };
     let main = v_flex()
         .flex_1()
@@ -64,156 +58,7 @@ pub(super) fn render(
     parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
-/// The one filter of Memory and History: scope, kind, who learned it and status. Its button
-/// names what it narrows the tab to, so nothing is hidden without a word.
-fn filter_menu(
-    view: &BrainView,
-    data: &BrainData,
-    context: &BrainContext,
-    rush: RushTheme,
-    cx: &mut Context<BrainView>,
-) -> AnyElement {
-    let filter = view.filter.clone();
-    let memory = view.tab == BrainTab::Memory;
-    let parts = filter.parts(view.tab, &context.names);
-    let narrowed = !parts.is_empty();
-    let label = if narrowed {
-        parts.join(", ")
-    } else {
-        "Filter".to_owned()
-    };
-    let present: Vec<&'static str> = ACTORS
-        .into_iter()
-        .filter(|actor| data.changes_or_empty().iter().any(|c| c.actor == *actor))
-        .collect();
-    // History has no scope or status, so those stand only on Memory.
-    let scopes = data.records.ready().filter(|_| memory).map(|records| {
-        let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
-        let entries = memory_entries(records, pins, &[]);
-        scope_counts(&entries, filter.status, &context.names)
-    });
-    let brain = cx.entity();
-    crate::theme::toolbar_button("brain-filter", &rush)
-        .child(
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_color(rush.text)
-                .child(
-                    Icon::new(KitIcon::ListFilter)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(if narrowed {
-                            rush.accent_text
-                        } else {
-                            rush.icon
-                        }),
-                )
-                .child(div().max_w(px(FILTER_LABEL_MAX)).truncate().child(label))
-                .child(crate::theme::choice_mark(&rush)),
-        )
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            // One line that puts `change` into the filter, ticked while it is in force.
-            let choice = |label: String, checked: bool, change: Box<dyn Fn(&mut MemoryFilter)>| {
-                let brain = brain.clone();
-                MenuItem::new(label)
-                    .checked(checked)
-                    .on_click(move |_, _, cx| {
-                        brain.update(cx, |view, cx| {
-                            change(&mut view.filter);
-                            cx.notify();
-                        });
-                    })
-            };
-            let mut menu = menu.min_w(px(200.0));
-            if let Some(scopes) = &scopes {
-                let lines = scopes.iter().map(|scope| {
-                    let key = scope.key.clone();
-                    choice(
-                        format!("{} ({})", scope.label, scope.count),
-                        scope.key == filter.scope,
-                        Box::new(move |filter| filter.scope = key.clone()),
-                    )
-                });
-                menu = menu
-                    .submenu("Scope", Menu::default().min_w(px(200.0)).items(lines))
-                    .separator();
-            }
-            menu = menu
-                .label("Kind")
-                .items(KindFilter::ALL.into_iter().map(|kind| {
-                    choice(
-                        kind.label().to_owned(),
-                        filter.kind == kind,
-                        Box::new(move |filter| filter.kind = kind),
-                    )
-                }));
-            menu = menu.separator().label("Learned By").item(choice(
-                "Anyone".to_owned(),
-                filter.actor.is_none(),
-                Box::new(|filter| filter.actor = None),
-            ));
-            menu = menu.items(present.iter().map(|&actor| {
-                choice(
-                    actor_label(actor),
-                    filter.actor.as_deref() == Some(actor),
-                    Box::new(move |filter| filter.actor = Some(actor.to_owned())),
-                )
-            }));
-            if memory {
-                menu = menu.separator().label("Status").items(
-                    [StatusFilter::InUse, StatusFilter::Retired]
-                        .into_iter()
-                        .map(|status| {
-                            choice(
-                                status.label().to_owned(),
-                                filter.status == status,
-                                Box::new(move |filter| filter.status = status),
-                            )
-                        }),
-                );
-            }
-            if narrowed {
-                menu = menu.separator().item(choice(
-                    "Clear Filter".to_owned(),
-                    false,
-                    Box::new(|filter| *filter = MemoryFilter::default()),
-                ));
-            }
-            menu
-        })
-        .into_any_element()
-}
-
-/// The filter button's label before it ends in an ellipsis.
-const FILTER_LABEL_MAX: f32 = 160.0;
-
-/// What a tab says when the search or the filter leaves nothing, with the way back.
-fn nothing_matches(
-    view: &BrainView,
-    context: &BrainContext,
-    rush: RushTheme,
-    padding: gpui::Pixels,
-    cx: &mut Context<BrainView>,
-) -> AnyElement {
-    let narrowed = !view.filter.parts(view.tab, &context.names).is_empty();
-    let clear = narrowed.then(|| {
-        crate::theme::secondary_button("brain-clear-filter")
-            .label("Clear Filter")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.filter = MemoryFilter::default();
-                cx.notify();
-            }))
-            .into_any_element()
-    });
-    let detail = match (narrowed, view.query.trim().is_empty()) {
-        (true, true) => "The filter leaves nothing to show.",
-        (true, false) => "Try another search, or clear the filter.",
-        _ => "Try another search.",
-    };
-    parts::notice("Nothing matches", detail, clear, rush, padding)
-}
-
-/// What heads a scope's group: its bot's face, a folder for a Space, bubbles for a chat, people
+/// What heads a scope's row: its bot's face, a folder for a Space, bubbles for a chat, people
 /// for what the whole team shares.
 fn scope_mark(key: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App) -> AnyElement {
     match key.split_once(':') {
@@ -229,12 +74,19 @@ fn scope_mark(key: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_list(
+/// Instructions shown before the rest wait behind Show All.
+const INSTRUCTIONS_SHOWN: usize = 5;
+/// The key [`BrainView::open`] keeps the unused entries under; no scope is called this.
+const RETIRED: &str = "retired";
+/// The key for every instruction shown.
+const INSTRUCTIONS: &str = "instructions";
+
+/// All of Memory in one look: the user's instructions a line each, then a line for everyone the
+/// bots keep notes for, which opens to the notes.
+fn render_overview(
     view: &BrainView,
     data: &BrainData,
     context: &BrainContext,
-    filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     padding: gpui::Pixels,
@@ -255,27 +107,26 @@ fn render_list(
         _ => return parts::loading(padding, rush, cx),
     };
     let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
-    let changes = data.changes_or_empty();
-    let entries = memory_entries(records, pins, changes);
-    let shown = filter_entries(&entries, filter);
+    let entries = memory_entries(records, pins);
+    let searching = !view.query.trim().is_empty();
+    let shown = overview(&entries, &view.query, &context.names);
 
-    let mut notes = Vec::new();
+    let mut sections = Vec::new();
     if let Some(error) = data.pins.error() {
-        notes.push(parts::inline_note(
-            format!("Couldn't load pinned instructions: {error}"),
+        sections.push(parts::inline_note(
+            format!("Couldn't load your instructions: {error}"),
             rush,
         ));
     }
     if let Some(error) = data.changes.error() {
-        notes.push(parts::inline_note(
+        sections.push(parts::inline_note(
             format!("Couldn't load the changelog: {error}"),
             rush,
         ));
     }
-
     let collisions = data.collisions.ready().map_or(&[][..], Vec::as_slice);
-    let collision_section = render_collisions_section(view, collisions, data, rush, cx);
-    if shown.is_empty() && collision_section.is_none() && notes.is_empty() {
+    sections.extend(render_collisions_section(view, collisions, data, rush, cx));
+    if shown.is_empty() && sections.is_empty() {
         return if entries.is_empty() {
             parts::notice(
                 "Nothing learned yet",
@@ -285,33 +136,112 @@ fn render_list(
                 padding,
             )
         } else {
-            nothing_matches(view, context, rush, padding, cx)
+            nothing_matches(rush, padding)
         };
     }
-    let selected = match &view.selected {
-        Some(Selected::Entry(id)) => Some(id.as_str()),
-        _ => None,
-    };
-    let mut sections = notes;
-    sections.extend(collision_section);
-    for (key, items) in group_by_scope(shown, &context.names) {
-        let count = items.len();
-        let rows = items
-            .into_iter()
+
+    if !shown.instructions.is_empty() {
+        let count = shown.instructions.len();
+        let all = searching || view.open.contains(INSTRUCTIONS) || count <= INSTRUCTIONS_SHOWN;
+        let visible = if all { count } else { INSTRUCTIONS_SHOWN };
+        let mut rows: Vec<AnyElement> = shown.instructions[..visible]
+            .iter()
             .map(|entry| {
-                let is_selected = selected == Some(entry.id.as_str());
-                memory_row(entry, changes, is_selected, now, rush, cx)
+                // Most reach the whole team; only one that does not says whom it is for.
+                let side = (entry.scope != "general").then(|| context.names.label(&entry.scope));
+                entry_row(view, entry, side, rush, cx)
             })
             .collect();
+        if !all {
+            rows.push(parts::more_row(INSTRUCTIONS, count, rush, cx));
+        }
         sections.push(parts::group(
-            Some(scope_mark(&key, context, rush, cx)),
-            context.names.label(&key),
+            None,
+            "Your Instructions",
+            Some(count),
+            rows,
+            rush,
+        ));
+    }
+
+    let count = shown.notes.iter().map(|(_, notes)| notes.len()).sum();
+    let mut rows = Vec::new();
+    for (key, notes) in shown.notes {
+        let mark = scope_mark(&key, context, rush, cx);
+        let label = context.names.label(&key);
+        rows.push(notes_row(view, key, mark, label, &notes, now, rush, cx));
+    }
+    if !shown.retired.is_empty() {
+        let mark = parts::group_icon(KitIcon::Archive, rush);
+        rows.push(notes_row(
+            view,
+            RETIRED.to_owned(),
+            mark,
+            "No Longer Used".to_owned(),
+            &shown.retired,
+            now,
+            rush,
+            cx,
+        ));
+    }
+    if !rows.is_empty() {
+        sections.push(parts::group(
+            None,
+            "What Bots Remember",
             Some(count),
             rows,
             rush,
         ));
     }
     parts::page("brain-memory-scroll", sections, padding)
+}
+
+/// What a tab says when the search leaves nothing.
+fn nothing_matches(rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
+    parts::notice(
+        "Nothing matches",
+        "Try another search.",
+        None,
+        rush,
+        padding,
+    )
+}
+
+/// One owner of notes: closed it shows the latest note beside the name, open it lists them all.
+/// A search opens every one it found something in.
+#[allow(clippy::too_many_arguments)]
+fn notes_row(
+    view: &BrainView,
+    key: String,
+    mark: AnyElement,
+    label: String,
+    notes: &[&MemoryEntry],
+    now: &chrono::DateTime<chrono::Local>,
+    rush: RushTheme,
+    cx: &mut Context<BrainView>,
+) -> AnyElement {
+    let searching = !view.query.trim().is_empty();
+    let rows = notes
+        .iter()
+        .map(|entry| {
+            let day = format_day(&entry.updated_at, now);
+            entry_row(view, entry, Some(day), rush, cx)
+        })
+        .collect();
+    let summary = parts::Fold {
+        open: searching || view.open.contains(&key),
+        fixed: searching,
+        key,
+        mark,
+        label: label.into(),
+        preview: notes
+            .first()
+            .map(|entry| plain_text(&entry.text))
+            .unwrap_or_default()
+            .into(),
+        count: notes.len(),
+    };
+    parts::fold(summary, rows, rush, cx)
 }
 
 /// Quiet review section shown at the top of Brain › Memory only when unresolved near collisions
@@ -441,36 +371,25 @@ fn render_collisions_section(
     ))
 }
 
-/// A Memory row: the text, where it came from, what sets it apart from a plain memory, and when
-/// it last changed.
-fn memory_row(
+/// One instruction or note on one line; the inspector has the rest.
+fn entry_row(
+    view: &BrainView,
     entry: &MemoryEntry,
-    changes: &[BrainChange],
-    selected: bool,
-    now: &chrono::DateTime<chrono::Local>,
+    side: Option<String>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let mut row = parts::Row::new(plain_text(&entry.text), entry_origin(entry));
-    if entry.kind != EntryKind::Memory {
-        row.tags
-            .push(tag(entry.kind.label(), TagTone::Neutral, &rush).into_any_element());
-    }
+    let mut row = parts::Row::new(plain_text(&entry.text));
     if entry.staged {
         row.tags
             .push(tag("Staged", TagTone::Attention, &rush).into_any_element());
     }
-    row.side = Some(
-        recent_change(&entry.id, changes, now)
-            .map_or_else(
-                || format_day(&entry.updated_at, now),
-                |recent| format!("{} {}", recent.action, recent.time),
-            )
-            .into(),
-    );
+    row.side = side.map(Into::into);
+    let item = Selected::Entry(entry.id.clone());
+    let selected = view.selected.as_ref() == Some(&item);
     parts::list_row(
         format!("brain-entry-{}", entry.id),
-        Selected::Entry(entry.id.clone()),
+        item,
         selected,
         row,
         rush,
@@ -478,12 +397,10 @@ fn memory_row(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_history(
     view: &BrainView,
     data: &BrainData,
     context: &BrainContext,
-    filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     padding: gpui::Pixels,
@@ -503,7 +420,7 @@ fn render_history(
         }
         _ => return parts::loading(padding, rush, cx),
     };
-    let shown = filter_changes(changes, filter.kind, filter.actor.as_deref(), &filter.query);
+    let shown = filter_changes(changes, &view.query);
     if shown.is_empty() {
         return if changes.is_empty() {
             parts::notice(
@@ -514,20 +431,15 @@ fn render_history(
                 padding,
             )
         } else {
-            nothing_matches(view, context, rush, padding, cx)
+            nothing_matches(rush, padding)
         };
     }
-    let days = group_by_day(shown, now)
+    let rows: Vec<AnyElement> = shown
         .into_iter()
-        .map(|(day, items)| {
-            let rows = items
-                .into_iter()
-                .map(|change| history_row(view, data, context, change, now, rush, cx))
-                .collect();
-            parts::group(None, day, None, rows, rush)
-        })
+        .map(|change| history_row(view, data, context, change, now, rush, cx))
         .collect();
-    parts::page("brain-history-scroll", days, padding)
+    let sheet = crate::theme::grouped_rows(rows, &rush).into_any_element();
+    parts::page("brain-history-scroll", vec![sheet], padding)
 }
 
 /// The undo state of a change: Undone, Undoing…, the Undo menu, or nothing.
@@ -568,7 +480,7 @@ fn undo_error(data: &BrainData, change: &BrainChange) -> Option<String> {
     }
 }
 
-/// One changelog entry in History: who did it, the text, what was done to it, when, and Undo.
+/// One changelog entry in History on one line: who did what, the text, when, and Undo.
 /// It opens its item while that item still exists.
 fn history_row(
     view: &BrainView,
@@ -599,22 +511,19 @@ fn history_row(
         .or(change.previous_text.as_deref())
         .map(plain_text)
         .unwrap_or_default();
-    let mut row = parts::Row::new(
-        text,
-        format!("{} {}", actor_label(&change.actor), change_phrase(change)),
+    let did = format!(
+        "{} {}",
+        actor_label(&change.actor),
+        action_label(&change.action).to_lowercase()
     );
+    let mut row = parts::Row::named(did, text);
+    row.wrap = !exists;
     row.mark = Some(actor_icon(&change.actor, context, rush, cx));
-    if change.kind != "memory" {
-        row.tags.push(
-            tag(
-                change_kind_label(&change.kind).to_owned(),
-                TagTone::Neutral,
-                &rush,
-            )
-            .into_any_element(),
-        );
+    if change.kind == "pin" {
+        row.tags
+            .push(tag("Instruction", TagTone::Neutral, &rush).into_any_element());
     }
-    row.side = Some(format_clock(&change.at, now).into());
+    row.side = Some(format_when(&change.at, now).into());
     row.error = undo_error(data, change);
     // Every row keeps the column, so the times stand under each other.
     row.control = Some(
@@ -772,16 +681,17 @@ fn render_inspector(
     let (title, body): (&str, Vec<AnyElement>) = if let Some(record) = record {
         let scope = record_scope_key(record);
         let target = record.target.as_deref().filter(|t| !t.is_empty());
+        let note = record.kind == "lesson";
         let mut facts = Vec::new();
-        match target.and_then(target_bot) {
+        // A note names the bot that took it as its target; its scope says whom it reaches.
+        match target.and_then(target_bot).filter(|_| !note) {
             // A targeted Guidance item reaches its target, whatever its scope.
             Some(bot) => {
-                facts.push(parts::kv_row("Scope", names.label(scope), rush));
                 facts.push(parts::kv_row(
-                    "Target",
+                    "Scope",
                     reach_value(
                         std::slice::from_ref(&bot),
-                        names.bot(&bot),
+                        format!("{} only", names.bot(&bot)),
                         context,
                         face,
                         rush,
@@ -797,29 +707,30 @@ fn render_inspector(
                     reach_value(&audience.bots, audience.label, context, face, rush, cx),
                     rush,
                 ));
-                if let Some(target) = target {
-                    facts.push(parts::kv_row("Target", actor_label(target), rush));
+                match target.and_then(target_bot) {
+                    Some(bot) if note => {
+                        facts.push(parts::kv_row("Noted by", names.bot(&bot), rush));
+                    }
+                    _ => facts.extend(
+                        target.map(|target| parts::kv_row("Target", actor_label(target), rush)),
+                    ),
                 }
             }
         }
 
         if record.status == "staged" {
             facts.push(parts::kv_row("Status", "Staged until the bot sleeps", rush));
-        } else if record_state(&record.status) == Some(StatusFilter::Retired) {
-            facts.push(parts::kv_row("Status", StatusFilter::Retired.label(), rush));
+        } else if record_state(&record.status) == Some(EntryStatus::Retired) {
+            facts.push(parts::kv_row("Status", EntryStatus::Retired.label(), rush));
         }
-        if !record.evidence.is_empty() {
+        // The server sends no first day for a bot's note.
+        if !record.created_at.is_empty() {
             facts.push(parts::kv_row(
-                "Evidence",
-                plural(record.evidence.len(), "observation", "observations"),
+                "Learned",
+                format_day(&record.created_at, now),
                 rush,
             ));
         }
-        facts.push(parts::kv_row(
-            "Learned",
-            format_day(&record.created_at, now),
-            rush,
-        ));
         facts.push(parts::kv_row(
             "Updated",
             format_day(&record.updated_at, now),
@@ -834,12 +745,7 @@ fn render_inspector(
         if !steps.is_empty() {
             body.push(parts::section("History", parts::trail(steps, rush), rush));
         }
-        let kind = if record.kind == "guidance" {
-            EntryKind::Guidance
-        } else {
-            EntryKind::Memory
-        };
-        (kind.label(), body)
+        ("Memory", body)
     } else {
         let pin = pin?;
         let status = if pin.superseded_by.is_some() {
@@ -881,7 +787,7 @@ fn render_inspector(
             parts::facts("Details", facts, rush),
             parts::section("History", parts::trail(steps, rush), rush),
         ];
-        (EntryKind::Pinned.label(), body)
+        ("Instruction", body)
     };
 
     let shadow = cx.rush_theme().shadow_float();

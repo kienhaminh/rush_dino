@@ -89,10 +89,10 @@ fn decodes_server_payloads_leniently() {
 
 #[test]
 fn record_states_follow_the_server_status() {
-    assert_eq!(record_state("active"), Some(StatusFilter::InUse));
-    assert_eq!(record_state("waiting"), Some(StatusFilter::InUse));
-    assert_eq!(record_state("retired"), Some(StatusFilter::Retired));
-    assert_eq!(record_state("superseded"), Some(StatusFilter::Retired));
+    assert_eq!(record_state("active"), Some(EntryStatus::InUse));
+    assert_eq!(record_state("waiting"), Some(EntryStatus::InUse));
+    assert_eq!(record_state("retired"), Some(EntryStatus::Retired));
+    assert_eq!(record_state("superseded"), Some(EntryStatus::Retired));
     assert_eq!(record_state("dropped"), None);
     assert_eq!(record_state("proposed"), None);
 }
@@ -114,139 +114,83 @@ fn entries_join_records_and_pins_and_hide_dropped_records() {
         pin("p1", "Ask before pushing", None),
         pin("p0", "Old", Some("p1")),
     ];
-    let changes = vec![change(
-        "c1",
-        "main",
-        "added",
-        Some("r1"),
-        "2026-11-12T09:00:00Z",
-    )];
-    let entries = memory_entries(&records, &pins, &changes);
+    let entries = memory_entries(&records, &pins);
     let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["r1", "r2", "p1", "p0"]);
-    assert_eq!(entries[0].actor, "main");
-    assert_eq!(entries[1].kind, EntryKind::Guidance);
-    assert_eq!(entries[1].status, StatusFilter::Retired);
-    assert_eq!(entries[2].kind, EntryKind::Pinned);
-    assert_eq!(entries[3].status, StatusFilter::Retired);
+    assert_eq!(entries[1].status, EntryStatus::Retired);
+    assert!(!entries[1].pinned && entries[2].pinned);
+    assert_eq!(entries[3].status, EntryStatus::Retired);
     assert_eq!(entries[2].scope, "general");
 }
 
+// Failure cases: an instruction is listed among the bots' notes, a retired item looks in use, a
+// note stands under the wrong owner, or the older of two notes leads.
 #[test]
-fn filter_by_kind_status_actor_scope_and_query() {
-    let mut project = record(
-        "r4",
-        "memory",
-        "active",
-        "Tests run with bun",
-        "2026-11-15T09:00:00Z",
-    );
-    project.scope = "space:rushdino".to_owned();
-    let records = vec![
-        record(
-            "r1",
-            "memory",
-            "active",
-            "Uses bun not npm",
-            "2026-11-13T09:00:00Z",
-        ),
-        record(
-            "r2",
-            "guidance",
-            "active",
-            "Ask first",
-            "2026-11-14T09:00:00Z",
-        ),
-        project,
-    ];
-    let pins = vec![pin("p1", "Ask before pushing", None)];
-    let changes = vec![change(
-        "c1",
-        "main",
-        "added",
-        Some("r2"),
-        "2026-11-12T09:00:00Z",
-    )];
-    let entries = memory_entries(&records, &pins, &changes);
-
-    let ids = |filter: &MemoryFilter| -> Vec<String> {
-        filter_entries(&entries, filter)
-            .into_iter()
-            .map(|e| e.id.clone())
-            .collect()
+fn the_overview_sorts_every_entry_into_one_part() {
+    let scoped = |id: &str, scope: &str, text: &str, at: &str| {
+        let mut r = record(id, "lesson", "active", text, at);
+        r.memory_scope = scope.to_owned();
+        r
     };
-    let all = MemoryFilter::default();
-    assert_eq!(
-        ids(&all),
-        ["p1", "r4", "r2", "r1"],
-        "newest first by default"
-    );
-    assert_eq!(
-        ids(&MemoryFilter {
-            kind: KindFilter::Pinned,
-            ..all.clone()
-        }),
-        ["p1"]
-    );
-    assert_eq!(
-        ids(&MemoryFilter {
-            actor: Some("main".to_owned()),
-            ..all.clone()
-        }),
-        ["r2"]
-    );
-    assert_eq!(
-        ids(&MemoryFilter {
-            scope: Some("space:rushdino".to_owned()),
-            ..all.clone()
-        }),
-        ["r4"]
-    );
-    assert_eq!(
-        ids(&MemoryFilter {
-            query: "  BUN tests ".to_owned(),
-            ..all.clone()
-        }),
-        ["r4"]
-    );
-    assert!(
-        ids(&MemoryFilter {
-            status: StatusFilter::Retired,
-            ..all
-        })
-        .is_empty()
-    );
-}
-
-#[test]
-fn scopes_count_shown_entries_general_first() {
-    let mut project = record("r4", "memory", "active", "x", "2026-11-15T09:00:00Z");
-    project.scope = "space:rushdino".to_owned();
     let records = vec![
-        record("r1", "memory", "active", "a", "2026-11-13T09:00:00Z"),
-        record("r2", "memory", "retired", "b", "2026-11-13T09:00:00Z"),
-        project,
+        scoped("old", "space:p", "Uses bun not npm", "2026-11-13T09:00:00Z"),
+        scoped(
+            "new",
+            "space:p",
+            "Tests run with bun",
+            "2026-11-15T09:00:00Z",
+        ),
+        scoped("team", "general", "Short answers", "2026-11-14T09:00:00Z"),
+        record(
+            "gone",
+            "memory",
+            "retired",
+            "Uses npm",
+            "2026-11-12T09:00:00Z",
+        ),
     ];
-    let entries = memory_entries(&records, &[pin("p1", "c", None)], &[]);
-    let scopes = scope_counts(&entries, StatusFilter::InUse, &ScopeNames::default());
-    let shown: Vec<(Option<&str>, &str, usize)> = scopes
+    let pins = vec![
+        pin("p1", "Ask before pushing", None),
+        pin("p0", "Old words", Some("p1")),
+    ];
+    let entries = memory_entries(&records, &pins);
+    let ids =
+        |items: &[&MemoryEntry]| -> Vec<String> { items.iter().map(|e| e.id.clone()).collect() };
+    let names = ScopeNames::default();
+    let all = overview(&entries, "", &names);
+    assert_eq!(ids(&all.instructions), ["p1"]);
+    let notes: Vec<_> = all
+        .notes
         .iter()
-        .map(|s| (s.key.as_deref(), s.label.as_str(), s.count))
+        .map(|(key, notes)| (key.as_str(), ids(notes)))
         .collect();
     assert_eq!(
-        shown,
+        notes,
         [
-            (None, "All", 3),
-            (Some("general"), "General", 2),
-            (Some("space:rushdino"), "rushdino", 1)
+            ("general", vec!["team".to_owned()]),
+            ("space:p", vec!["new".to_owned(), "old".to_owned()]),
         ]
     );
-    let groups = group_by_scope(
-        filter_entries(&entries, &MemoryFilter::default()),
-        &ScopeNames::default(),
-    );
-    let keys: Vec<&str> = groups.iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(keys, ["general", "space:rushdino"]);
+    let mut retired = ids(&all.retired);
+    retired.sort();
+    assert_eq!(retired, ["gone", "p0"]);
+
+    let found = overview(&entries, "  BUN tests ", &names);
+    assert!(found.instructions.is_empty() && found.retired.is_empty());
+    assert_eq!(ids(&found.notes[0].1), ["new"]);
+    assert!(overview(&entries, "zzz", &names).is_empty());
+}
+
+// Failure case: advice meant for one bot is listed as if the whole team had it.
+#[test]
+fn guidance_stands_under_the_bot_it_names() {
+    let mut targeted = record("g", "guidance", "active", "x", "2026-11-14T09:00:00Z");
+    targeted.target = Some("agent:ankylo".to_owned());
+    let mut note = targeted.clone();
+    note.kind = "lesson".to_owned();
+    let entries = memory_entries(&[targeted, note], &[]);
+    assert_eq!(entries[0].scope, "bot:ankylo");
+    assert_eq!(entries[1].scope, "general", "a note's target only took it");
 }
 
 // Failure cases: a project or bot shows its raw id although its name is known, an unknown
@@ -271,19 +215,14 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
     assert_eq!(names.label("space:p-1"), "Zebra app");
     assert_eq!(names.label("bot:ankylo"), "Ankylo");
     assert_eq!(names.label("space:p-gone"), "p-gone");
-    assert_eq!(names.label("global"), "General");
-    let entries = memory_entries(&records, &[], &[]);
-    let labels: Vec<String> = scope_counts(&entries, StatusFilter::InUse, &names)
+    assert_eq!(names.label("global"), "Whole Team");
+    let entries = memory_entries(&records, &[]);
+    let groups: Vec<String> = overview(&entries, "", &names)
+        .notes
         .into_iter()
-        .map(|s| s.label)
+        .map(|(key, _)| names.label(&key))
         .collect();
-    assert_eq!(labels, ["All", "General", "Ankylo", "p-gone", "Zebra app"]);
-    let groups: Vec<String> =
-        group_by_scope(filter_entries(&entries, &MemoryFilter::default()), &names)
-            .into_iter()
-            .map(|(key, _)| names.label(&key))
-            .collect();
-    assert_eq!(groups, ["General", "Ankylo", "p-gone", "Zebra app"]);
+    assert_eq!(groups, ["Whole Team", "Ankylo", "p-gone", "Zebra app"]);
 }
 
 // Failure cases: a General item does not reach every bot, a project item claims bots the
@@ -324,9 +263,8 @@ fn personal_pins_appear_under_the_addressed_bot_and_legacy_pins_under_general() 
         "id": "legacy", "sourceMessageId": "m0"
     }))
     .unwrap();
-    let entries = memory_entries(&[], &[own, old], &[]);
+    let entries = memory_entries(&[], &[own, old]);
     assert_eq!(entries[0].scope, "bot:writer");
-    assert_eq!(entries[0].actor, "writer");
     assert_eq!(entries[1].scope, "general");
 }
 
@@ -406,87 +344,6 @@ fn trail_phrases_follow_the_operation() {
     assert_eq!(change_was(&reworded), None);
 }
 
-// Failure cases: a row does not say who learned it, counts "1 observations", claims
-// observations a note never had, or a pin loses "your own words".
-#[test]
-fn rows_say_where_they_came_from() {
-    let mut guidance = record(
-        "r1",
-        "guidance",
-        "active",
-        "When x, y",
-        "2026-11-14T09:00:00Z",
-    );
-    guidance.evidence = vec!["o1".to_owned(), "o2".to_owned()];
-    let mut memory = record("r2", "memory", "active", "Facts", "2026-11-14T09:00:00Z");
-    memory.evidence = vec!["o1".to_owned()];
-    let note = record("r3", "memory", "active", "Note", "2026-11-14T09:00:00Z");
-    let by_main = change("c1", "main", "added", Some("r3"), "2026-11-14T09:00:00Z");
-    let entries = memory_entries(
-        &[guidance, memory, note],
-        &[pin("p1", "Ask", None)],
-        &[by_main],
-    );
-    let origins: Vec<String> = entries.iter().map(entry_origin).collect();
-    assert_eq!(
-        origins,
-        [
-            "Learned by Dreamer from 2 observations",
-            "Learned by Dreamer from 1 observation",
-            "Noted by Dino",
-            "From your own words",
-        ]
-    );
-}
-
-// Failure cases: the button claims a filter that History ignores, or hides one in force.
-#[test]
-fn the_filter_names_only_what_narrows_the_tab() {
-    let names = ScopeNames::default();
-    let mut filter = MemoryFilter::default();
-    assert!(filter.parts(BrainTab::Memory, &names).is_empty());
-    filter.scope = Some("general".to_owned());
-    filter.kind = KindFilter::Guidance;
-    filter.actor = Some("main".to_owned());
-    filter.status = StatusFilter::Retired;
-    assert_eq!(
-        filter.parts(BrainTab::Memory, &names),
-        ["General", "Guidance", "Dino", "Retired"]
-    );
-    assert_eq!(
-        filter.parts(BrainTab::History, &names),
-        ["Guidance", "Dino"]
-    );
-}
-
-// Failure cases: a day shows twice, days or times run oldest first, or a day is taken in the
-// server's zone (17:30 UTC is already tomorrow at +07:00).
-#[test]
-fn history_groups_changes_by_local_day() {
-    let at = |id: &str, at: &str| change(id, "dreamer", "edited", None, at);
-    let changes = [
-        at("old", "2026-11-12T09:00:00Z"),
-        at("early", "2026-11-29T17:30:00Z"),
-        at("late", "2026-11-30T09:00:00Z"),
-        at("yesterday", "2026-11-29T09:00:00Z"),
-    ];
-    let days: Vec<(String, Vec<&str>)> = group_by_day(changes.iter().collect(), &now())
-        .into_iter()
-        .map(|(day, items)| (day, items.iter().map(|c| c.id.as_str()).collect()))
-        .collect();
-    assert_eq!(
-        days,
-        [
-            ("Today".to_owned(), vec!["late", "early"]),
-            ("Yesterday".to_owned(), vec!["yesterday"]),
-            ("12 Nov".to_owned(), vec!["old"]),
-        ]
-    );
-    assert_eq!(format_clock("2026-11-29T17:30:00Z", &now()), "00:30");
-}
-
-// Failure cases: Esc leaves search before closing the inspector, or hides a search that still
-// holds a query.
 #[test]
 fn escape_closes_inspector_then_clears_and_hides_search() {
     assert_eq!(
@@ -529,8 +386,6 @@ fn history_is_oldest_first_and_covers_pins() {
     };
     assert_eq!(ids("r1"), ["c1", "c2"]);
     assert_eq!(ids("p1"), ["p1", "c3"]);
-    assert_eq!(learned_by("r1", &changes), "main");
-    assert_eq!(learned_by("unknown", &changes), "dreamer");
 }
 
 #[test]
@@ -582,29 +437,7 @@ fn times_read_as_clock_today_and_day_otherwise() {
 }
 
 #[test]
-fn recent_change_shows_only_todays_last_change() {
-    let changes = vec![
-        change("c1", "main", "added", Some("r1"), "2026-11-12T09:00:00Z"),
-        change(
-            "c2",
-            "dreamer",
-            "edited",
-            Some("r1"),
-            "2026-11-30T03:10:00Z",
-        ),
-    ];
-    assert_eq!(
-        recent_change("r1", &changes, &now()),
-        Some(RecentChange {
-            action: "Edited",
-            time: "10:10".to_owned()
-        })
-    );
-    assert_eq!(recent_change("r2", &changes, &now()), None);
-}
-
-#[test]
-fn changes_filter_by_kind_and_query() {
+fn changes_filter_by_query() {
     let mut pin_change = change("c3", "dreamer", "deleted", None, "2026-11-21T09:00:00Z");
     pin_change.kind = "pin".to_owned();
     pin_change.text = Some("Ask before pushing".to_owned());
@@ -613,17 +446,22 @@ fn changes_filter_by_kind_and_query() {
     guidance.text = Some("When tests fail, say so".to_owned());
     let by_main = change("c1", "main", "added", Some("r3"), "2026-11-10T09:00:00Z");
     let changes = vec![pin_change, guidance, by_main];
-    let ids = |kind: KindFilter, actor: Option<&str>, query: &str| -> Vec<String> {
-        filter_changes(&changes, kind, actor, query)
+    let ids = |query: &str| -> Vec<String> {
+        filter_changes(&changes, query)
             .into_iter()
             .map(|c| c.id.clone())
             .collect()
     };
-    assert_eq!(ids(KindFilter::All, None, ""), ["c3", "c2", "c1"]);
-    assert_eq!(ids(KindFilter::Pinned, None, ""), ["c3"]);
-    assert_eq!(ids(KindFilter::All, None, "tests"), ["c2"]);
-    assert_eq!(ids(KindFilter::All, Some("main"), ""), ["c1"]);
-    assert_eq!(ids(KindFilter::All, Some("dreamer"), "tests"), ["c2"]);
+    assert_eq!(ids(""), ["c3", "c2", "c1"]);
+    assert_eq!(ids("tests"), ["c2"]);
+    let mut mixed = changes.clone();
+    mixed[2].at = "2026-11-22T01:00:00+07:00".to_owned();
+    mixed[0].at = "2026-11-21T19:00:00Z".to_owned();
+    let order: Vec<&str> = filter_changes(&mixed, "")
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(order, ["c3", "c1", "c2"], "newest first across time zones");
 }
 
 #[test]
@@ -697,8 +535,8 @@ fn staged_memory_helpers_format_cleanly() {
         "2026-12-03T10:00:00Z",
     );
     staged.scope = "agent:coder".to_owned();
-    assert_eq!(record_state(&staged.status), Some(StatusFilter::InUse));
-    let entries = memory_entries(std::slice::from_ref(&staged), &[], &[]);
+    assert_eq!(record_state(&staged.status), Some(EntryStatus::InUse));
+    let entries = memory_entries(std::slice::from_ref(&staged), &[]);
     assert_eq!(entries.len(), 1);
     assert!(entries[0].staged);
     assert_eq!(record_scope_key(&staged), "agent:coder");

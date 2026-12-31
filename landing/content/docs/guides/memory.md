@@ -40,7 +40,7 @@ If credentials are detected in the ranking input, the key is missing or Jev time
 
 Tell the bot what changed or ask it to forget the old preference. A bot checks the saved version before editing a working note. Direct operator instructions retain the source message. A lesson inferred by a bot cannot replace a pinned instruction. Removing a note from recall does not erase chat history or previous versions.
 
-Use **Brain → Memory** to review notes and pinned instructions. **Filter** narrows them by scope, kind, who learned them and status. Open **Brain → History** to inspect maintenance changes and undo eligible edits. Review individual outside conversations on **Channels**.
+**Brain → Memory** shows it all in one look: **Your Instructions**, then **What Bots Remember**, with one line for the whole team, each bot and each Space. Open a line to read its notes, or a note for its details; search looks through all of them. What was retired stays under **No Longer Used**. Open **Brain → History** to inspect maintenance changes and undo eligible edits. Review individual outside conversations on **Channels**.
 
 ## Work on the Board
 

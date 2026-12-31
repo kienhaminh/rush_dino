@@ -4,7 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
-* Brain: Memory, History and Skills share one calmer layout with one filter.
+* Brain: Memory fits one look: your instructions, then one line for each bot, Space or the whole team that opens to its notes. History and Skills take a line an item, and search replaces the filter.
 
 * Groups: See active bots together in one row above the message box.
 

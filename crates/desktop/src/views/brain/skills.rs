@@ -22,7 +22,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let padding = crate::theme::page_content_padding(window);
     let main_name = context.main_name.as_str();
-    let top_row = view.top_row(None, rush, window, cx);
+    let top_row = view.top_row(rush, window, cx);
     let with_header = move |body: AnyElement| {
         v_flex()
             .flex_1()
@@ -109,7 +109,7 @@ fn skill_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let mut row = parts::Row::new(skill.name.clone(), skill.description.clone());
+    let mut row = parts::Row::named(skill.name.clone(), skill.description.clone());
     if !skill.enabled {
         row.tags
             .push(tag("Off", TagTone::Neutral, &rush).into_any_element());

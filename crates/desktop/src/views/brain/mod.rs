@@ -1,5 +1,5 @@
 //! Brain page (docs/features/memory.md, "The desktop Brain screen"): one header row with the
-//! Memory, History and Skills tabs, the filter and the search, the tab's groups of rows in one
+//! Memory, History and Skills tabs and the search, the tab's groups of rows in one
 //! column, and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
@@ -7,6 +7,8 @@ mod load;
 mod memory;
 mod parts;
 mod skills;
+
+use std::collections::HashSet;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
@@ -21,7 +23,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
-use crate::models::brain::{BrainTab, EscapeStep, MemoryFilter, ScopeNames, escape_step};
+use crate::models::brain::{BrainTab, EscapeStep, ScopeNames, escape_step};
 use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
@@ -58,7 +60,8 @@ pub struct BrainView {
     search: Entity<InputState>,
     focus_handle: FocusHandle,
     tab: BrainTab,
-    filter: MemoryFilter,
+    /// The parts of Memory the user opened: scope keys, and the keys `memory` names.
+    open: HashSet<String>,
     /// The search text, shared by the tabs and cleared when the tab changes.
     query: String,
     /// Search was asked for (its button or `/`); with no query it hides once it loses focus.
@@ -106,7 +109,7 @@ impl BrainView {
             search,
             focus_handle: cx.focus_handle(),
             tab: BrainTab::Memory,
-            filter: MemoryFilter::default(),
+            open: HashSet::new(),
             query: String::new(),
             search_open: false,
             selected: None,
@@ -146,6 +149,14 @@ impl BrainView {
             s.set_placeholder(search_label(tab), window, cx);
         });
         self.query.clear();
+        cx.notify();
+    }
+
+    /// Opens or closes a part of Memory.
+    pub(super) fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.open.remove(key) {
+            self.open.insert(key.to_owned());
+        }
         cx.notify();
     }
 
@@ -253,10 +264,9 @@ impl BrainView {
     }
 
     /// The first header row (drags the window): the page's name and the tabs at the
-    /// left, the tab's `filter` and the search at the right.
+    /// left, the search at the right.
     pub(super) fn top_row(
         &self,
-        filter: Option<AnyElement>,
         rush: RushTheme,
         window: &Window,
         cx: &mut Context<Self>,
@@ -309,7 +319,6 @@ impl BrainView {
             )
             .child(tabs)
             .child(window_drag(div().id("brain-drag")).flex_1().h_full())
-            .children(filter)
             .child(search)
             .into_any_element()
     }

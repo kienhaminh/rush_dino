@@ -279,71 +279,14 @@ impl BrainTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
-    Memory,
-    Guidance,
-    Pinned,
-}
-
-impl EntryKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Memory => "Memory",
-            Self::Guidance => "Guidance",
-            Self::Pinned => "Pinned",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum KindFilter {
-    #[default]
-    All,
-    Memory,
-    Guidance,
-    Pinned,
-}
-
-impl KindFilter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Memory, Self::Guidance, Self::Pinned];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => "All Kinds",
-            Self::Memory => "Memory",
-            Self::Guidance => "Guidance",
-            Self::Pinned => "Pinned",
-        }
-    }
-
-    fn admits(self, kind: EntryKind) -> bool {
-        match self {
-            Self::All => true,
-            Self::Memory => kind == EntryKind::Memory,
-            Self::Guidance => kind == EntryKind::Guidance,
-            Self::Pinned => kind == EntryKind::Pinned,
-        }
-    }
-
-    fn admits_change(self, kind: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Memory => kind == "memory",
-            Self::Guidance => kind == "guidance",
-            Self::Pinned => kind == "pin",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum StatusFilter {
+pub enum EntryStatus {
     #[default]
     InUse,
     Retired,
 }
 
-impl StatusFilter {
+impl EntryStatus {
     pub fn label(self) -> &'static str {
         match self {
             Self::InUse => "In Use",
@@ -352,37 +295,6 @@ impl StatusFilter {
     }
 }
 
-/// The Memory tab's filter. `scope`/`actor` of `None` mean all.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MemoryFilter {
-    pub scope: Option<String>,
-    pub kind: KindFilter,
-    pub actor: Option<String>,
-    pub status: StatusFilter,
-    pub query: String,
-}
-
-impl MemoryFilter {
-    /// What the filter narrows `tab` to, one name a part, empty while it shows everything.
-    /// History has no scope or status, so those only count on Memory.
-    pub fn parts(&self, tab: BrainTab, names: &ScopeNames) -> Vec<String> {
-        let memory = tab == BrainTab::Memory;
-        let scope = self.scope.as_deref().filter(|_| memory);
-        let mut parts: Vec<String> = scope.map(|key| names.label(key)).into_iter().collect();
-        if self.kind != KindFilter::All {
-            parts.push(self.kind.label().to_owned());
-        }
-        parts.extend(self.actor.as_deref().map(actor_label));
-        if memory && self.status != StatusFilter::InUse {
-            parts.push(self.status.label().to_owned());
-        }
-        parts
-    }
-}
-
-/// The actors who can have learned something, in menu order.
-pub const ACTORS: [&str; 3] = ["dreamer", "main", "operator"];
-
 // ---- Memory entries
 
 /// A record or pin as the Memory list shows it.
@@ -390,27 +302,23 @@ pub const ACTORS: [&str; 3] = ["dreamer", "main", "operator"];
 pub struct MemoryEntry {
     /// The record id or pin id.
     pub id: String,
-    pub kind: EntryKind,
+    /// The user's own words, rather than a note a bot took.
+    pub pinned: bool,
     /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
     pub scope: String,
     pub text: String,
-    pub status: StatusFilter,
-    /// Who learned it: `dreamer`, `main` or `operator`.
-    pub actor: String,
-    pub created_at: String,
+    pub status: EntryStatus,
     pub updated_at: String,
-    /// Observations a record rests on.
-    pub evidence: usize,
     /// Waiting silently in `staged` until the target bot sleeps past cooldown.
     pub staged: bool,
     search: String,
 }
 
 /// What a record's status means on Brain; dropped, rejected and proposed records are not shown.
-pub fn record_state(status: &str) -> Option<StatusFilter> {
+pub fn record_state(status: &str) -> Option<EntryStatus> {
     match status {
-        "active" | "waiting" | "staged" => Some(StatusFilter::InUse),
-        "retired" | "superseded" => Some(StatusFilter::Retired),
+        "active" | "waiting" | "staged" => Some(EntryStatus::InUse),
+        "retired" | "superseded" => Some(EntryStatus::Retired),
         _ => None,
     }
 }
@@ -430,10 +338,10 @@ fn scope_key(scope: &str) -> String {
     }
 }
 
-/// "General", or a project's or bot's id.
+/// "Whole Team", or a project's or bot's id.
 fn scope_label(key: &str) -> String {
     match key {
-        "" | "global" | "general" => "General".to_owned(),
+        "" | "global" | "general" => "Whole Team".to_owned(),
         s if s.starts_with("conversation:group:") => "Group chat".to_owned(),
         s if s.starts_with("conversation:") => "Conversation".to_owned(),
         other => other.split_once(':').map_or(other, |(_, id)| id).to_owned(),
@@ -463,7 +371,7 @@ impl ScopeNames {
         }
     }
 
-    /// "General", a project's or bot's name, else its id.
+    /// "Whole Team", a project's or bot's name, else its id.
     pub fn label(&self, key: &str) -> String {
         let named = match key.split_once(':') {
             Some(("space", id)) => self.projects.get(id),
@@ -517,18 +425,18 @@ pub fn target_bot(target: &str) -> Option<String> {
     }
 }
 
-pub fn memory_entries(
-    records: &[DerivedRecord],
-    pins: &[PinnedInstruction],
-    changes: &[BrainChange],
-) -> Vec<MemoryEntry> {
+/// Whom a record is for: the bot a Guidance item names, else its scope.
+fn entry_scope(record: &DerivedRecord) -> String {
+    let scope = scope_key(record_scope_key(record));
+    match record.target.as_deref().and_then(target_bot) {
+        Some(bot) if record.kind == "guidance" && scope == "general" => format!("bot:{bot}"),
+        _ => scope,
+    }
+}
+
+pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
     let from_records = records.iter().filter_map(|record| {
         let status = record_state(&record.status)?;
-        let kind = if record.kind == "guidance" {
-            EntryKind::Guidance
-        } else {
-            EntryKind::Memory
-        };
         let mut search = vec![
             record.text.as_str(),
             &record.subject,
@@ -539,59 +447,32 @@ pub fn memory_entries(
         search.extend(record.qualifiers.iter().map(String::as_str));
         Some(MemoryEntry {
             id: record.id.clone(),
-            kind,
-            scope: scope_key(record_scope_key(record)),
+            pinned: false,
+            scope: entry_scope(record),
             text: record.text.clone(),
             status,
-            actor: record
-                .target
-                .as_deref()
-                .filter(|_| record.kind == "lesson")
-                .and_then(target_bot)
-                .unwrap_or_else(|| learned_by(&record.id, changes)),
-            created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
-            evidence: record.evidence.len(),
             staged: record.status == "staged",
             search: search.join("\n").to_lowercase(),
         })
     });
     let from_pins = pins.iter().map(|pin| MemoryEntry {
         id: pin.id.clone(),
-        kind: EntryKind::Pinned,
+        pinned: true,
         scope: pin.scope_key(),
         text: pin.text.clone(),
         status: if pin.superseded_by.is_some() {
-            StatusFilter::Retired
+            EntryStatus::Retired
         } else {
-            StatusFilter::InUse
+            EntryStatus::InUse
         },
-        actor: pin_actor(pin, changes),
-        created_at: pin.created_at.clone(),
         updated_at: pin.updated_at.clone(),
-        evidence: 0,
         staged: false,
         search: [pin.text.as_str(), &pin.subject, &pin.attribute]
             .join("\n")
             .to_lowercase(),
     });
     from_records.chain(from_pins).collect()
-}
-
-fn pin_actor(pin: &PinnedInstruction, changes: &[BrainChange]) -> String {
-    entry_history(&pin.id, changes)
-        .into_iter()
-        .find(|c| c.action == "added")
-        .map(|c| c.actor.clone())
-        .or_else(|| pin.source_bot_id.clone())
-        .unwrap_or_else(|| {
-            if pin.source_message_id.is_some() {
-                "main"
-            } else {
-                "operator"
-            }
-            .to_owned()
-        })
 }
 
 /// Whether every word of `query` is in `haystack` (already lowercase).
@@ -601,28 +482,38 @@ fn matches_words(query: &str, haystack: &str) -> bool {
         .all(|word| haystack.contains(&word.to_lowercase()))
 }
 
-pub fn filter_entries<'a>(
-    entries: &'a [MemoryEntry],
-    filter: &MemoryFilter,
-) -> Vec<&'a MemoryEntry> {
-    let mut shown: Vec<&MemoryEntry> = entries
-        .iter()
-        .filter(|e| e.status == filter.status)
-        .filter(|e| filter.kind.admits(e.kind))
-        .filter(|e| filter.scope.as_ref().is_none_or(|scope| &e.scope == scope))
-        .filter(|e| filter.actor.as_ref().is_none_or(|actor| &e.actor == actor))
-        .filter(|e| matches_words(&filter.query, &e.search))
-        .collect();
-    shown.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-    shown
+/// Memory in one look: the user's instructions, the bots' notes under whom they are for, and
+/// what is no longer used.
+#[derive(Debug, Default)]
+pub struct Overview<'a> {
+    pub instructions: Vec<&'a MemoryEntry>,
+    /// By scope key, General first and then by name.
+    pub notes: Vec<(String, Vec<&'a MemoryEntry>)>,
+    pub retired: Vec<&'a MemoryEntry>,
 }
 
-/// A Scope filter option: `key` of `None` is All.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScopeCount {
-    pub key: Option<String>,
-    pub label: String,
-    pub count: usize,
+impl Overview<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.instructions.is_empty() && self.notes.is_empty() && self.retired.is_empty()
+    }
+}
+
+/// Sorts the entries `query` matches into an [`Overview`], the latest change first in each part.
+pub fn overview<'a>(entries: &'a [MemoryEntry], query: &str, names: &ScopeNames) -> Overview<'a> {
+    let mut shown: Vec<&MemoryEntry> = entries
+        .iter()
+        .filter(|e| matches_words(query, &e.search))
+        .collect();
+    shown.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    let (used, retired): (Vec<_>, Vec<_>) = shown
+        .into_iter()
+        .partition(|e| e.status == EntryStatus::InUse);
+    let (instructions, notes) = used.into_iter().partition(|e| e.pinned);
+    Overview {
+        instructions,
+        notes: group_by_scope(notes, names),
+        retired,
+    }
 }
 
 /// General first, then by the name on screen; the key breaks ties between equal names.
@@ -634,37 +525,8 @@ fn scope_order(key: &str, names: &ScopeNames) -> (bool, String, String) {
     )
 }
 
-/// All, General, then each other scope by name, counting entries with `status`.
-pub fn scope_counts(
-    entries: &[MemoryEntry],
-    status: StatusFilter,
-    names: &ScopeNames,
-) -> Vec<ScopeCount> {
-    let mut counts: BTreeMap<(bool, String, String), (String, usize)> = BTreeMap::new();
-    counts.insert(scope_order("general", names), ("general".to_owned(), 0));
-    let mut all = 0;
-    for entry in entries.iter().filter(|e| e.status == status) {
-        all += 1;
-        counts
-            .entry(scope_order(&entry.scope, names))
-            .or_insert_with(|| (entry.scope.clone(), 0))
-            .1 += 1;
-    }
-    std::iter::once(ScopeCount {
-        key: None,
-        label: "All".to_owned(),
-        count: all,
-    })
-    .chain(counts.into_values().map(|(key, count)| ScopeCount {
-        label: names.label(&key),
-        key: Some(key),
-        count,
-    }))
-    .collect()
-}
-
 /// Groups already-filtered entries by scope key, General first, keeping their order.
-pub fn group_by_scope<'a>(
+fn group_by_scope<'a>(
     entries: Vec<&'a MemoryEntry>,
     names: &ScopeNames,
 ) -> Vec<(String, Vec<&'a MemoryEntry>)> {
@@ -679,20 +541,6 @@ pub fn group_by_scope<'a>(
         .into_values()
         .map(|items| (items[0].scope.clone(), items))
         .collect()
-}
-
-/// Where a row's item came from, as a sentence: a pin is the user's words; a record was learned
-/// from Observations, or noted down by a bot.
-pub fn entry_origin(entry: &MemoryEntry) -> String {
-    let actor = actor_label(&entry.actor);
-    match (entry.kind, entry.evidence) {
-        (EntryKind::Pinned, _) => "From your own words".to_owned(),
-        (_, 0) => format!("Noted by {actor}"),
-        (_, n) => format!(
-            "Learned by {actor} from {}",
-            plural(n, "observation", "observations")
-        ),
-    }
 }
 
 // ---- Inline code
@@ -801,27 +649,10 @@ pub fn entry_history<'a>(id: &str, changes: &'a [BrainChange]) -> Vec<&'a BrainC
     history
 }
 
-/// Who added a record: its first `added` change, else its first change, else the Dreamer.
-fn learned_by(id: &str, changes: &[BrainChange]) -> String {
-    let history = entry_history(id, changes);
-    history
+/// The changelog for History, newest first.
+pub fn filter_changes<'a>(changes: &'a [BrainChange], query: &str) -> Vec<&'a BrainChange> {
+    let mut shown: Vec<&BrainChange> = changes
         .iter()
-        .find(|c| c.action == "added")
-        .or(history.first())
-        .map_or_else(|| "dreamer".to_owned(), |c| c.actor.clone())
-}
-
-/// The changelog for History, newest first as the server sends it.
-pub fn filter_changes<'a>(
-    changes: &'a [BrainChange],
-    kind: KindFilter,
-    actor: Option<&str>,
-    query: &str,
-) -> Vec<&'a BrainChange> {
-    changes
-        .iter()
-        .filter(|c| kind.admits_change(&c.kind))
-        .filter(|c| actor.is_none_or(|actor| c.actor == actor))
         .filter(|c| {
             let haystack = [
                 c.text.as_deref(),
@@ -837,66 +668,10 @@ pub fn filter_changes<'a>(
             .to_lowercase();
             matches_words(query, &haystack)
         })
-        .collect()
-}
-
-/// Changes under the day they happened ("Today", "Yesterday", "12 Nov"), newest day first and
-/// newest change first within it.
-pub fn group_by_day<'a, Tz: TimeZone>(
-    mut changes: Vec<&'a BrainChange>,
-    now: &DateTime<Tz>,
-) -> Vec<(String, Vec<&'a BrainChange>)>
-where
-    Tz::Offset: std::fmt::Display,
-{
+        .collect();
     // Times from different zones do not sort as text.
-    changes.sort_by_key(|change| std::cmp::Reverse(parse_at(&change.at, now)));
-    let yesterday = now.date_naive().pred_opt();
-    let mut days: Vec<(String, Vec<&BrainChange>)> = Vec::new();
-    for change in changes {
-        let day = match parse_at(&change.at, now) {
-            Some(at) if Some(at.date_naive()) == yesterday => "Yesterday".to_owned(),
-            _ => format_day(&change.at, now),
-        };
-        match days.last_mut() {
-            Some((label, items)) if *label == day => items.push(change),
-            _ => days.push((day, vec![change])),
-        }
-    }
-    days
-}
-
-/// An entry's change today: "Edited" at "10:10".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecentChange {
-    pub action: &'static str,
-    pub time: String,
-}
-
-/// The entry's latest change, when it was today.
-pub fn recent_change<Tz: TimeZone>(
-    id: &str,
-    changes: &[BrainChange],
-    now: &DateTime<Tz>,
-) -> Option<RecentChange>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let last = entry_history(id, changes).into_iter().last()?;
-    let at = DateTime::parse_from_rfc3339(&last.at)
-        .ok()?
-        .with_timezone(&now.timezone());
-    let action = match last.action.as_str() {
-        "added" => "Added",
-        "edited" => "Edited",
-        "retired" => "Retired",
-        "deleted" => "Deleted",
-        _ => "Changed",
-    };
-    (at.date_naive() == now.date_naive()).then(|| RecentChange {
-        action,
-        time: at.format("%H:%M").to_string(),
-    })
+    shown.sort_by_key(|change| std::cmp::Reverse(DateTime::parse_from_rfc3339(&change.at).ok()));
+    shown
 }
 
 /// What a change did, after its actor's name: "Dreamer merged older memories into it".
@@ -1007,15 +782,6 @@ pub fn action_label(action: &str) -> &str {
     }
 }
 
-pub fn change_kind_label(kind: &str) -> &str {
-    match kind {
-        "memory" => "Memory",
-        "guidance" => "Guidance",
-        "pin" => "Pinned",
-        other => other,
-    }
-}
-
 pub fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
@@ -1039,14 +805,6 @@ where
         Some(at) => at.format("%-d %b %Y").to_string(),
         None => iso.to_owned(),
     }
-}
-
-/// The time of day, "16:42", for a row that stands under its day.
-pub fn format_clock<Tz: TimeZone>(iso: &str, now: &DateTime<Tz>) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    parse_at(iso, now).map_or_else(|| iso.to_owned(), |at| at.format("%H:%M").to_string())
 }
 
 /// A changelog time: "16:42" today, else the day.
