@@ -1693,6 +1693,14 @@ field Segment.speed
 field Segment.to
 
 [renamed]
+# A bot's note, read as DerivedRecord until the other kinds of record went away.
+field NoteRecord.attribute
+field NoteRecord.id
+field NoteRecord.memory_scope
+field NoteRecord.target
+field NoteRecord.text
+field NoteRecord.updated_at
+field NoteRecord.version
 # POST /api/bots already accepts teamRole, also read as AgentSummary.team_role.
 field PersistAgentRequest.team_role
 # In a model's entry since before level 1; the model picker began to read them later.

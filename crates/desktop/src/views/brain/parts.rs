@@ -153,28 +153,6 @@ pub(super) fn bot_tile(id: &str, agents: &[AgentSummary], rush: RushTheme, cx: &
     tile(render_bot_avatar(agent, id, TILE_FACE, cx), rush)
 }
 
-/// A named group of rows on one sheet, as Plugins and Settings have theirs.
-pub(super) fn group(
-    title: &'static str,
-    count: usize,
-    rows: Vec<AnyElement>,
-    rush: RushTheme,
-) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap_2()
-        .child(
-            h_flex()
-                .px(theme::GROUP_INSET)
-                .gap_2()
-                .items_center()
-                .child(theme::detail_heading(title, &rush))
-                .child(time(count.to_string()).text_color(rush.text_subtle)),
-        )
-        .child(theme::grouped_rows(rows, &rush))
-        .into_any_element()
-}
-
 /// Which of a section's items show, and whether its heading opens the rest.
 pub(super) struct Shown {
     /// What [`BrainView::toggle`] opens and closes.

@@ -366,6 +366,24 @@ fn overlaps(request: &[String], topic: &[String]) -> bool {
             .any(|phrase| topic.windows(size).any(|pair| pair == phrase))
 }
 
+pub(crate) fn build_fts5_match_expression(query: &str) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut terms = Vec::new();
+    for term in query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| word.chars().count() > 1)
+    {
+        if seen.insert(term.to_owned()) {
+            terms.push(format!("\"{term}\"*"));
+            if terms.len() >= 32 {
+                break;
+            }
+        }
+    }
+    (!terms.is_empty()).then(|| terms.join(" OR "))
+}
+
 /// Exact scope membership, never prefix matching. Empty query lists recent items.
 pub async fn search(
     pool: &SqlitePool,
@@ -439,14 +457,13 @@ pub(crate) async fn search_items(
         .fetch_all(pool)
         .await?);
     }
-    let Some(expression) = super::derived_records::build_fts5_match_expression(query) else {
+    let Some(expression) = build_fts5_match_expression(query) else {
         return Ok(vec![]);
     };
     Ok(sqlx::query_as(
         "WITH hits(source_row,kind,score) AS (
             SELECT rowid,'lesson',rank FROM memory_lessons_fts WHERE memory_lessons_fts MATCH ?1
             UNION ALL SELECT rowid,'pin',rank FROM pinned_instructions_fts WHERE ?4 AND pinned_instructions_fts MATCH ?1
-            UNION ALL SELECT rowid,'memory',rank FROM derived_records_fts WHERE derived_records_fts MATCH ?1
          )
          SELECT i.* FROM memory_items i JOIN hits USING(source_row,kind)
          WHERE i.scope IN (SELECT value FROM json_each(?2))

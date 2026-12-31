@@ -1,9 +1,9 @@
-//! Read-only proposal history. Evidence is rechecked on every read.
+//! Read-only proposal history. An entry marked redacted shows no wording, evidence or reason.
 use crate::state::AppState;
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Row, SqlitePool};
+use sqlx::Row;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,28 +59,11 @@ pub struct Learning {
     calibration: Option<String>,
 }
 
-async fn is_visible(
-    pool: &SqlitePool,
-    evidence: &str,
-    redacted: bool,
-) -> Result<(bool, Vec<String>)> {
-    let Ok(ids) = serde_json::from_str::<Vec<String>>(evidence) else {
-        return Ok((false, vec![]));
-    };
-    if redacted || ids.is_empty() || ids.iter().any(|id| id.is_empty()) {
-        return Ok((false, vec![]));
-    }
-    for id in &ids {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM shareable_observations WHERE id=?1)")
-                .bind(id)
-                .fetch_one(pool)
-                .await?;
-        if !exists {
-            return Ok((false, vec![]));
-        }
-    }
-    Ok((true, ids))
+/// The evidence of a proposal whose wording may be shown, or `None` when it stays withheld.
+fn shown_evidence(evidence: &str, redacted: bool) -> Option<Vec<String>> {
+    serde_json::from_str::<Vec<String>>(evidence)
+        .ok()
+        .filter(|ids| !redacted && !ids.is_empty() && ids.iter().all(|id| !id.is_empty()))
 }
 
 const SELECT: &str = "SELECT p.*, e.status AS event_status,e.reason AS event_reason,e.data_json AS event_data, (SELECT CASE WHEN COUNT(tokens)=COUNT(*) THEN SUM(tokens) END FROM dream_proposal_usage u WHERE u.proposal_id=p.id) AS tokens, (SELECT CASE WHEN COUNT(*)>0 AND COUNT(cost_micro_usd)=COUNT(*) THEN SUM(cost_micro_usd)/1000000.0 END FROM dream_proposal_usage u WHERE u.proposal_id=p.id) AS cost FROM dream_proposals p LEFT JOIN dream_proposal_events e ON e.id=(SELECT MAX(id) FROM dream_proposal_events WHERE proposal_id=p.id)";
@@ -96,17 +79,14 @@ fn event_data(raw: Option<String>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-async fn from_row(
+fn from_row(
     state: &AppState,
     row: &sqlx::sqlite::SqliteRow,
 ) -> Result<(Proposal, bool, Vec<String>)> {
     let evidence: String = row.try_get("evidence_json")?;
-    let (visible, ids) = is_visible(
-        state.pool().as_ref(),
-        &evidence,
-        row.try_get::<i64, _>("redacted")? != 0,
-    )
-    .await?;
+    let ids = shown_evidence(&evidence, row.try_get::<i64, _>("redacted")? != 0);
+    let visible = ids.is_some();
+    let ids = ids.unwrap_or_default();
     let data = if visible {
         event_data(row.try_get("event_data")?)
     } else {
@@ -176,7 +156,7 @@ pub(super) async fn window(
         .bind(since).bind(until).fetch_all(pool.as_ref()).await?;
     let mut proposals = Vec::with_capacity(rows.len());
     for row in rows {
-        proposals.push(from_row(state, &row).await?.0);
+        proposals.push(from_row(state, &row)?.0);
     }
     let calibration: Option<String> = None;
     Ok((
@@ -212,7 +192,7 @@ pub async fn page(state: &AppState, query: PageQuery) -> Result<Page> {
     let more = rows.len() > limit as usize;
     let mut proposals = Vec::new();
     for row in rows.iter().take(limit as usize) {
-        proposals.push(from_row(state, row).await?.0);
+        proposals.push(from_row(state, row)?.0);
     }
     let next_before = if more {
         proposals.last().map(|p| p.id.clone())
@@ -232,7 +212,7 @@ pub async fn detail(state: &AppState, id: &str) -> Result<Detail> {
         .fetch_optional(pool.as_ref())
         .await?
         .ok_or_else(|| AppError::NotFound("dream proposal".into()))?;
-    let (proposal, visible, evidence_ids) = from_row(state, &row).await?;
+    let (proposal, visible, evidence_ids) = from_row(state, &row)?;
     let before: Option<String> = if visible {
         clean_option(state, row.try_get("before_text")?)
     } else {

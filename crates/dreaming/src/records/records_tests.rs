@@ -137,23 +137,8 @@ async fn maintenance_respects_scope_instructions_and_undo() {
 }
 
 #[tokio::test]
-async fn conflict_review_never_crosses_scopes_or_picks_a_winner() {
+async fn only_one_dream_runs_and_a_stopped_one_is_marked() {
     let (_home, pool) = with_pin().await;
-    for (id, scope, polarity) in [
-        ("a", "general", "positive"),
-        ("b", "general", "negative"),
-        ("c", "space:one", "negative"),
-        ("d", "general", "positive"),
-    ] {
-        sqlx::query("INSERT INTO derived_records(id,kind,subject,attribute,claim_scope,memory_scope,polarity,text,status,created_at,updated_at)
-            VALUES(?1,'memory','user','coffee','global',?2,?3,?3,'active','now','now')")
-            .bind(id).bind(scope).bind(polarity).execute(&pool).await.unwrap();
-    }
-    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 2);
-    let collisions = super::list_collisions(&pool).await.unwrap();
-    assert_eq!(collisions.len(), 1);
-    assert_eq!(collisions[0].differs, ["polarity"]);
-    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
     let first = crate::runs::begin(&pool).await.unwrap();
     assert!(matches!(
         crate::runs::begin(&pool).await,
@@ -164,6 +149,33 @@ async fn conflict_review_never_crosses_scopes_or_picks_a_winner() {
         crate::runs::get(&pool, &first.id).await.unwrap().status,
         "interrupted"
     );
+}
+
+/// Changes to the retired store stay readable, and never offer an undo that cannot work.
+#[tokio::test]
+async fn changes_from_the_retired_store_are_history_only() {
+    let (_home, pool) = with_pin().await;
+    sqlx::query(
+        "INSERT INTO dream_changes(id,dream_id,operation,record_id,text,detail_json,status,created_at,decided_at)
+         VALUES('old','dream','rephrase','note','New wording',
+           '{\"undo\":{\"restore\":[{\"id\":\"note\",\"text\":\"Old wording\"}],\"versions\":{\"note\":2}}}','applied','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let entry = super::changelog(&pool, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.id == "old")
+        .unwrap();
+    assert_eq!(entry.previous_text.as_deref(), Some("Old wording"));
+    assert_eq!(entry.record_id.as_deref(), Some("note"));
+    assert!(!entry.undoable);
+    assert!(matches!(
+        super::undo(&pool, "old", "wrong").await,
+        Err(rushdino_common::AppError::Conflict(_))
+    ));
 }
 
 #[tokio::test]
@@ -189,7 +201,7 @@ async fn lesson_cleanup_respects_owner_and_rejects_stale_undo() {
     let dreamer = crate::Dreamer::new(std::sync::Arc::new(pool.clone()));
     let run = dreamer.run(Default::default()).await.unwrap();
     assert_eq!(run.status, "completed", "{run:?}");
-    assert_eq!((run.operations, run.tokens, run.observations), (1, 0, 0));
+    assert_eq!((run.operations, run.tokens), (1, 0));
     let change = super::journal(&pool, 1).await.unwrap().remove(0);
     assert_eq!(change.detail["lessonId"], "b");
     sqlx::query("UPDATE memory_lessons SET version=version+1, content='changed' WHERE id='b'")
@@ -308,6 +320,15 @@ async fn compact_only_whole_repeated_notes() {
         .await
         .unwrap();
     assert_eq!(compacted, body);
+    let shown = super::changelog(&pool, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.operation == "rephrase")
+        .unwrap();
+    assert_eq!(shown.record_id.as_deref(), Some("a"));
+    assert_eq!(shown.text.as_deref(), Some(body.as_str()));
+    assert_eq!(shown.previous_text.as_deref(), Some(tripled.as_str()));
     let change = super::journal(&pool, 1).await.unwrap().remove(0);
     super::undo(&pool, &change.id, "wrong").await.unwrap();
     assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);

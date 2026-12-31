@@ -688,20 +688,14 @@ mod tests {
         .await
         .unwrap();
 
-        // Shareable team guidance + private bot guidance (must be excluded) + portable lesson.
+        // A shared note, a private one (must be excluded) and a portable lesson.
         sqlx::query(
-            "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) \
-             VALUES ('obs-share', 'src-share', 'agent', 'agent_note', 'Shared hover token rule', '2026-01-01T00:00:00Z')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, conditions, target, tier, text, evidence_json, status, created_at, updated_at, team_delivery_eligible) \
-             VALUES ('guid-team', 'guidance', 'ui', 'hover', 'global', 'general', 'positive', '', 'team', 'long_term', 'Verify light and dark hover color contrast ratios.', '[\"obs-share\"]', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1), \
-                    ('guid-priv', 'guidance', 'ui', 'hover', 'global', 'general', 'positive', '', 'agent:' || ?1, 'long_term', 'SECRET private personal hover color note.', '[\"obs-share\"]', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 0)",
+            "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
+             VALUES ('note-team', 'general', ?2, 'Verify light and dark hover color contrast ratios.', 'legacy:guidance', '2026-01-01T00:00:00Z'), \
+                    ('note-private', 'bot:' || ?1, ?1, 'SECRET private personal hover color note.', 'legacy:guidance', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
+        .bind(&main_id)
         .execute(&pool)
         .await
         .unwrap();

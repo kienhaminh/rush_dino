@@ -1,4 +1,3 @@
-use serde_json::Value;
 use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
@@ -7,9 +6,7 @@ use crate::{
     extractor::{AnchorExtractor, DictionaryTerms},
     store::{
         link_wake_origin_in, recompute_degrees, sync_agent_message_in, sync_bot_in,
-        sync_derived_record_in, sync_group_message_in, sync_observation_in,
-        AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord, GroupMessageGraphRecord,
-        ObservationGraphRecord,
+        sync_group_message_in, AgentMessageGraphRecord, BotGraphRecord, GroupMessageGraphRecord,
     },
     types::{gmsg_node_id, msg_node_id},
 };
@@ -25,8 +22,6 @@ pub struct BackfillReport {
     pub agent_messages: usize,
     pub group_messages: usize,
     pub group_wakes: usize,
-    pub observations: usize,
-    pub derived_records: usize,
 }
 
 fn parse_string_vec(raw: &str) -> Vec<String> {
@@ -34,11 +29,6 @@ fn parse_string_vec(raw: &str) -> Vec<String> {
 }
 
 pub async fn load_dictionary_terms(pool: &SqlitePool) -> Result<DictionaryTerms> {
-    let subjects: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT subject FROM derived_records WHERE status = 'active' AND subject <> ''",
-    )
-    .fetch_all(pool)
-    .await?;
     let missions: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT mission_id FROM space_bindings")
             .fetch_all(pool)
@@ -48,14 +38,14 @@ pub async fn load_dictionary_terms(pool: &SqlitePool) -> Result<DictionaryTerms>
         .await?;
 
     Ok(DictionaryTerms {
-        subjects,
+        subjects: Vec::new(),
         areas: Vec::new(),
         missions,
         bot_slugs,
     })
 }
 
-/// Idempotent full backfill of all existing RushDino operational and memory tables into
+/// Idempotent full backfill of all existing RushDino operational tables into
 /// `kg_nodes` and `kg_edges`, followed by exact degree recomputation.
 pub async fn backfill_all(pool: &SqlitePool) -> Result<BackfillReport> {
     let terms = load_dictionary_terms(pool).await?;
@@ -156,82 +146,6 @@ pub async fn backfill_all(pool: &SqlitePool) -> Result<BackfillReport> {
         )
         .await?;
         report.group_wakes += 1;
-    }
-
-    // 10. Observations
-    let obs_rows = sqlx::query(
-        "SELECT id, provenance, kind, content, evidence_json, created_at FROM observations",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for row in obs_rows {
-        let ev_raw: String = row.try_get("evidence_json")?;
-        let ev: Value = serde_json::from_str(&ev_raw).unwrap_or(Value::Null);
-        let agent_id = ev.get("agentId").and_then(Value::as_str).map(str::to_owned);
-        let message_id = ev
-            .get("messageId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let third_party_quotes = ev
-            .get("thirdPartyQuotes")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        sync_observation_in(
-            &mut tx,
-            &ObservationGraphRecord {
-                id: row.try_get("id")?,
-                provenance: row.try_get("provenance")?,
-                kind: row.try_get("kind")?,
-                content: row.try_get("content")?,
-                agent_id,
-                message_id,
-                third_party_quotes,
-                created_at: row.try_get("created_at")?,
-            },
-            &extractor,
-        )
-        .await?;
-        report.observations += 1;
-    }
-
-    // 11. Derived records
-    let mem_rows = sqlx::query(
-        "SELECT id, kind, subject, memory_scope, tier, text, status, evidence_json,
-                team_delivery_eligible, created_at, updated_at
-         FROM derived_records",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for row in mem_rows {
-        let ev_raw: String = row.try_get("evidence_json")?;
-        let eligible: i64 = row.try_get("team_delivery_eligible")?;
-        sync_derived_record_in(
-            &mut tx,
-            &DerivedRecordGraphRecord {
-                id: row.try_get("id")?,
-                kind: row.try_get("kind")?,
-                subject: row.try_get("subject")?,
-                memory_scope: row.try_get("memory_scope")?,
-                tier: row.try_get("tier")?,
-                text: row.try_get("text")?,
-                status: row.try_get("status")?,
-                evidence: parse_string_vec(&ev_raw),
-                team_delivery_eligible: eligible == 1,
-                supersedes_id: None,
-                created_at: row.try_get("created_at")?,
-                updated_at: row.try_get("updated_at")?,
-            },
-            &extractor,
-        )
-        .await?;
-        report.derived_records += 1;
     }
 
     tx.commit().await?;

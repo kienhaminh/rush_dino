@@ -77,8 +77,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("conversation_changes", TableClass::Carry),
     ("conversation_feed_generations", TableClass::Carry),
     ("conversations", TableClass::Carry),
-    ("derived_record_versions", TableClass::Carry),
-    ("derived_records", TableClass::Carry),
     ("dream_exposures", TableClass::Carry),
     ("dream_proposals", TableClass::Carry),
     ("dream_proposal_events", TableClass::Carry),
@@ -87,13 +85,11 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("dream_checkpoints", TableClass::Carry),
     ("dream_issues", TableClass::Carry),
     ("dream_judge_retries", TableClass::Carry),
-    ("dream_priority_sources", TableClass::Carry),
     ("dream_reviews", TableClass::Carry),
     ("dream_tasks", TableClass::Carry),
     ("dream_task_signals", TableClass::Carry),
     // Pending extraction needs the source traces, unlike the completed summaries.
     ("dream_task_refresh", TableClass::Trace),
-    ("dream_regression_cases", TableClass::Carry),
     ("dream_runs", TableClass::Carry),
     // What this machine's network proxy saw: another server learns its own.
     ("egress_hosts", TableClass::ServerIdentity),
@@ -115,7 +111,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("memory_file_import", TableClass::Carry),
     ("messages", TableClass::Carry),
     ("space_bindings", TableClass::Carry),
-    ("observations", TableClass::Carry),
     // The operator's own id travels with the data, so earlier messages stay theirs.
     ("operator", TableClass::Carry),
     ("operator_connect_codes", TableClass::ServerIdentity),
@@ -172,7 +167,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
 pub(crate) const FULL_TEXT_INDEXES: &[&str] = &[
     "memory_lessons_fts",
     "pinned_instructions_fts",
-    "derived_records_fts",
     "kg_nodes_fts",
     "messages_fts",
 ];

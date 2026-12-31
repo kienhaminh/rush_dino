@@ -5,20 +5,16 @@ use gpui::{
     Anchor, AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement as _,
     SharedString, Styled, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::brain::{
-    BrainChange, BrainData, BrainLoad, BrainTab, EntryStatus, MemoryEntry, NearCollision,
-    UNDO_REASONS, UndoState, action_label, actor_label, can_undo, change_phrase, change_was,
-    entry_history, filter_changes, format_day, format_when, memory_entries, overview, plain_text,
-    record_scope_key, record_state, scope_audience, sentence_case, target_bot,
+    BrainChange, BrainData, BrainLoad, BrainTab, MemoryEntry, UNDO_REASONS, UndoState,
+    action_label, actor_label, can_undo, change_phrase, change_was, entry_history, filter_changes,
+    format_day, format_when, memory_entries, noted_by, overview, plain_text, scope_audience,
 };
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
-use crate::theme::{
-    ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, action_icon,
-    ghost_button, tag,
-};
+use crate::theme::{ActiveRushTheme as _, RushTheme, TYPE_MICRO, action_icon};
 use crate::views::chat::avatar::render_bot_avatar;
 
 use super::parts::{self, TrailStep};
@@ -106,8 +102,6 @@ fn render_overview(
             rush,
         ));
     }
-    let collisions = data.collisions.ready().map_or(&[][..], Vec::as_slice);
-    sections.extend(render_collisions_section(view, collisions, data, rush, cx));
     if shown.is_empty() && sections.is_empty() {
         return if entries.is_empty() {
             parts::notice(
@@ -162,132 +156,6 @@ fn nothing_matches(rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
     )
 }
 
-/// Quiet review section shown at the top of Brain › Memory only when unresolved near collisions
-/// exist. Completely hidden when empty.
-fn render_collisions_section(
-    view: &BrainView,
-    collisions: &[NearCollision],
-    data: &BrainData,
-    rush: RushTheme,
-    cx: &mut Context<BrainView>,
-) -> Option<AnyElement> {
-    if collisions.is_empty() {
-        return None;
-    }
-    let rows: Vec<AnyElement> = collisions
-        .iter()
-        .enumerate()
-        .map(|(idx, col)| {
-            let pending = matches!(
-                data.collision_action.get(&col.change_id),
-                Some(UndoState::Pending)
-            );
-            let error = match data.collision_action.get(&col.change_id) {
-                Some(UndoState::Failed(msg)) => Some(msg.clone()),
-                _ => None,
-            };
-            let title = if col.new_record.attribute.trim().is_empty() {
-                "Two notes disagree".to_owned()
-            } else {
-                sentence_case(&col.new_record.attribute)
-            };
-            let app_new = view.app_state.clone();
-            let app_old = view.app_state.clone();
-            let app_both = view.app_state.clone();
-            let id_new = col.change_id.clone();
-            let id_old = col.change_id.clone();
-            let id_both = col.change_id.clone();
-            let version = |name: &'static str, text: &str, color: gpui::Hsla| {
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .items_start()
-                    .type_size(TYPE_SECONDARY)
-                    .child(
-                        div()
-                            .w(px(48.0))
-                            .flex_shrink_0()
-                            .text_color(rush.text_subtle)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(color)
-                            .child(plain_text(text)),
-                    )
-            };
-            let content = v_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    div()
-                        .type_size(TYPE_SECONDARY)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(title),
-                )
-                .child(version("Newer", &col.new_record.text, rush.text))
-                .child(version("Older", &col.existing_record.text, rush.text_muted))
-                .when_some(error, |this, err| {
-                    this.child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.danger)
-                            .child(crate::theme::plain_reason(&err)),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            crate::theme::secondary_button(("col-keep-new", idx))
-                                .label("Keep Newer")
-                                .disabled(pending)
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    app_new.update(cx, |s, cx| {
-                                        s.resolve_brain_collision(id_new.clone(), "keep_new", cx);
-                                    });
-                                })),
-                        )
-                        .child(
-                            crate::theme::secondary_button(("col-keep-old", idx))
-                                .label("Keep Older")
-                                .disabled(pending)
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    app_old.update(cx, |s, cx| {
-                                        s.resolve_brain_collision(
-                                            id_old.clone(),
-                                            "keep_existing",
-                                            cx,
-                                        );
-                                    });
-                                })),
-                        )
-                        .child(
-                            ghost_button(("col-keep-both", idx))
-                                .label("Keep Both")
-                                .disabled(pending)
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    app_both.update(cx, |s, cx| {
-                                        s.resolve_brain_collision(id_both.clone(), "keep_both", cx);
-                                    });
-                                })),
-                        ),
-                );
-            parts::plain_item(format!("brain-collision-{idx}"), content)
-        })
-        .collect();
-    Some(parts::group(
-        "Conflicting Memories",
-        collisions.len(),
-        rows,
-        rush,
-    ))
-}
-
 /// One instruction or note. A note with a topic is headed by it; any other by its own words,
 /// over the day they are from.
 fn entry_item(
@@ -304,7 +172,7 @@ fn entry_item(
         None => parts::icon_tile(KitIcon::FileText, rush),
     };
     let text = plain_text(&entry.text);
-    let mut content = match &entry.topic {
+    let content = match &entry.topic {
         Some(topic) => parts::Item::new(tile, topic.clone(), text),
         None => {
             let day = format_day(&entry.updated_at, now);
@@ -317,11 +185,6 @@ fn entry_item(
             parts::Item::new(tile, text, detail)
         }
     };
-    if entry.staged {
-        content
-            .tags
-            .push(tag("Staged", TagTone::Attention, &rush).into_any_element());
-    }
     let item = Selected::Entry(entry.id.clone());
     let selected = view.selected.as_ref() == Some(&item);
     parts::list_item(
@@ -581,7 +444,7 @@ fn change_step(
     }
 }
 
-/// "Scope: [stack] Whole team", or a Guidance target's bot.
+/// "Scope: [stack] Whole team".
 fn reach_value(
     bots: &[String],
     label: String,
@@ -629,58 +492,13 @@ fn render_inspector(
     let names = &context.names;
 
     let (title, body): (&str, Vec<AnyElement>) = if let Some(record) = record {
-        let scope = record_scope_key(record);
-        let target = record.target.as_deref().filter(|t| !t.is_empty());
-        let note = record.kind == "lesson";
-        let mut facts = Vec::new();
-        // A note names the bot that took it as its target; its scope says whom it reaches.
-        match target.and_then(target_bot).filter(|_| !note) {
-            // A targeted Guidance item reaches its target, whatever its scope.
-            Some(bot) => {
-                facts.push(parts::kv_row(
-                    "Scope",
-                    reach_value(
-                        std::slice::from_ref(&bot),
-                        format!("{} only", names.bot(&bot)),
-                        context,
-                        face,
-                        rush,
-                        cx,
-                    ),
-                    rush,
-                ));
-            }
-            None => {
-                let audience = scope_audience(scope, names, &context.bots);
-                facts.push(parts::kv_row(
-                    "Scope",
-                    reach_value(&audience.bots, audience.label, context, face, rush, cx),
-                    rush,
-                ));
-                match target.and_then(target_bot) {
-                    Some(bot) if note => {
-                        facts.push(parts::kv_row("Noted by", names.bot(&bot), rush));
-                    }
-                    _ => facts.extend(
-                        target.map(|target| parts::kv_row("Target", actor_label(target), rush)),
-                    ),
-                }
-            }
-        }
-
-        if record.status == "staged" {
-            facts.push(parts::kv_row("Status", "Staged until the bot sleeps", rush));
-        } else if record_state(&record.status) == Some(EntryStatus::Retired) {
-            facts.push(parts::kv_row("Status", EntryStatus::Retired.label(), rush));
-        }
-        // The server sends no first day for a bot's note.
-        if !record.created_at.is_empty() {
-            facts.push(parts::kv_row(
-                "Learned",
-                format_day(&record.created_at, now),
-                rush,
-            ));
-        }
+        let audience = scope_audience(&record.memory_scope, names, &context.bots);
+        let mut facts = vec![parts::kv_row(
+            "Scope",
+            reach_value(&audience.bots, audience.label, context, face, rush, cx),
+            rush,
+        )];
+        facts.extend(noted_by(record).map(|bot| parts::kv_row("Noted by", names.bot(bot), rush)));
         facts.push(parts::kv_row(
             "Updated",
             format_day(&record.updated_at, now),
@@ -688,9 +506,6 @@ fn render_inspector(
         ));
 
         let mut body = vec![parts::quote(record.text.clone(), rush)];
-        if !record.qualifiers.is_empty() {
-            body.push(parts::body_text(record.qualifiers.join(", "), rush));
-        }
         body.push(parts::facts("Details", facts, rush));
         if !steps.is_empty() {
             body.push(parts::section("History", parts::trail(steps, rush), rush));

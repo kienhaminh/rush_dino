@@ -379,8 +379,7 @@ impl PinnedInstructions {
         if left == 0 {
             return Ok(selected);
         }
-        let Some(expression) =
-            super::derived_records::build_fts5_match_expression(&recall_query(query))
+        let Some(expression) = super::unified::build_fts5_match_expression(&recall_query(query))
         else {
             return Ok(selected);
         };

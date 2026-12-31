@@ -5,9 +5,8 @@ use crate::{
     map_builder::{build_context_map, InMemoryGraph},
     query::{expand_node, inspect_nodes, search_context_map, ExpandMode},
     store::{
-        get_snapshot, save_snapshot, sync_bot_task_in, sync_derived_record_in,
-        sync_task_evidence_in, sync_task_note_in, sync_task_wait_in, upsert_edge_in,
-        upsert_node_in, DerivedRecordGraphRecord, MapSnapshotRecord, TaskGraphRecord,
+        get_snapshot, save_snapshot, sync_bot_task_in, sync_task_evidence_in, sync_task_note_in,
+        sync_task_wait_in, upsert_edge_in, upsert_node_in, MapSnapshotRecord, TaskGraphRecord,
         TaskNoteGraphRecord, TaskWaitGraphRecord,
     },
     types::{
@@ -113,29 +112,7 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     .await
     .unwrap();
 
-    // Private bot memory belonging to `reviewer` that `coder` must NOT inspect/expand/find
-    sync_derived_record_in(
-        &mut tx,
-        &DerivedRecordGraphRecord {
-            id: "M-secret".into(),
-            kind: "memory".into(),
-            subject: "secret".into(),
-            memory_scope: "bot:reviewer".into(),
-            tier: "short_term".into(),
-            text: "Secret reviewer note about bootstrap.rs".into(),
-            status: "active".into(),
-            evidence: vec![],
-            team_delivery_eligible: false,
-            supersedes_id: None,
-            created_at: now.into(),
-            updated_at: now.into(),
-        },
-        &extractor,
-    )
-    .await
-    .unwrap();
-
-    // Add an edge from T-14 to M-secret to verify scope filtering blocks it
+    // A private note on T-14 that `coder` must NOT inspect/expand/find
     upsert_node_in(
         &mut tx,
         &UpsertNode {
@@ -181,7 +158,6 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
             trigger_text: "Stabilize TurnContext cache".into(),
             mission_id: None,
             now_rfc3339: now.into(),
-            memory_seed_ids: vec![],
         },
         &viewer,
         &MapConfig::default(),
@@ -204,12 +180,12 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     .await
     .unwrap();
 
-    // 1. Inspect: T-14 ok with full notes, M-secret and missing behave identically
+    // 1. Inspect: T-14 ok with full notes, N-secret and missing behave identically
     let insp = inspect_nodes(
         &pool,
         &[
             "task:T-14".to_owned(),
-            "mem:M-secret".to_owned(),
+            "note:N-secret".to_owned(),
             "task:missing".to_owned(),
         ],
         &viewer,
@@ -257,7 +233,6 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
         .unwrap();
     assert!(found.token_estimate <= 550);
     assert!(found.node_ids.contains(&"task:T-14".to_owned()));
-    assert!(!found.node_ids.contains(&"mem:M-secret".to_owned()));
     assert!(!found.node_ids.contains(&"note:N-secret".to_owned()));
 
     // 4. Telemetry recorded inspect, map_hit, expand, find

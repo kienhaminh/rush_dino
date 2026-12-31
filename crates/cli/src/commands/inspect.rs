@@ -133,7 +133,7 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
     (
         "dreams-records",
         "/api/dreams/records",
-        "Derived memory records and guidance items",
+        "Notes the bots keep",
     ),
     (
         "pins",

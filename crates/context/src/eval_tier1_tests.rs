@@ -7,15 +7,13 @@ use crate::{
     extractor::{AnchorExtractor, DictionaryTerms},
     store::{
         delete_node_in, recompute_degrees, sync_agent_message_in, sync_bot_in, sync_bot_task_in,
-        sync_derived_record_in, sync_document_review_in, sync_group_message_in,
-        sync_observation_in, sync_task_evidence_in, sync_task_note_in, sync_task_wait_in,
-        AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
-        DocumentReviewGraphRecord, GroupMessageGraphRecord, ObservationGraphRecord,
-        TaskGraphRecord, TaskNoteGraphRecord, TaskWaitGraphRecord,
+        sync_document_review_in, sync_group_message_in, sync_task_evidence_in, sync_task_note_in,
+        sync_task_wait_in, AgentMessageGraphRecord, BotGraphRecord, DocumentReviewGraphRecord,
+        GroupMessageGraphRecord, TaskGraphRecord, TaskNoteGraphRecord, TaskWaitGraphRecord,
     },
     types::{
-        anchor_file_id, anchor_pr_id, anchor_subject_id, anchor_sym_id, mem_node_id, msg_node_id,
-        obs_node_id, review_node_id, task_node_id, ScopeKind,
+        anchor_file_id, anchor_pr_id, anchor_subject_id, anchor_sym_id, msg_node_id,
+        review_node_id, task_node_id, ScopeKind,
     },
 };
 
@@ -394,44 +392,6 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
     .await
     .unwrap();
 
-    sync_observation_in(
-        &mut tx,
-        &ObservationGraphRecord {
-            id: "O-19".into(),
-            provenance: "user".into(),
-            kind: "correction".into(),
-            content: "Do not put timestamps in static prompt".into(),
-            agent_id: Some("coder".into()),
-            message_id: Some("m81".into()),
-            third_party_quotes: vec![],
-            created_at: now.into(),
-        },
-        &extractor,
-    )
-    .await
-    .unwrap();
-
-    sync_derived_record_in(
-        &mut tx,
-        &DerivedRecordGraphRecord {
-            id: "M-08".into(),
-            kind: "guidance".into(),
-            subject: "prompt-cache".into(),
-            memory_scope: "general".into(),
-            tier: "long_term".into(),
-            text: "Keep static system prompt byte-identical".into(),
-            status: "active".into(),
-            evidence: vec!["O-19".into()],
-            team_delivery_eligible: true,
-            supersedes_id: Some("M-03".into()),
-            created_at: now.into(),
-            updated_at: now.into(),
-        },
-        &extractor,
-    )
-    .await
-    .unwrap();
-
     tx.commit().await.unwrap();
 
     // Verify causal edges exist and are active
@@ -440,9 +400,6 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
         (task_node_id("T-14"), task_node_id("T-11"), "blocked_by"),
         (task_node_id("T-14"), review_node_id("R-3"), "waiting_on"),
         (review_node_id("R-3"), task_node_id("T-14"), "caused_rework"),
-        (obs_node_id("O-19"), msg_node_id("m81"), "corrected"),
-        (mem_node_id("M-08"), obs_node_id("O-19"), "distilled_from"),
-        (mem_node_id("M-08"), mem_node_id("M-03"), "supersedes"),
     ] {
         let active: Option<i64> = sqlx::query_scalar(
             "SELECT active FROM kg_edges WHERE src = ?1 AND dst = ?2 AND rel = ?3",

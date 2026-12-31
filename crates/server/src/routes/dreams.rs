@@ -1,4 +1,4 @@
-//! Signed operator access to maintenance history, collision review, undo and pinned instructions.
+//! Signed operator access to maintenance history, notes, undo and pinned instructions.
 
 use std::collections::HashSet;
 
@@ -53,53 +53,24 @@ pub async fn changes(
     Ok(Json(json!({"changes": changes})))
 }
 
-/// Derived Memory records and Guidance items, oldest first.
+/// The notes bots keep, oldest first. Operator view only: channel transcripts and note source
+/// messages stay in their own views.
 pub async fn records(State(state): State<AppState>) -> Result<Json<Value>> {
-    let pool = state.pool();
-    let records = dreaming::records::list(pool.as_ref()).await?;
-    let mut records: Vec<Value> = records.into_iter().map(|record| json!(record)).collect();
-    // Operator view only. Channel transcripts and note source messages stay in their own views.
-    let lessons = rushdino_agent::memory::unified::operator_lessons(pool.as_ref()).await?;
-    records.extend(lessons.into_iter().map(|item| {
-        json!({
-            "id":item.id,"kind":"lesson","memoryScope":item.scope,"text":item.content,
-            "attribute":item.attribute,"version":item.version,"updatedAt":item.updated_at,
-            "status":"active","target":format!("agent:{}",item.owner)
+    let lessons = rushdino_agent::memory::unified::operator_lessons(state.pool().as_ref()).await?;
+    let records: Vec<Value> = lessons
+        .into_iter()
+        .map(|item| {
+            json!({
+                "id":item.id,"kind":"lesson","memoryScope":item.scope,"text":item.content,
+                "attribute":item.attribute,"version":item.version,"updatedAt":item.updated_at,
+                "status":"active","target":format!("agent:{}",item.owner)
+            })
         })
-    }));
+        .collect();
     Ok(Json(json!({"records": records})))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResolveCollisionRequest {
-    resolution: dreaming::records::CollisionResolution,
-    reason: Option<String>,
-}
-
-/// Unresolved `near_collision` entries where both conflicting records remain live.
-pub async fn list_collisions(State(state): State<AppState>) -> Result<Json<Value>> {
-    let collisions = dreaming::records::list_collisions(state.pool().as_ref()).await?;
-    Ok(Json(json!({"collisions": collisions})))
-}
-
-/// Resolves an unresolved `near_collision` entry (`keep_both`, `keep_new`, or `keep_existing`).
-pub async fn resolve_collision(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<ResolveCollisionRequest>,
-) -> Result<Json<dreaming::records::DreamChange>> {
-    let change = dreaming::records::resolve_collision(
-        state.pool().as_ref(),
-        &id,
-        request.resolution,
-        request.reason.as_deref(),
-    )
-    .await?;
-    Ok(Json(change))
-}
-
-/// Undoes an applied change for a reason; its records return to what they were before it.
+/// Undoes an applied change for a reason; what it edited returns to what it was before.
 pub async fn undo(
     State(state): State<AppState>,
     Path(id): Path<String>,

@@ -1,5 +1,5 @@
-//! Brain page rules (docs/features/memory.md, "The desktop Brain screen"): the server's Memory
-//! records, Pinned instructions, changelog and skills, joined into what the page lists. The
+//! Brain page rules (docs/features/memory.md, "The desktop Brain screen"): the bots' notes,
+//! Pinned instructions, changelog and skills, joined into what the page lists. The
 //! view in `crate::views::brain` only renders these.
 
 use std::collections::{BTreeMap, HashMap};
@@ -9,29 +9,18 @@ use serde::{Deserialize, Serialize};
 
 // ---- Server payloads (decoded leniently: unknown fields ignored, missing ones defaulted)
 
-/// A derived Memory record or Guidance item (`GET /api/dreams/records`).
+/// A note a bot keeps (`GET /api/dreams/records`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct DerivedRecord {
+pub struct NoteRecord {
     pub id: String,
-    pub scope: String,
+    /// Whom it reaches: `general`, `space:<id>`, `bot:<id>` or a conversation.
     pub memory_scope: String,
-    /// `memory` or `guidance`.
-    pub kind: String,
-    pub subject: String,
     pub attribute: String,
-    pub claim_scope: String,
-    pub polarity: String,
-    pub conditions: String,
+    /// The bot that took it, as `agent:<id>`.
     pub target: Option<String>,
-    pub issue: Option<String>,
-    pub tier: String,
     pub text: String,
-    pub qualifiers: Vec<String>,
-    pub evidence: Vec<String>,
-    pub status: String,
     pub version: i64,
-    pub created_at: String,
     pub updated_at: String,
 }
 
@@ -75,7 +64,7 @@ pub struct BrainChange {
     pub at: String,
     /// `dreamer`, `main` or `operator`.
     pub actor: String,
-    /// `memory`, `guidance` or `pin`.
+    /// `memory` or `pin` (`guidance` in older entries).
     pub kind: String,
     /// `added`, `edited`, `retired` or `deleted`.
     pub action: String,
@@ -118,7 +107,7 @@ pub struct SkillUser {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct RecordsResponse {
-    pub records: Vec<DerivedRecord>,
+    pub records: Vec<NoteRecord>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -138,36 +127,6 @@ pub struct ChangesResponse {
 #[serde(default)]
 pub struct SkillsResponse {
     pub items: Vec<SkillRecord>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CollisionRecordView {
-    pub id: String,
-    pub kind: String,
-    pub subject: String,
-    pub attribute: String,
-    pub claim_scope: String,
-    pub text: String,
-    pub status: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct NearCollision {
-    pub change_id: String,
-    pub dream_id: String,
-    pub created_at: String,
-    pub differs: Vec<String>,
-    pub new_record: CollisionRecordView,
-    pub existing_record: CollisionRecordView,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct CollisionsResponse {
-    pub collisions: Vec<NearCollision>,
 }
 
 // ---- Loaded state
@@ -220,13 +179,11 @@ pub enum UndoState {
 /// Everything the Brain page shows, held on `AppState` so it outlives the view.
 #[derive(Debug, Clone, Default)]
 pub struct BrainData {
-    pub records: BrainLoad<Vec<DerivedRecord>>,
-    pub collisions: BrainLoad<Vec<NearCollision>>,
+    pub records: BrainLoad<Vec<NoteRecord>>,
     pub pins: BrainLoad<Vec<PinnedInstruction>>,
     pub changes: BrainLoad<Vec<BrainChange>>,
     pub skills: BrainLoad<Vec<SkillRecord>>,
     pub undo: HashMap<String, UndoState>,
-    pub collision_action: HashMap<String, UndoState>,
     /// Bumped by each load; an answer from an older load is dropped.
     generation: u64,
 }
@@ -240,7 +197,6 @@ impl BrainData {
     pub fn begin_load(&mut self) -> u64 {
         self.generation += 1;
         self.records.mark_loading();
-        self.collisions.mark_loading();
         self.pins.mark_loading();
         self.changes.mark_loading();
         self.skills.mark_loading();
@@ -297,10 +253,10 @@ impl EntryStatus {
 
 // ---- Memory entries
 
-/// A record or pin as the Memory list shows it.
+/// A note or pin as the Memory list shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryEntry {
-    /// The record id or pin id.
+    /// The note id or pin id.
     pub id: String,
     /// The user's own words, rather than a note a bot took.
     pub pinned: bool,
@@ -313,26 +269,7 @@ pub struct MemoryEntry {
     pub text: String,
     pub status: EntryStatus,
     pub updated_at: String,
-    /// Waiting silently in `staged` until the target bot sleeps past cooldown.
-    pub staged: bool,
     search: String,
-}
-
-/// What a record's status means on Brain; dropped, rejected and proposed records are not shown.
-pub fn record_state(status: &str) -> Option<EntryStatus> {
-    match status {
-        "active" | "waiting" | "staged" => Some(EntryStatus::InUse),
-        "retired" | "superseded" => Some(EntryStatus::Retired),
-        _ => None,
-    }
-}
-
-pub fn record_scope_key(record: &DerivedRecord) -> &str {
-    if !record.memory_scope.trim().is_empty() {
-        record.memory_scope.as_str()
-    } else {
-        record.scope.as_str()
-    }
 }
 
 fn scope_key(scope: &str) -> String {
@@ -420,22 +357,10 @@ pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audienc
     }
 }
 
-/// The bot a Guidance target names: `main` or `agent:<id>`; other targets name no bot.
-pub fn target_bot(target: &str) -> Option<String> {
-    match target.split_once(':') {
-        None if target == "main" => Some("main".to_owned()),
-        Some(("agent", id)) if !id.is_empty() => Some(id.to_owned()),
-        _ => None,
-    }
-}
-
-/// Whom a record is for: the bot a Guidance item names, else its scope.
-fn entry_scope(record: &DerivedRecord) -> String {
-    let scope = scope_key(record_scope_key(record));
-    match record.target.as_deref().and_then(target_bot) {
-        Some(bot) if record.kind == "guidance" && scope == "general" => format!("bot:{bot}"),
-        _ => scope,
-    }
+/// The bot that took a note, from its `agent:<id>` target.
+pub fn noted_by(record: &NoteRecord) -> Option<&str> {
+    let bot = record.target.as_deref()?.strip_prefix("agent:")?;
+    (!bot.is_empty()).then_some(bot)
 }
 
 /// A note's topic as a heading; the catch-all topics say nothing about it.
@@ -444,29 +369,19 @@ fn topic(attribute: &str) -> Option<String> {
     (!matches!(topic.as_str(), "" | "Notes" | "Rules")).then_some(topic)
 }
 
-pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
-    let from_records = records.iter().filter_map(|record| {
-        let status = record_state(&record.status)?;
-        let mut search = vec![
-            record.text.as_str(),
-            &record.subject,
-            &record.attribute,
-            &record.conditions,
-        ];
-        search.extend(record.issue.as_deref());
-        search.extend(record.qualifiers.iter().map(String::as_str));
-        Some(MemoryEntry {
-            id: record.id.clone(),
-            pinned: false,
-            scope: entry_scope(record),
-            topic: topic(&record.attribute),
-            noted_by: record.target.as_deref().and_then(target_bot),
-            text: record.text.clone(),
-            status,
-            updated_at: record.updated_at.clone(),
-            staged: record.status == "staged",
-            search: search.join("\n").to_lowercase(),
-        })
+pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
+    let from_records = records.iter().map(|record| MemoryEntry {
+        id: record.id.clone(),
+        pinned: false,
+        scope: scope_key(&record.memory_scope),
+        topic: topic(&record.attribute),
+        noted_by: noted_by(record).map(str::to_owned),
+        text: record.text.clone(),
+        status: EntryStatus::InUse,
+        updated_at: record.updated_at.clone(),
+        search: [record.text.as_str(), &record.attribute]
+            .join("\n")
+            .to_lowercase(),
     });
     let from_pins = pins.iter().map(|pin| MemoryEntry {
         id: pin.id.clone(),
@@ -481,7 +396,6 @@ pub fn memory_entries(records: &[DerivedRecord], pins: &[PinnedInstruction]) -> 
             EntryStatus::InUse
         },
         updated_at: pin.updated_at.clone(),
-        staged: false,
         search: [pin.text.as_str(), &pin.subject, &pin.attribute]
             .join("\n")
             .to_lowercase(),
@@ -847,19 +761,6 @@ pub fn group_skills<'a>(
         .collect();
     shown.sort_by(|left, right| left.name.cmp(&right.name));
     shown.into_iter().partition(|s| !s.is_built_in)
-}
-
-pub fn scope_display(scope: &str, main_name: &str) -> String {
-    if scope == "main" {
-        return main_name.to_owned();
-    }
-    if let Some(bot) = scope.strip_prefix("agent:") {
-        return format!("Bot: {bot}");
-    }
-    if let Some(skill) = scope.strip_prefix("skill:") {
-        return format!("Skill: {skill}");
-    }
-    scope_label(scope)
 }
 
 /// Percent-escapes everything but `A-Z a-z 0-9 - _ . ~` for a URL path segment.

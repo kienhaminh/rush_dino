@@ -702,8 +702,8 @@ async fn legacy_operator_inbox_row_is_not_a_direct_operator_turn() {
     fs::create_dir_all(&temp_dir).unwrap();
     let writer_id = seed_agent(&pool, &temp_dir, "writer", true).await;
     sqlx::query(
-        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
-         VALUES ('m1','memory','zephyr','convention','global','positive','zephyr_protocol uses cargo test','active','now','now')",
+        "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
+         VALUES ('m1','general','writer','zephyr_protocol uses cargo test','bot','now')",
     )
     .execute(pool.as_ref())
     .await

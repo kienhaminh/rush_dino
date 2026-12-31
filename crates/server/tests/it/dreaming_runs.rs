@@ -31,7 +31,7 @@ async fn maintenance_is_local_and_undo_survives_the_next_run() {
     }
     let run = run_dream_for_tests(&h.state).await.unwrap();
     assert_eq!(run.status, "completed", "{run:?}");
-    assert_eq!((run.operations, run.tokens, run.observations), (1, 0, 0));
+    assert_eq!((run.operations, run.tokens), (1, 0));
     let journal = h.api.get("/api/dreams/journal").await;
     assert!(!journal.to_string().contains("private details"));
     let change = &journal["changes"][0];

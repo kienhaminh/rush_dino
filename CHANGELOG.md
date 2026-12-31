@@ -6,6 +6,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Brain: Memory, History and Skills share one plain layout, items under short headings.
 
+* Memory: Older memories and guidance still in use become ordinary notes; the rest is removed.
+
 * Groups: See active bots together in one row above the message box.
 
 * Chat: Keep table backgrounds consistent on hover and Thread actions clear of text.
