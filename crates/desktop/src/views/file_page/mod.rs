@@ -9,10 +9,12 @@ mod canvas;
 mod cursors;
 pub mod document;
 mod export;
+mod feed;
 mod header;
 mod leave;
 mod open;
 mod playback;
+mod round;
 mod song;
 mod table;
 mod team;
@@ -33,13 +35,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use self::feed::GroupFeed;
 use crate::models::canvas::CanvasState;
 use crate::models::cursors::CursorBoard;
 use crate::models::spaces::{FileDetail, FileKind, file_name};
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, RushTheme};
 use crate::views::composer::Picked;
-use crate::views::groups::feed::GroupFeed;
 
 /// How often an open file rereads what the server and the disk hold of it.
 const POLL: Duration = Duration::from_secs(2);
@@ -47,7 +49,7 @@ const POLL: Duration = Duration::from_secs(2);
 /// Whatever a view of the platform does with its keys, these stay the app's.
 #[cfg(target_os = "macos")]
 fn keep_app_keys(view: &gpui::NativeView) {
-    use crate::app_menu::{CloseWindow, Hide, Minimize, Quit};
+    use crate::platform::menu::{CloseWindow, Hide, Minimize, Quit};
     view.reserve_action::<CloseWindow>();
     view.reserve_action::<Quit>();
     view.reserve_action::<Hide>();
@@ -539,7 +541,7 @@ impl FilePage {
         })
         .detach();
         if let Some(detail) = this.connection.as_ref().and_then(|id| {
-            crate::client::app_cache::load_file_detail(id, &this.space_id, &this.path)
+            crate::client::cache::app::load_file_detail(id, &this.space_id, &this.path)
         }) {
             this.apply_detail(detail, cx);
         }
@@ -562,7 +564,7 @@ impl FilePage {
         };
         let rt = self.app_state.read(cx).runtime().clone();
         let (space_id, path, cached) = (self.space_id.clone(), self.path.clone(), detail.clone());
-        crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+        crate::client::cache::app::update_spaces(&identity, rt.handle(), |cache| {
             cache.put_file_detail(&space_id, &path, cached);
         });
     }
@@ -698,7 +700,7 @@ impl FilePage {
         self.detail = None;
         self.error = None;
         if let Some(detail) = self.connection.as_ref().and_then(|id| {
-            crate::client::app_cache::load_file_detail(id, &self.space_id, &self.path)
+            crate::client::cache::app::load_file_detail(id, &self.space_id, &self.path)
         }) {
             self.apply_detail(detail, cx);
         }

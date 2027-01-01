@@ -208,7 +208,7 @@ fn the_server_list_reads_with_missing_fields_and_unknown_actions() {
 // Failure cases: two bots that saved a file at nearly the same time both point at one bot's
 // change, or a cursor leaves its place while the bot reads before its next edit.
 #[test]
-fn changes_read_together_go_to_the_bot_that_took_on_that_place() {
+fn cursor_board_assigns_concurrent_changes_to_matching_bot_area() {
     let now = Instant::now();
     let mut board = CursorBoard::default();
     let edit = |seq| Some(step(seq, CursorAction::Edit, Some("Rain.song"), false));
@@ -234,7 +234,7 @@ fn changes_read_together_go_to_the_bot_that_took_on_that_place() {
 }
 
 #[test]
-fn an_area_finds_the_place_that_says_most_of_it() {
+fn find_area_matches_label_with_highest_word_overlap() {
     let names = ["Verse", "Verse 2", "Drums", "Drums, Verse 2", ""];
     let find = |area| find_area(area, names).map(|ix| names[ix]);
     assert_eq!(find("drums"), Some("Drums"));

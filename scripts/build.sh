@@ -4,8 +4,7 @@
 #
 #   scripts/build.sh [--app|--release|--open|--dmg]
 #
-# - (default, no args): debug-build the workspace with sccache fallback and
-#   prune stale Cargo artifacts via scripts/prune-target.sh.
+# - (default, no args): debug-build the workspace with sccache fallback.
 # - `--app` / `--release`: build `crates/desktop/` into `dist/RushDino.app` (debug or release).
 # - `--open`: build `dist/RushDino.app` and open it.
 # - `--dmg`: build a release `RushDino.app` in a temporary stage, sign/notarize if
@@ -34,12 +33,6 @@ if [[ $# -eq 1 ]]; then
 fi
 
 if [[ "$MODE" == "workspace" ]]; then
-  PRUNE="$(cd "$(dirname "$0")" && pwd)/prune-target.sh"
-  if [[ "${RUSHDINO_ARTIFACT_LEASE:-}" != "$PPID" ]]; then
-    exec "$PRUNE" run /bin/bash "$(cd "$(dirname "$0")" && pwd)/build.sh"
-  fi
-  # The coordinator owns the lease; build tools inherit neither it nor this marker.
-  unset RUSHDINO_ARTIFACT_LEASE
   cd "$(git rev-parse --show-toplevel)"
 
   if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then

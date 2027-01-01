@@ -23,11 +23,10 @@ mod native {
     use objc2_foundation::NSData;
     use objc2_pdf_kit::PDFDocument;
     use rushdino_desktop::{
-        assets::RushAssets,
-        fonts,
         models::spaces::FileKind,
+        platform::fonts,
         state::AppState,
-        theme,
+        theme::{self, assets::RushAssets},
         views::file_page::{
             FilePage,
             snapshot::{
@@ -215,7 +214,7 @@ setInterval(() => {
             gpui_component::init(app);
             markdown_editor::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|_| {
                 let mut s = AppState::new_idle();
                 s.api = Some(space.api.clone());

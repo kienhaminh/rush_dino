@@ -42,7 +42,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, h_flex,
+    Disableable, Icon, h_flex,
     input::{InputEvent, TextareaState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
@@ -59,18 +59,18 @@ use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
-    detail_heading, field_area, secondary_button,
+    self, ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, detail_heading, field_area,
+    secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
 
 use self::model::{
     Channel, ChannelChange, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState,
-    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, MemoryItem, MemoryKind,
-    NOTES_MAX_CHARS, NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, held_groups, held_messages,
-    list_sections, notes_body, notes_count_shown, people_rows, selected_channel, state_body,
-    state_needs_confirmation, work_rows,
+    ChannelWork, EMPTY_BODY, EMPTY_TITLE, KindMark, MemoryItem, MemoryKind, NOTES_MAX_CHARS,
+    NOTES_PLACEHOLDER, Tone, WorkIcon, held_groups, held_messages, list_sections, notes_body,
+    notes_count_shown, people_rows, selected_channel, state_body, state_needs_confirmation,
+    work_rows,
 };
 use crate::theme::TypeScale as _;
 
@@ -175,7 +175,7 @@ impl ChannelsView {
         if snapshot::current().is_some() {
             return;
         }
-        let Some(social) = identity.map(crate::client::app_cache::load_social) else {
+        let Some(social) = identity.map(crate::client::cache::app::load_social) else {
             return;
         };
         let Some(raw) = social.channels_list else {
@@ -201,7 +201,7 @@ impl ChannelsView {
             return;
         }
         let Some(cached) = identity.and_then(|id| {
-            crate::client::app_cache::load_social(id)
+            crate::client::cache::app::load_social(id)
                 .channel_details
                 .remove(channel_id)
         }) else {
@@ -487,7 +487,7 @@ impl ChannelsView {
                             {
                                 let rt = view.app_state.read(cx).runtime().clone();
                                 let picked = view.picked.clone();
-                                crate::client::app_cache::update_social(
+                                crate::client::cache::app::update_social(
                                     &identity,
                                     rt.handle(),
                                     |cache| {
@@ -606,7 +606,7 @@ impl ChannelsView {
                 {
                     let rt = view.app_state.read(cx).runtime().clone();
                     let channel_id = id.clone();
-                    crate::client::app_cache::update_social(&identity, rt.handle(), |cache| {
+                    crate::client::cache::app::update_social(&identity, rt.handle(), |cache| {
                         cache.update_channel_detail(&channel_id, |entry| {
                             if let Some(v) = cached_memory {
                                 entry.memory = Some(v);
@@ -656,7 +656,7 @@ impl ChannelsView {
         if let Some(identity) = identity {
             let rt = self.app_state.read(cx).runtime().clone();
             let picked = id;
-            crate::client::app_cache::update_social(&identity, rt.handle(), |cache| {
+            crate::client::cache::app::update_social(&identity, rt.handle(), |cache| {
                 cache.picked_channel = Some(picked);
             });
         }
@@ -782,15 +782,6 @@ impl ChannelsView {
             Err(message) => {
                 self.action_error = Some(message);
                 cx.notify();
-            }
-        }
-    }
-
-    fn open_work(&self, link: &WorkLink, cx: &mut Context<Self>) {
-        match link {
-            WorkLink::Attention => {
-                self.app_state
-                    .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
             }
         }
     }
@@ -1098,7 +1089,7 @@ impl ChannelsView {
         let is_selected = selected == Some(channel.id.as_str());
         let id = channel.id.clone();
         let meta = channel.list_meta();
-        let logo = crate::brand_logos::render_provider_logo(&channel.platform, 14.0, cx);
+        let logo = crate::theme::logos::render_provider_logo(&channel.platform, 14.0, cx);
         let avatar = div()
             .relative()
             .flex_shrink_0()
@@ -1248,7 +1239,7 @@ impl ChannelsView {
             .gap_2()
             .items_center()
             .child(
-                match crate::brand_logos::render_provider_logo(&channel.platform, 18.0, cx) {
+                match crate::theme::logos::render_provider_logo(&channel.platform, 18.0, cx) {
                     Some(logo) => {
                         let platform = model::platform_label(&channel.platform).to_owned();
                         div()
@@ -1790,7 +1781,7 @@ fn work_row(
     index: usize,
     item: &ChannelWork,
     rush: &RushTheme,
-    cx: &mut Context<ChannelsView>,
+    _cx: &mut Context<ChannelsView>,
 ) -> AnyElement {
     let icon = match item.icon() {
         WorkIcon::Task => KitIcon::Columns3,
@@ -1798,21 +1789,14 @@ fn work_row(
         WorkIcon::Blocker => KitIcon::CircleAlert,
         WorkIcon::Review => KitIcon::Eye,
     };
-    let (label, tone) = item.chip();
     let status = h_flex()
         .flex_shrink_0()
         .gap_1p5()
         .items_center()
         .type_size(TYPE_MICRO)
-        .map(|this| match tone {
-            ChipTone::NeedsYou => this
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.attention)
-                .child(dot(rush.attention_fill)),
-            ChipTone::Neutral => this.text_color(rush.text_muted).child(dot(rush.text_muted)),
-        })
-        .child(label);
-    let link = item.link();
+        .text_color(rush.text_muted)
+        .child(dot(rush.text_muted))
+        .child("Open");
     h_flex()
         .id(("channel-work", index))
         .rounded(theme::RADIUS_MD)
@@ -1848,22 +1832,7 @@ fn work_row(
                 .child(line(item.byline().to_owned(), TYPE_MICRO, rush.text_subtle)),
         )
         .child(status)
-        .map(|this| {
-            let Some(link) = link else {
-                return this.into_any_element();
-            };
-            this.cursor_pointer()
-                .smooth()
-                .hover_bg(rush.fill)
-                .active_bg(rush.selection)
-                .on_click(cx.listener(move |this, _, _, cx| this.open_work(&link, cx)))
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.icon),
-                )
-                .into_any_element()
-        })
+        .into_any_element()
 }
 
 impl Render for ChannelsView {

@@ -26,14 +26,14 @@ use gpui_component::{
 };
 
 use self::list::{Catalog, Choice, InUse, Place, Row, bots_line, choice_of, models_in_use};
-use crate::brand_logos::render_provider_logo;
-use crate::menu_bar::bot_name;
 use crate::models::{
     AgentSetupPatch, ProviderProfileSummary, effort_label, effort_options, saved_effort,
     selected_effort_index,
 };
 use crate::shell::quota::exhausted_quotas;
+use crate::shell::tray::bot_name;
 use crate::state::{AppState, SettingsSectionKind};
+use crate::theme::logos::render_provider_logo;
 use crate::theme::popover::popover_theme;
 use crate::theme::{
     ICON_LG, OPTION_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _, option_heading,

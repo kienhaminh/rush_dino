@@ -93,7 +93,7 @@ impl Deck {
 // Failure cases: all slides lie over each other on the board; a click on the slide before, heard
 // late, turns the deck back to it.
 #[gpui::test]
-fn the_stage_has_one_slide_and_the_list_all(cx: &mut TestAppContext) {
+fn deck_stage_renders_active_slide_and_ignores_stale_selection(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "Stage");
     assert_eq!(deck.list(cx), "*Intro, Plan, End");
     let stage = |cx: &mut VisualTestContext| {
@@ -130,7 +130,7 @@ fn the_stage_has_one_slide_and_the_list_all(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_new_slide_follows_the_shown_one_and_undo_takes_it_back(cx: &mut TestAppContext) {
+fn deck_create_duplicate_and_undo_redo_preserve_slide_order_and_notes(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "New slide");
     deck.0
         .page
@@ -165,7 +165,7 @@ fn a_new_slide_follows_the_shown_one_and_undo_takes_it_back(cx: &mut TestAppCont
 
 // Failure case: undo brings the slide back at the end, without its notes.
 #[gpui::test]
-fn a_deleted_slide_comes_back_where_it_was_with_its_notes(cx: &mut TestAppContext) {
+fn deck_undo_restores_deleted_slide_at_original_index_with_notes(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "Delete slide");
     deck.0.page.update(cx, |page, cx| page.delete_picked(cx));
     assert_eq!(deck.list(cx), "*Plan, End");
@@ -179,7 +179,7 @@ fn a_deleted_slide_comes_back_where_it_was_with_its_notes(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn slides_change_places_and_are_skipped(cx: &mut TestAppContext) {
+fn deck_reorder_skip_and_undo_preserve_external_notes_edit(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "Order");
     let end = deck.0.path("End.html");
     deck.0
@@ -217,7 +217,7 @@ fn slides_change_places_and_are_skipped(cx: &mut TestAppContext) {
 
 // Failure case: the notes a user types are gone when the list cannot be written just then.
 #[gpui::test]
-fn notes_are_saved_beside_what_a_bot_writes(cx: &mut TestAppContext) {
+fn deck_notes_merge_with_external_edits_and_recover_after_corrupt_json(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "Notes");
     deck.turn(cx, Command::Next);
     cx.run_until_parked();
@@ -239,7 +239,7 @@ fn notes_are_saved_beside_what_a_bot_writes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn when_a_bot_deletes_the_shown_slide_its_neighbour_is_shown(cx: &mut TestAppContext) {
+fn deck_external_slide_deletion_selects_neighbor_or_clears_when_empty(cx: &mut TestAppContext) {
     let (deck, cx) = Deck::open(cx, "Gone");
     deck.turn(cx, Command::Last);
     std::fs::remove_file(deck.0.folder.join("End.html")).unwrap();

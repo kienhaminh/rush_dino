@@ -263,7 +263,7 @@ impl RoutinesDialog {
         let Some(identity) = self.app_state.read(cx).server_identity() else {
             return;
         };
-        let social = crate::client::app_cache::load_social(&identity);
+        let social = crate::client::cache::app::load_social(&identity);
         if let Some(entry) = social.routines.get(&self.agent_id)
             && let Ok(list) = serde_json::from_value::<Items<Routine>>(entry.value.clone())
         {
@@ -315,7 +315,7 @@ impl RoutinesDialog {
                             {
                                 let agent_id = view.agent_id.clone();
                                 let rt = view.app_state.read(cx).runtime().clone();
-                                crate::client::app_cache::update_social(
+                                crate::client::cache::app::update_social(
                                     &identity,
                                     rt.handle(),
                                     |cache| {
@@ -352,7 +352,7 @@ impl RoutinesDialog {
                             && view.app_state.read(cx).server_identity().as_ref() == Some(&identity)
                         {
                             let rt = view.app_state.read(cx).runtime().clone();
-                            crate::client::app_cache::update_social(
+                            crate::client::cache::app::update_social(
                                 &identity,
                                 rt.handle(),
                                 |cache| {

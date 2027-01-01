@@ -235,7 +235,7 @@ impl FilePage {
     /// asked for nothing yet, but have a picture.
     fn slides_that_name(&self, path: &str) -> Vec<String> {
         let name = file_name(path);
-        let names = [name.to_owned(), crate::web_page::encoded(name)];
+        let names = [name.to_owned(), crate::runtime::sandbox::encoded(name)];
         let slides = self.canvas.slides().iter().filter(|slide| {
             let text = self.live.text_of(&slide.path);
             text.is_some_and(|text| names.iter().any(|name| text.contains(name)))

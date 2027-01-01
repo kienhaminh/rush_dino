@@ -811,7 +811,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_number_keeps_the_unit_the_value_had() {
+    fn with_unit_preserves_existing_css_unit_and_falls_back_for_vars() {
         let write = |written, before| with_unit(written, before, None);
         assert_eq!(write("8", "12px"), "8px");
         assert_eq!(write(" 1.5 ", "1.25rem"), "1.5rem");
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_colors_are_offered_by_name() {
+    fn named_colors_resolves_token_aliases_and_filters_non_colors() {
         let sheet = Sheet::read(
             ":root { --ink: #111827; --text: var(--ink); --gap: 8px; --odd: oklch(0.6 0.2 20) }",
         );

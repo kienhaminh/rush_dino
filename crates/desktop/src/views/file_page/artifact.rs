@@ -8,8 +8,8 @@ use gpui_component::{Root, TitleBar, v_flex};
 
 use super::{FilePage, Leave, LeaveNow};
 use crate::{
-    app_menu::{CloseWindow, Minimize, Zoom},
     models::spaces::{canonical_space_id, file_name, space_relative_path},
+    platform::menu::{CloseWindow, Minimize, Zoom},
     state::{AppState, NavSection},
     theme::ActiveRushTheme as _,
     views::chat::ChatView,
@@ -116,7 +116,7 @@ pub(crate) fn open_artifact(
             cx,
         ))),
         window_min_size: Some(size(px(720.), px(480.))),
-        app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
+        app_id: Some(crate::platform::macos::APP_BUNDLE_ID.to_owned()),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title.clone().into()),
             traffic_light_position: Some(crate::shell::TRAFFIC_LIGHTS_ORIGIN),
@@ -158,7 +158,7 @@ pub(crate) fn open_artifact(
                 window.remove_window();
                 if event.0 == Leave::Quit {
                     cx.defer(|cx| {
-                        if !check_artifact_edits(cx) && !crate::menu_bar::quit(cx) {
+                        if !check_artifact_edits(cx) && !crate::shell::tray::quit(cx) {
                             cx.quit();
                         }
                     });
@@ -172,8 +172,8 @@ pub(crate) fn open_artifact(
         });
         cx.new(|cx| {
             Root::new(view, window, cx)
-                .font_weight(crate::fonts::UI_BODY_WEIGHT)
-                .font_features(crate::fonts::ui_font_features())
+                .font_weight(crate::platform::fonts::UI_BODY_WEIGHT)
+                .font_features(crate::platform::fonts::ui_font_features())
         })
     })
     .is_ok()

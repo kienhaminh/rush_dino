@@ -10,11 +10,7 @@ use tiny_skia::{
 pub(super) const SOURCES: [&str; Species::ALL.len()] = {
     macro_rules! head {
         ($name:literal) => {
-            include_str!(concat!(
-                "../../../../../assets/mascot/vector/",
-                $name,
-                ".svg"
-            ))
+            include_str!(concat!("../../assets/vector/", $name, ".svg"))
         };
     }
     [

@@ -172,10 +172,14 @@ jobs:
           fi
           python3 scripts/release_compatibility.py "$TAG" > rushdino-compatibility.json
           if gh release view "$TAG" >/dev/null 2>&1; then
-            bash scripts/upload-release-compatibility.sh "$TAG"
+            published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            if grep -qxF "rushdino-compatibility.json" <<<"$published"; then
+              gh release download "$TAG" --pattern "rushdino-compatibility.json" --output - | cmp "rushdino-compatibility.json" -
+            else
+              gh release upload "$TAG" "rushdino-compatibility.json"
+            fi
             # A Mac may have published this release with scripts/local-desktop-release.sh.
             # Keep the files it verified and add only the missing ones.
-            published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
             for file in dist/*; do
               name="$(basename "$file")"
               if grep -qxF "$name" <<<"$published"; then

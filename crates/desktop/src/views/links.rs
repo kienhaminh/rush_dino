@@ -52,7 +52,7 @@ pub fn hovered_web_link(cx: &App) -> Option<String> {
 }
 
 fn browser_enabled(cx: &App) -> bool {
-    crate::browser::AVAILABLE
+    crate::runtime::browser::AVAILABLE
         && cx
             .try_global::<LinkTarget>()
             .and_then(|target| target.0.upgrade())
@@ -294,7 +294,7 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             let _ = target.update(cx, |state, cx| open_local_file_link(state, path, cx));
         }
         MessageLink::External => {
-            if is_web_url(href) && crate::browser::AVAILABLE {
+            if is_web_url(href) && crate::runtime::browser::AVAILABLE {
                 open_in_built_in_browser(href, cx);
             } else {
                 let _ = open::that(href);
@@ -328,49 +328,6 @@ fn open_local_file_link(state: &mut AppState, path: PathBuf, cx: &mut gpui::Cont
         state.last_error = Some(err);
         cx.notify();
     }
-}
-
-/// Reads a Space file's text for a widget that shows it, then hands the text (or why it
-/// could not be read) to `done`.
-pub(crate) fn read_space_text(
-    space_id: String,
-    path: String,
-    cx: &mut App,
-    done: impl FnOnce(Result<String, String>, &mut App) + 'static,
-) {
-    if !crate::models::spaces::space_relative_path(&path) {
-        done(Err("invalid path".to_owned()), cx);
-        return;
-    }
-    let space_id = crate::models::spaces::canonical_space_id(&space_id).to_owned();
-    let Some(target) = cx
-        .try_global::<LinkTarget>()
-        .and_then(|target| target.0.upgrade())
-    else {
-        done(Err("the app is still starting".to_owned()), cx);
-        return;
-    };
-    let Some(api) = target.read(cx).api.clone() else {
-        done(Err("the server is not connected".to_owned()), cx);
-        return;
-    };
-    target.update(cx, |state, cx| {
-        state.spawn_tokio(
-            cx,
-            async move { api.space_read_file(&space_id, &path).await },
-            move |_, result, cx| {
-                let text = match result {
-                    Ok(content) if content.file.truncated => Err("it is too large".to_owned()),
-                    Ok(content) => content
-                        .file
-                        .content
-                        .ok_or_else(|| "is not a text file".to_owned()),
-                    Err(err) => Err(err.message),
-                };
-                done(text, cx);
-            },
-        );
-    });
 }
 
 pub(super) fn link_state(cx: &App) -> Option<gpui::Entity<AppState>> {

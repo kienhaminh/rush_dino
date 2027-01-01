@@ -23,12 +23,12 @@ mod native {
     use gpui_component::Root;
     use image::{Rgba, RgbaImage};
     use rushdino_desktop::{
-        assets::RushAssets,
-        browser::PickedPoint,
-        fonts,
         models::{AgentSummary, ChatMessage, ChatRole, HealthResponse},
+        platform::fonts,
+        runtime::browser::PickedPoint,
         shell::RootShell,
         state::{AppState, ServerStatus},
+        theme::assets::RushAssets,
         theme::{self, AppearancePreference},
         views::BrowserPane,
     };
@@ -124,7 +124,7 @@ mod native {
 
     fn settle(cx: &mut VisualTestAppContext, window: gpui::AnyWindowHandle) {
         for _ in 0..4 {
-            rushdino_desktop::browser::pump_events();
+            rushdino_desktop::runtime::browser::pump_events();
             turn();
             cx.advance_clock(Duration::from_millis(60));
             cx.run_until_parked();
@@ -195,7 +195,7 @@ mod native {
         if let Ok(Some(mut rx)) = web_rx {
             let deadline = Instant::now() + Duration::from_secs(5);
             let web_bytes = loop {
-                rushdino_desktop::browser::pump_events();
+                rushdino_desktop::runtime::browser::pump_events();
                 turn();
                 if let Ok(Some(res)) = rx.try_recv() {
                     break res.ok();
@@ -284,7 +284,8 @@ mod native {
     }
 
     pub fn run() {
-        rushdino_desktop::browser::init_runtime().expect("CEF runtime failed to initialize");
+        rushdino_desktop::runtime::browser::init_runtime()
+            .expect("CEF runtime failed to initialize");
         let out_dir = std::env::var_os("RUSHDINO_BROWSER_SHOTS")
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("rushdino-browser-shots"));
@@ -303,7 +304,7 @@ mod native {
             gpui_component::init(app);
             markdown_editor::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|cx| {
                 let mut s = AppState::new_idle();
                 let health = HealthResponse {
@@ -374,15 +375,8 @@ mod native {
                 settle(&mut cx, window);
                 let found = cx.update(|app| shell_slot.borrow().as_ref()?.read(app).browser_pane());
                 if let Some(pane) = found {
-                    pane.update(&mut cx, |p, cx| {
+                    pane.update(&mut cx, |p, _cx| {
                         p.snapshot_use_temp_pins(pins_path.clone());
-                        p.snapshot_set_groups(
-                            vec![
-                                ("grp-web".to_owned(), "Web Team".to_owned()),
-                                ("grp-launch".to_owned(), "Launch Review".to_owned()),
-                            ],
-                            cx,
-                        );
                     });
                     break pane;
                 }
@@ -522,7 +516,7 @@ mod native {
         drop(pane);
         drop(shell_slot);
         drop(cx);
-        rushdino_desktop::browser::shutdown();
+        rushdino_desktop::runtime::browser::shutdown();
     }
 }
 

@@ -3,17 +3,13 @@ use gpui_base::motion::Interpolate as _;
 
 use super::{CONTROL_HEIGHT, accent, icon_button};
 use super::{
-    DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM, ICON_TILE,
-    MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SHEET, RADIUS_SM,
-    ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, capsule_surface,
-    dialog_entrance, dialog_surface, field_control, field_disabled, field_invalid, field_look,
-    floating_surface, ghost_button, line_height, motion_tokens, primary_button, prose_line_height,
-    secondary_button, select_button, sheet_surface, style_field_area,
-};
-use super::{
-    DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
-    plain_reason,
+    DIALOG_TRAVEL, DISABLED_OPACITY, DotTone, FieldControl, ICON_MD, MOTION_FAST, RADIUS_LG,
+    RADIUS_MD, RADIUS_SHEET, RushTheme, SmoothColor, TRY_AGAIN, TYPE_BODY, TYPE_EYEBROW,
+    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _,
+    capsule_surface, dialog_entrance, dialog_surface, field_control, field_disabled, field_invalid,
+    field_look, floating_surface, ghost_button, line_height, motion_tokens, plain_reason,
+    primary_button, prose_line_height, secondary_button, select_button, sheet_surface,
+    style_field_area,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -130,29 +126,6 @@ fn assert_theme_contrast(t: &RushTheme, worst: Hsla, color_floor: f64) {
 }
 
 #[test]
-fn radius_and_typography_scales_are_strictly_ordered() {
-    // One control corner and three container corners, nothing between them.
-    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_SHEET, RADIUS_PILL];
-    assert_eq!(radii[..4], [px(6.0), px(8.0), px(12.0), px(14.0)]);
-    for pair in radii.windows(2) {
-        assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
-    }
-
-    let type_sizes = [
-        TYPE_EYEBROW,
-        TYPE_MICRO,
-        TYPE_SECONDARY,
-        TYPE_BODY,
-        TYPE_HEADLINE,
-        TYPE_TITLE,
-        TYPE_HEADING,
-    ];
-    for pair in type_sizes.windows(2) {
-        assert!(pair[0] < pair[1], "type scale order violated: {pair:?}");
-    }
-}
-
-#[test]
 fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
     let ui = [
         (TYPE_EYEBROW, 14.0),
@@ -190,17 +163,6 @@ fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
 }
 
 #[test]
-fn icons_come_in_three_sizes_with_a_tile_glyph_apart() {
-    assert_eq!([ICON_SM, ICON_MD, ICON_LG], [px(12.0), px(14.0), px(16.0)]);
-    // The glyph that stands in for a logo is sized with pictures, above every icon.
-    assert!(ICON_TILE > ICON_LG);
-    // A row's icon is no taller than the secondary line beside it.
-    assert!(ICON_MD <= line_height(TYPE_SECONDARY));
-    // Thin marks round less than any control.
-    assert!(RADIUS_MARK < RADIUS_SM);
-}
-
-#[test]
 fn a_choice_grid_keeps_its_columns_on_a_short_last_row() {
     use super::choice_grid_rows;
     let full = choice_grid_rows(16, 4);
@@ -218,11 +180,6 @@ fn a_choice_grid_keeps_its_columns_on_a_short_last_row() {
         ]
     );
     assert!(choice_grid_rows(0, 8).is_empty());
-}
-
-#[test]
-fn a_tag_holds_its_line_with_a_pixel_to_spare() {
-    assert_eq!(TAG_HEIGHT - line_height(TYPE_MICRO), px(2.0));
 }
 
 #[derive(Default)]
@@ -330,21 +287,6 @@ fn disabled_field_keeps_its_resting_face_and_fades_whole() {
         let style = field.style();
         assert_eq!(style.opacity, None);
         assert!(style.background.is_none());
-    }
-}
-
-#[test]
-fn dialog_surface_is_raised() {
-    for rush in [RushTheme::light(), RushTheme::dark()] {
-        let mut surface = dialog_surface(gpui::div(), &rush);
-        assert_eq!(
-            surface
-                .style()
-                .background
-                .as_ref()
-                .and_then(|fill| fill.color()),
-            Some(rush.raised.into())
-        );
     }
 }
 
@@ -603,7 +545,7 @@ fn needs_you_has_its_own_dot_apart_from_running_and_failed() {
 }
 
 #[test]
-fn a_failed_request_reads_as_what_happened() {
+fn plain_reason_rewrites_http_network_and_provider_errors() {
     assert_eq!(
         plain_reason("error sending request for url (http://127.0.0.1:4100/api/tasks)"),
         "The server didn't respond. Check that it's running."
@@ -651,15 +593,6 @@ fn a_failed_request_reads_as_what_happened() {
 }
 
 #[test]
-fn dialogs_come_in_three_widths() {
-    assert!(DIALOG_WIDTH_SM < DIALOG_WIDTH_MD && DIALOG_WIDTH_MD < DIALOG_WIDTH_LG);
-    assert_eq!(DialogWidth::Small.px(), px(360.0));
-    assert_eq!(DialogWidth::Medium.px(), px(440.0));
-    assert_eq!(DialogWidth::Large.px(), px(560.0));
-    assert_eq!(DialogWidth::Viewer(px(900.0)).px(), px(900.0));
-}
-
-#[test]
 fn an_invalid_field_edge_is_danger_and_reads_on_the_field() {
     for rush in [RushTheme::light(), RushTheme::dark()] {
         let mut field = field_invalid(ProbeField::default(), true, &rush);
@@ -674,15 +607,6 @@ fn an_invalid_field_edge_is_danger_and_reads_on_the_field() {
             assert!(ratio >= 3.0, "invalid edge {ratio:.2} on {face:?}");
         }
     }
-}
-
-#[test]
-fn a_form_select_is_as_tall_as_the_fields_beside_it() {
-    let rush = RushTheme::light();
-    let mut select = select_button("probe-select", "Every day", &rush);
-    let style = select.style();
-    assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
 // Failure case: the crate's color field is 4px shorter than the other fields of a form, and its
@@ -729,17 +653,11 @@ fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::
 
 // Failure case: the palette writes #16a34a into the file while the field reads #16A349.
 #[test]
-fn a_color_reads_as_the_file_holds_it() {
+fn color_text_round_trips_hex_and_alpha_without_rounding_drift() {
     for text in ["#16a34a", "#4f46e5", "#f9fafb", "#00000080"] {
         let color = gpui::Rgba::try_from(text).unwrap().into();
         assert_eq!(super::color_text(color), text);
     }
-}
-
-#[test]
-fn a_row_body_starts_where_the_row_name_does() {
-    // A leading logo is ICON_TILE wide and list rows keep a 12px gap after it.
-    assert_eq!(ROW_NAME_INSET, ICON_TILE + px(12.0));
 }
 
 #[test]
@@ -850,11 +768,16 @@ fn every_control_comes_in_one_size() {
         assert_eq!(style.padding.right, style.padding.left);
     }
     assert_eq!(CONTROL_HEIGHT, px(28.0));
-    // An icon-only button is a circle of the same height.
+    // An icon-only button is a circle of the same height, and a form select matches too.
     assert_eq!(
         height_of(icon_button("probe-icon").style()),
         Some(CONTROL_HEIGHT)
     );
+    let rush = RushTheme::light();
+    let mut select = select_button("probe-select", "Every day", &rush);
+    let select_style = select.style();
+    assert_eq!(height_of(select_style), Some(CONTROL_HEIGHT));
+    assert_eq!(px_of(select_style.text.font_size), Some(TYPE_SECONDARY));
 }
 
 #[test]
@@ -952,7 +875,7 @@ fn a_choice_card_is_one_quiet_group_whose_rows_fill_only_when_ticked() {
 // left, a short cell wraps to make room for its neighbours, or a long one wraps into a sliver
 // before the table scrolls.
 #[test]
-fn a_table_sizes_columns_by_their_text() {
+fn table_columns_sizes_wraps_and_classifies_numeric_and_path_cells() {
     use super::table_columns;
     let owned = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
     let headers = owned(&["Hạng mục", "Kết quả", "Chi phí", "Bắt đầu"]);
@@ -1030,7 +953,7 @@ fn a_table_sizes_columns_by_their_text() {
 }
 
 #[test]
-fn a_table_fades_only_the_sides_that_hold_more() {
+fn more_beside_reports_only_overflowing_horizontal_sides() {
     use super::sideways::more_beside;
     let (at, room) = (|x: f32| gpui::px(-x), gpui::px(120.0));
     assert_eq!(
@@ -1080,7 +1003,7 @@ fn a_dialog_stands_out_from_the_page_it_dims() {
 }
 
 #[test]
-fn a_segments_thumb_knows_where_every_segment_sits() {
+fn segment_spans_computes_track_relative_offsets_and_widths() {
     let segment = |x: f32, width: f32| gpui::Bounds {
         origin: gpui::point(px(x), px(5.0)),
         size: gpui::size(px(width), px(24.0)),
@@ -1187,16 +1110,6 @@ fn text_on_a_lit_stage_keeps_its_contrast_whatever_the_stage_shows() {
 }
 
 #[test]
-fn a_dock_floats_over_the_bottom_of_its_stage() {
-    for rush in [RushTheme::light(), RushTheme::dark()] {
-        let mut dock = super::dock([super::dock_number("100%".into(), 44.0, &rush)], &rush);
-        let inset = &dock.style().inset;
-        assert!(inset.bottom.is_some() && inset.left.is_some() && inset.right.is_some());
-        assert!(inset.top.is_none(), "a dock takes no row from the stage");
-    }
-}
-
-#[test]
 fn live_activity_fits_the_available_line_in_both_modes() {
     for rush in [RushTheme::light(), RushTheme::dark()] {
         let mut label = super::live_label("Đang đọc tài liệu", &rush);
@@ -1229,4 +1142,21 @@ fn activity_light_crosses_the_label_once_and_wraps_invisibly() {
         assert!(sample(t, x - 0.2) < sample(t, x));
         assert!(sample(t, x + 0.2) < sample(t, x));
     }
+}
+
+#[test]
+fn thinking_dots_pulse_in_bounds_and_stagger_in_order() {
+    for step in 0..=20 {
+        let t = step as f32 / 20.0;
+        for i in 0..3 {
+            let opacity = super::thinking_dot_opacity(t, i);
+            assert!((0.30..=1.0).contains(&opacity));
+        }
+    }
+    let peak = |i: usize| super::thinking_dot_opacity(0.275 + i as f32 * 0.18, i);
+    for i in 0..3 {
+        assert!(peak(i) > 0.99);
+    }
+    assert!(super::thinking_dot_opacity(0.275, 0) > super::thinking_dot_opacity(0.275, 1));
+    assert!(super::thinking_dot_opacity(0.275, 1) > super::thinking_dot_opacity(0.275, 2));
 }

@@ -68,7 +68,7 @@ mod tests {
     // Failure cases: the cursor of a bot that edits one paragraph rests on another, a text cut
     // short points past its end, or a file that did not change moves a cursor.
     #[test]
-    fn a_doc_points_at_the_block_that_changed_under_its_heading() {
+    fn doc_change_finds_modified_block_and_enclosing_heading() {
         let found = change(PLAN, &PLAN.replace("Ten.", "Twelve."), true).unwrap();
         assert_eq!(found.what.as_deref(), Some("Costs"));
         assert_eq!(found.spots, [block(3), "line-6".into()]);
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_points_at_its_first_changed_line() {
+    fn text_change_finds_first_modified_line_and_clamps_truncation() {
         let found = change("a\nb\nc", "a\nB\nC", false).unwrap();
         assert_eq!(found.what.as_deref(), Some("line 2"));
         assert_eq!(found.spots, ["line-1"]);

@@ -37,7 +37,7 @@ sys.exit(not (health.get("status") == "ok" and health.get("service") == "rushdin
 }
 
 wait_for_server
-database=/data/rushdino/data.db
+database=/data/rushdino/sessions.db
 docker exec "$container" test -s "$database"
 docker exec "$container" /usr/local/bin/entrypoint.sh --backup
 inode=$(docker exec "$container" stat -c %i "$database")

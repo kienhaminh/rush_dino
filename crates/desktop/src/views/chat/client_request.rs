@@ -11,8 +11,8 @@ use gpui::{
 
 use super::cli_intent::{CliIntent, cli_intent};
 
-use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;
+use crate::runtime::computer::{self, ClientTask};
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -614,7 +614,7 @@ mod tests {
             Json, Router,
             routing::{get, post},
         };
-        let original = request("r1", "desktop-peer:builder");
+        let original = request("r1", "bot:builder");
         let posted = Arc::new(AtomicUsize::new(0));
         let response = original.clone();
         let count = Arc::clone(&posted);
@@ -641,7 +641,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let api =
             crate::client::ApiClient::new(format!("http://{address}"), &"00".repeat(32)).unwrap();
-        let wrong_conversation = request("r1", "desktop-peer:reviewer");
+        let wrong_conversation = request("r1", "bot:reviewer");
         assert!(matches!(
             submit_if_pending(&api, &wrong_conversation, Some("result".into())).await,
             Err(SubmitError::Stale)

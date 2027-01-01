@@ -13,11 +13,11 @@ mod native {
     };
     use gpui_component::Root;
     use rushdino_desktop::{
-        assets::RushAssets,
-        client::composer_drafts::ComposerDraftStore,
-        fonts,
+        client::cache::composer::ComposerDraftStore,
+        platform::fonts,
         state::AppState,
         theme,
+        theme::assets::RushAssets,
         views::composer::{Composer, ComposerEvent, ComposerMessage},
     };
     use std::{
@@ -59,7 +59,7 @@ mod native {
             fonts::register_fonts(app).unwrap();
             gpui_component::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|_| {
                 let mut state = AppState::new_idle();
                 if optimistic {

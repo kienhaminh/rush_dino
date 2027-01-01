@@ -442,7 +442,7 @@ mod tests {
     // Failure cases: a tall page leaves a strip without keys, a short one gets keys it can't
     // show, or the range runs off either end of the keyboard.
     #[test]
-    fn the_keyboard_fills_the_room_it_has() {
+    fn key_range_expands_around_notes_and_clamps_to_midi_bounds() {
         assert_eq!(
             key_range(60, 72, px(0.0)),
             (54, 78),

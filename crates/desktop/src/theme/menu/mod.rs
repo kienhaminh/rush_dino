@@ -399,7 +399,7 @@ mod tests {
     // Failure case: a message with nothing to copy opens a menu that begins with a line, because
     // the group before the line is empty there.
     #[test]
-    fn a_separator_stands_only_between_two_groups() {
+    fn menu_tidy_collapses_and_trims_redundant_separators() {
         let menu = Menu::default()
             .separator()
             .item(MenuItem::new("Copy"))
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_with_nothing_to_choose_is_empty() {
+    fn menu_is_empty_ignores_labels_and_separators() {
         assert!(Menu::default().label("File Type").separator().is_empty());
         assert!(!Menu::default().item(MenuItem::new("Copy")).is_empty());
     }
@@ -421,7 +421,7 @@ mod tests {
     // or an item with keys stands further in than its neighbour without them.
     #[cfg(feature = "visual-snapshot")]
     #[gpui::test]
-    fn the_names_and_keys_of_a_menu_stand_in_columns(cx: &mut gpui::TestAppContext) {
+    fn popup_menu_aligns_item_labels_and_shortcut_columns(cx: &mut gpui::TestAppContext) {
         use gpui::px;
         use gpui_kit_assets::IconName as KitIcon;
         cx.update(|cx| {

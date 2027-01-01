@@ -8,7 +8,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::header::notice_line;
 use super::{FileKind, FilePage, spawn_api};
-use crate::exports::{Exported, Written};
+use crate::runtime::exports::{Exported, Written};
 use crate::theme::{RushTheme, action_icon};
 
 /// What a file is exported as.

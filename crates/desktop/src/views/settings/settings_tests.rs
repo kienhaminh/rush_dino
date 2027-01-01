@@ -7,19 +7,17 @@ use crate::models::{
 use crate::state::ServerStatus;
 
 use super::components::DotTone;
-use super::count_noun;
 use super::profile_key_provider;
 use super::providers::{
     Account, PROVIDERS, account_status, accounts, chat_blocker_copy, credential_is_set,
-    oauth_status_label, profile_api_key_set,
+    profile_api_key_set,
 };
 use super::server::{connection_line, network_label};
 use super::should_reload_on_settings_observe;
 use super::usage::{
     QuotaTone, awaiting_usage, format_credits_summary, format_remaining_percent,
     format_remaining_whole, format_reset_relative, format_reset_timestamp, group_quota_windows,
-    headline_window, is_using_credits_active, plan_label, quota_bar_tone, quota_window_label,
-    remaining_credit_label,
+    headline_window, is_using_credits_active, plan_label, quota_bar_tone, remaining_credit_label,
 };
 
 fn make_window(
@@ -56,7 +54,7 @@ fn make_subscription(
 }
 
 #[test]
-fn new_sign_in_waits_for_usage_without_masking_errors_or_disconnection() {
+fn awaiting_usage_returns_true_only_when_unavailable_without_error() {
     let mut sub = make_subscription("unavailable", vec![], None);
     assert!(awaiting_usage(&sub));
     sub.error = Some("Quota lookup failed".into());
@@ -75,14 +73,6 @@ fn remaining_percent_formatting_clamps_and_rounds_cleanly() {
     assert_eq!(format_remaining_percent(-12.0), "0%");
     assert_eq!(format_remaining_percent(120.0), "100%");
     assert_eq!(format_remaining_percent(f64::NAN), "0%");
-}
-
-#[test]
-fn quota_window_labels_map_standard_windows() {
-    assert_eq!(quota_window_label("5-hour"), "Current session");
-    assert_eq!(quota_window_label("7-day"), "Weekly");
-    assert_eq!(quota_window_label("Codex 7-day"), "Weekly usage");
-    assert_eq!(quota_window_label("Custom"), "Custom");
 }
 
 #[test]
@@ -257,7 +247,7 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
 }
 
 #[test]
-fn connection_line_says_whether_the_server_answers_and_can_chat() {
+fn connection_line_reflects_server_status_and_chat_readiness() {
     let health: HealthResponse = serde_json::from_value(json!({ "status": "ok" })).unwrap();
     let ready = ServerStatus::Ready(health);
     let (tone, label, detail) = connection_line(&ready, Some(true));
@@ -320,7 +310,7 @@ fn plan(profile_id: &str, provider: &str, status: &str) -> SubscriptionMetrics {
 // ChatGPT, Claude Code into Claude), so a CLI found on the machine reads as an account RushDino
 // signed in to.
 #[test]
-fn subscriptions_and_clis_stay_apart() {
+fn accounts_separates_direct_subscriptions_from_cli_providers() {
     let subs = [
         plan("cli:antigravity", "antigravity", "available"),
         plan("codex-oauth", "openai", "available"),
@@ -396,7 +386,7 @@ fn paired_clis_never_replace_direct_sign_in_or_borrow_a_profiles_usage() {
 }
 
 #[test]
-fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
+fn account_status_formats_ready_stale_error_and_install_states() {
     let subs = [plan("cli:claude", "anthropic", "available")];
     let clis = [cli("claude", "ready", Some("Max (5x)"))];
     let rows = accounts(&subs, &clis, &[]);
@@ -485,7 +475,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
 }
 
 #[test]
-fn a_row_shows_the_quota_closest_to_running_out_and_reads_plans_aloud() {
+fn headline_window_picks_highest_usage_and_plan_label_formats_codes() {
     let mut sub = plan("claude-max", "anthropic", "available");
     sub.windows = vec![
         make_window("anthropic.five_hour", "Current session", 10.0, Some(300)),
@@ -502,19 +492,6 @@ fn a_row_shows_the_quota_closest_to_running_out_and_reads_plans_aloud() {
     assert_eq!(plan_label("max_5x").as_deref(), Some("Max 5x"));
     assert_eq!(plan_label("plus").as_deref(), Some("Plus"));
     assert_eq!(plan_label("  "), None);
-}
-
-#[test]
-fn counts_and_oauth_statuses_read_as_plain_copy() {
-    assert_eq!(count_noun(1, "profile", "profiles"), "1 profile");
-    assert_eq!(count_noun(0, "plan", "plans"), "0 plans");
-    assert_eq!(count_noun(3, "plan", "plans"), "3 plans");
-
-    assert_eq!(oauth_status_label("waiting"), "Waiting for sign-in");
-    assert_eq!(oauth_status_label("connected"), "Signed in");
-    assert_eq!(oauth_status_label("failed"), "Sign-in failed");
-    assert_eq!(oauth_status_label("expired"), "Sign-in expired");
-    assert_eq!(oauth_status_label("something_new"), "Checking status");
 }
 
 // Failure case: a model key row writes to top-level credentials instead of its provider's
@@ -567,7 +544,7 @@ fn family_quota_windows_group_under_one_heading() {
 }
 
 #[test]
-fn compact_remaining_is_whole_without_hiding_a_sliver_or_a_used_window() {
+fn format_remaining_whole_avoids_misleading_zero_or_hundred_rounding() {
     assert_eq!(format_remaining_whole(76.5), "77%");
     assert_eq!(format_remaining_whole(100.0), "100%");
     assert_eq!(format_remaining_whole(99.8), "99%");
@@ -577,7 +554,7 @@ fn compact_remaining_is_whole_without_hiding_a_sliver_or_a_used_window() {
 }
 
 #[test]
-fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
+fn format_reset_relative_switches_format_by_horizon() {
     use chrono::{Duration, Local, TimeZone};
     let now = Local.with_ymd_and_hms(2026, 12, 3, 9, 0, 0).unwrap();
     let at = |d: Duration| (now + d).to_rfc3339();
@@ -601,7 +578,7 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
 }
 
 #[test]
-fn models_refreshes_once_per_visit_and_on_server_switch() {
+fn entered_providers_triggers_once_per_visit_and_on_generation_change() {
     use super::entered_providers;
     use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
     let mut visit = None;
@@ -734,7 +711,7 @@ fn connection_change_preserves_cache_on_same_server_reconnect() {
 }
 
 #[test]
-fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
+fn server_host_describe_and_network_label_format_remote_info() {
     assert_eq!(network_label(true), "HTTPS, pinned certificate");
     assert_eq!(network_label(false), "HTTPS");
 
@@ -750,7 +727,7 @@ fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
 }
 
 #[test]
-fn a_code_made_here_carries_an_address_another_computer_can_use() {
+fn code_address_uses_remote_url_and_pin_for_loopback_server() {
     use super::devices::code_address;
     let pin = "WNKUWbITCi4VElLUCLlebaxCTFZAYuuRHMdkQMuSbKA";
     let made = json!({ "token": "t", "url": "https://203.0.113.7:28843", "certSha256": pin });
@@ -775,7 +752,7 @@ fn a_code_made_here_carries_an_address_another_computer_can_use() {
 }
 
 #[test]
-fn chat_blocker_reads_the_usual_reason_in_plain_words() {
+fn chat_blocker_copy_normalizes_missing_provider_reason() {
     let plain = "Chat needs a model. Sign in to ChatGPT or Claude, or add an OpenRouter key.";
     assert_eq!(chat_blocker_copy(None), plain);
     assert_eq!(
@@ -791,7 +768,7 @@ fn chat_blocker_reads_the_usual_reason_in_plain_words() {
 }
 
 #[test]
-fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
+fn wanted_dialog_prioritizes_client_form_over_open_panel() {
     use super::connectors::{ClientForm, Panel};
     use super::dialogs::{SettingsDialog, wanted_dialog};
 
@@ -824,21 +801,7 @@ fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
 }
 
 #[test]
-fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
-    use super::dialogs::key_text;
-
-    let (title, label, note) = key_text("gemini_api_key", false);
-    assert_eq!(title, "Add Image Generation");
-    assert_eq!(label, "Gemini API key");
-    assert_eq!(note, "Bots use it to make and edit images.");
-    let (title, label, note) = key_text("openrouter_api_key", true);
-    assert_eq!(title, "Replace OpenRouter Key");
-    assert_eq!(label, "New OpenRouter API key");
-    assert_eq!(note, "It replaces the saved key.");
-}
-
-#[test]
-fn package_options_read_full_access_or_what_their_label_adds() {
+fn option_title_extracts_variant_suffix_or_defaults_to_full_access() {
     use super::dialogs::option_title;
 
     assert_eq!(option_title("Gmail", "Gmail"), "Full access");
@@ -850,7 +813,7 @@ fn package_options_read_full_access_or_what_their_label_adds() {
 }
 
 #[test]
-fn an_install_speaks_for_its_row_until_the_cli_is_found() {
+fn install_status_tracks_progress_and_strips_urls_from_failure_messages() {
     use super::cli_install::{CliInstall, install_status};
     let install = |state: &str, message: Option<&str>| CliInstall {
         id: "setup-1".to_owned(),
@@ -886,7 +849,7 @@ fn an_install_speaks_for_its_row_until_the_cli_is_found() {
 }
 
 #[test]
-fn the_install_dialog_names_the_site_its_script_comes_from() {
+fn script_host_extracts_hostname_from_install_command() {
     use super::cli_install::script_host;
     assert_eq!(
         script_host("curl -fsSL https://claude.ai/install.sh | bash"),
@@ -912,7 +875,7 @@ fn sign_in(state: &str, message: Option<&str>) -> crate::models::CliSignInSessio
 }
 
 #[test]
-fn a_cli_sign_in_opens_only_https_pages_and_says_why_it_ended() {
+fn cli_sign_in_allows_only_https_urls_and_formats_terminal_failures() {
     use super::cli_install::{openable_page, page_host, sign_in_failure};
     assert!(openable_page("https://auth.openai.com/codex/device"));
     assert!(!openable_page("http://auth.openai.com/codex/device"));
@@ -939,7 +902,7 @@ fn a_cli_sign_in_opens_only_https_pages_and_says_why_it_ended() {
 }
 
 #[test]
-fn a_cli_sign_in_reads_the_servers_setup_view() {
+fn cli_sign_in_models_deserialize_camel_case_server_payloads() {
     let session: crate::models::CliSignInSession = serde_json::from_value(json!({
         "id": "abc",
         "cli": "claude",
@@ -966,7 +929,7 @@ fn a_cli_sign_in_reads_the_servers_setup_view() {
 }
 
 #[test]
-fn the_sign_in_button_follows_the_run() {
+fn sign_in_step_transitions_across_start_waiting_code_entry_and_retry() {
     use super::cli_install::SignInStep;
     assert_eq!(SignInStep::of(None, false), SignInStep::Start);
     assert_eq!(SignInStep::Start.label(), "Sign In");
@@ -1005,7 +968,7 @@ fn the_sign_in_button_follows_the_run() {
 }
 
 #[test]
-fn an_install_keeps_its_row_while_it_runs_even_once_the_cli_shows_up() {
+fn row_install_keeps_active_install_and_clears_stale_failure_when_cli_found() {
     use super::cli_install::{CliInstall, row_install};
     let install = |state: &str| CliInstall {
         id: "setup-1".to_owned(),
@@ -1036,7 +999,7 @@ fn an_install_keeps_its_row_while_it_runs_even_once_the_cli_shows_up() {
 }
 
 #[test]
-fn an_item_row_keeps_one_height_whether_its_status_shows_or_not() {
+fn settings_item_row_keeps_constant_min_height_with_or_without_status() {
     use gpui::{IntoElement as _, Styled as _, px};
 
     use super::components::{

@@ -12,8 +12,8 @@ use gpui_component::{Disableable as _, h_flex, text::TextViewStyle, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::BrowserPane;
-use crate::browser::pins::{BrowserPin, PinStatus, PinTarget};
-use crate::content_render::markdown::render_markdown;
+use crate::render::markdown::render_markdown;
+use crate::runtime::browser::pins::{BrowserPin, PinStatus, PinTarget};
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
@@ -58,21 +58,6 @@ impl BrowserPane {
                     } else {
                         "Direct bot".to_owned()
                     },
-                    handle,
-                });
-            }
-        }
-        for group in &self.groups {
-            let handle = group.title.to_ascii_lowercase().replace(' ', "-");
-            if q.is_empty() || group.title.to_ascii_lowercase().contains(&q) || handle.contains(&q)
-            {
-                options.push(MentionOption {
-                    target: PinTarget::Group {
-                        group_id: group.id.clone(),
-                        title: group.title.clone(),
-                    },
-                    label: group.title.clone(),
-                    subtitle: "Group".to_owned(),
                     handle,
                 });
             }
@@ -157,27 +142,10 @@ impl BrowserPane {
                 (t, a.name.clone())
             })
             .collect();
-        let groups: Vec<(PinTarget, String)> = self
-            .groups
-            .iter()
-            .map(|g| {
-                (
-                    PinTarget::Group {
-                        group_id: g.id.clone(),
-                        title: g.title.clone(),
-                    },
-                    g.title.clone(),
-                )
-            })
-            .collect();
         let current_clone = current.clone();
         ghost_button("browser-pin-target")
             .label(current.display_name())
-            .icon(if current.is_group() {
-                KitIcon::Users
-            } else {
-                KitIcon::AtSign
-            })
+            .icon(KitIcon::AtSign)
             .dropdown_menu(move |menu: Menu, _, _| {
                 let mut menu = menu.label("Bots");
                 for (target, label) in &bots {
@@ -192,22 +160,6 @@ impl BrowserPane {
                             });
                         },
                     ));
-                }
-                if !groups.is_empty() {
-                    menu = menu.separator().label("Groups");
-                    for (target, label) in &groups {
-                        let pane = pane.clone();
-                        let pin_id = pin_id.clone();
-                        let t = target.clone();
-                        let checked = *target == current_clone;
-                        menu = menu.item(MenuItem::new(label.clone()).checked(checked).on_click(
-                            move |_, _, cx| {
-                                let _ = pane.update(cx, |this, cx| {
-                                    this.set_pin_target(&pin_id, t.clone(), cx);
-                                });
-                            },
-                        ));
-                    }
                 }
                 menu
             })

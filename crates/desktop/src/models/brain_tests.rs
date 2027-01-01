@@ -82,24 +82,10 @@ fn decodes_server_payloads_leniently() {
     assert_eq!(skills.items[0].used_by[0].name, "Ankylo");
 }
 
-#[test]
-fn entries_join_notes_and_pins() {
-    let records = vec![note("r1", "Uses bun", "2026-11-13T09:00:00Z")];
-    let pins = vec![
-        pin("p1", "Ask before pushing", None),
-        pin("p0", "Old", Some("p1")),
-    ];
-    let entries = memory_entries(&records, &pins);
-    let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["r1", "p1", "p0"]);
-    assert!(!entries[0].pinned && entries[1].pinned);
-    assert_eq!(entries[2].status, EntryStatus::Retired);
-}
-
 // Failure cases: an instruction is listed among the bots' notes, a retired item looks in use,
 // or the older of two notes leads.
 #[test]
-fn the_overview_sorts_every_entry_into_one_part() {
+fn overview_partitions_sorts_and_filters_memory_entries() {
     let records = vec![
         note("old", "Uses bun not npm", "2026-11-13T09:00:00Z"),
         note("new", "Tests run with bun", "2026-11-15T09:00:00Z"),
@@ -161,7 +147,7 @@ fn backtick_spans_become_inline_code() {
 // Failure case: a change the server records reads as a raw operation name, or a pin Main made
 // from the user's words reads like the Dreamer's.
 #[test]
-fn trail_phrases_follow_the_operation() {
+fn change_phrase_and_previous_text_follow_operation_and_actor() {
     let op = |operation: &str, action: &str, actor: &str| {
         let mut c = change("c", actor, action, Some("r1"), "2026-11-14T09:00:00Z");
         c.operation = operation.to_owned();
@@ -345,7 +331,7 @@ fn skills_split_yours_and_built_in_by_name() {
 
 // Failure case: a heading shows the raw key the server stores.
 #[test]
-fn a_server_key_reads_as_a_heading() {
+fn sentence_case_formats_delimited_keys_and_unicode() {
     assert_eq!(sentence_case(" package_manager "), "Package manager");
     assert_eq!(sentence_case("ngôn ngữ"), "Ngôn ngữ");
     assert_eq!(sentence_case("release-notes"), "Release notes");

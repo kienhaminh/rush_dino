@@ -1,9 +1,0 @@
-name: update_plan
-description: >-
-  Replace live progress with a status line or milestone steps. Only in_progress appears as status.
-  Use tasks for tracked work.
-fields:
-  status: Up to 80 characters in the user’s language.
-  steps: 1–10 ordered steps, at most one in_progress.
-  steps/items/properties/status: '`in_progress` marks the active step.'
-  steps/items/properties/title: Title up to 80 characters in the user's language.

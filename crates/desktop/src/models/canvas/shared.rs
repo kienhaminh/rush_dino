@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn colors_are_told_from_other_values() {
+    fn token_resolution_distinguishes_colors_from_other_values_and_breaks_cycles() {
         let sheet = Sheet::read(CSS);
         let shown = |name: &str| {
             let token = sheet
@@ -762,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn a_class_changes_in_the_words_of_its_rule() {
+    fn set_class_updates_and_removes_declarations_preserving_formatting() {
         assert_eq!(
             set(CSS, "button", "background-color", Some("#111")),
             CSS.replace("background: var(--accent)", "background: #111"),

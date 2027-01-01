@@ -46,16 +46,6 @@ fn groups_syllables_into_lines_with_their_chords() {
 }
 
 #[test]
-fn keeps_unknown_keys_when_written_back() {
-    let mut song = sample();
-    song.set_track_mute(0, true);
-    let written: serde_json::Value = serde_json::from_str(&song.to_text()).unwrap();
-    assert_eq!(written["comments"], json!(["keep me"]));
-    assert_eq!(written["tracks"][0]["pan"], json!(-0.2));
-    assert_eq!(written["tracks"][0]["mute"], json!(true));
-}
-
-#[test]
 fn refuses_other_formats() {
     assert!(Song::parse("{\"format\":\"other\"}").is_err());
     assert!(Song::parse("not json").is_err());
@@ -214,7 +204,7 @@ fn rejects_future_versions_and_includes_fractional_last_beat() {
 }
 
 #[test]
-fn an_outsize_remote_section_never_reaches_the_grid() {
+fn song_parse_rejects_overflowing_section_bar_count() {
     assert!(
         Song::parse(r#"{"sections":[{"name":"Verse","startBar":1,"bars":4294967295}]}"#).is_err()
     );

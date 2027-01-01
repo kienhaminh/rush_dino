@@ -94,7 +94,7 @@ mod tests {
 
     // Failure cases: two heights in one header row, or a frame around what stands in it.
     #[test]
-    fn everything_in_a_header_row_is_one_height_and_bare() {
+    fn toolbar_controls_share_control_height_and_bare_group_style() {
         for height in [
             height_of(toolbar_face(div())),
             height_of(toolbar_group([div()])),

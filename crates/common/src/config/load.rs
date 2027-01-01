@@ -1,13 +1,13 @@
 use std::{fs, path::Path};
 
 use figment::{
-    providers::{Env, Format, Serialized, Toml},
     Figment,
+    providers::{Env, Format, Serialized, Toml},
 };
 
 use serde::Deserialize;
 
-use super::{AppConfig, ChatModelChoice, LocalClisConfig};
+use super::{AppConfig, ChatModelChoice};
 use crate::{error::Result, init};
 
 /// What older configs said about models before a profile stopped having a default one.
@@ -98,11 +98,6 @@ impl AppConfig {
                 .unwrap_or_default()
                 .chat_model_choice();
         }
-        if config.local_clis == LocalClisConfig::default() {
-            if let Ok(legacy) = figment.extract::<LegacyClis>() {
-                config.local_clis = legacy.coding_agents;
-            }
-        }
         Ok(config)
     }
 
@@ -118,17 +113,6 @@ impl AppConfig {
         Ok(())
     }
 }
-
-/// The `[coding_agents]` section configs carried before external coding agents were removed.
-#[derive(Deserialize)]
-struct LegacyClis {
-    #[serde(default)]
-    coding_agents: LocalClisConfig,
-}
-
-#[cfg(test)]
-#[path = "load_tests.rs"]
-mod tests;
 
 /// Names the first saved profile whose provider kind this build does not have.
 fn unsupported_profile(supplied: &Figment, path: &Path) -> Option<String> {

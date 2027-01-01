@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::SharedString;
@@ -155,18 +155,12 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
                 });
             }
         } else {
-            let has_widgets = message
-                .rich_content
-                .as_ref()
-                .is_some_and(|rich| !rich.ui_widgets().is_empty());
             let markdown = renderable_message_markdown(message);
-            if !markdown.is_empty() || has_widgets {
-                if !markdown.is_empty() {
-                    if !turn.reply_markdowns.is_empty() {
-                        turn.combined_text_len += 2; // "\n\n"
-                    }
-                    turn.combined_text_len += markdown.len();
+            if !markdown.is_empty() {
+                if !turn.reply_markdowns.is_empty() {
+                    turn.combined_text_len += 2; // "\n\n"
                 }
+                turn.combined_text_len += markdown.len();
                 turn.reply_markdowns.push(SharedString::from(markdown));
                 turn.replies.push(message.clone());
             }
@@ -198,9 +192,6 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
         return true;
     }
     if let Some(rich) = &message.rich_content {
-        if !rich.ui_widgets().is_empty() {
-            return true;
-        }
         if !rich.fallback_text.trim().is_empty() {
             return true;
         }
@@ -214,11 +205,6 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
 /// Resolves Markdown/text content for a chat message, falling back cleanly when rich content or
 /// plain content is empty.
 pub fn renderable_message_markdown(message: &ChatMessage) -> String {
-    if let Some(rich) = &message.rich_content
-        && !rich.ui_widgets().is_empty()
-    {
-        return rich.markdown().unwrap_or_default().trim().to_owned();
-    }
     let raw = message.display_content();
     let trimmed = raw.trim();
     if !trimmed.is_empty() {
@@ -354,38 +340,15 @@ pub fn ticked_answer(field: &InputFieldSpec, ticked: &HashSet<String>) -> Value 
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentNoteGroup {
-    pub id: String,
-    pub created_at: String,
-    pub target_agent_ids: Vec<String>,
-    /// The dispatches themselves, oldest first.
-    pub messages: Vec<TeamMessage>,
-}
-
 pub fn is_human(actor: &str) -> bool {
     matches!(actor, "operator" | "user")
 }
 
-pub fn is_main_actor(actor: &str, main_id: Option<&str>) -> bool {
-    actor == "main" || main_id == Some(actor)
-}
-
-pub fn is_human_or_main(actor: &str, main_id: Option<&str>) -> bool {
-    is_human(actor) || is_main_actor(actor, main_id)
-}
-
-/// A wake the system queued for a bot (`system:greeting`, `system:process`, `system:board`), or
+/// A wake the system queued for a bot (`system:greeting`, `system:process`), or
 /// a deliverable sent back to a system wake: direct chats show user-facing messages, never
 /// system wakes.
 pub fn is_system_wake(item: &TeamMessage) -> bool {
     item.from_agent.starts_with("system:") || item.to_agent.starts_with("system:")
-}
-
-/// A board-task dispatch wake (`[Board task: ...]`), kept on the Board rather than in
-/// a bot's direct chat.
-pub fn is_board_task_wake(item: &TeamMessage) -> bool {
-    item.content.trim_start().starts_with("[Board task:")
 }
 
 /// Whether a message went to or came from an outside chat (`channel:<id>`, a Telegram group or
@@ -401,175 +364,14 @@ fn is_outside_chat(actor: &str) -> bool {
 
 /// Whether a message shows in a peer bot's own conversation.
 pub fn shows_in_peer_chat(item: &TeamMessage) -> bool {
-    !is_system_wake(item) && !is_board_task_wake(item) && !involves_outside_chat(item)
-}
-
-/// Collects IDs of legacy operator-attributed `[Board task: ...]` dispatches so both the wake
-/// and the peer bot's direct reply to it stay hidden in direct chat.
-pub fn legacy_operator_board_wake_ids<'a>(
-    messages: impl IntoIterator<Item = &'a TeamMessage>,
-) -> HashSet<&'a str> {
-    messages
-        .into_iter()
-        .filter(|item| is_human(&item.from_agent) && is_board_task_wake(item))
-        .map(|item| item.id.as_str())
-        .collect()
-}
-
-pub fn is_visible_peer_chat_item(
-    item: &TeamMessage,
-    legacy_operator_board_ids: &HashSet<&str>,
-) -> bool {
-    shows_in_peer_chat(item)
-        && !(is_human(&item.to_agent)
-            && item
-                .reply_to_message_id
-                .as_deref()
-                .is_some_and(|rid| legacy_operator_board_ids.contains(rid)))
+    !is_system_wake(item) && !involves_outside_chat(item)
 }
 
 pub fn visible_peer_chat_messages(messages: &[TeamMessage]) -> Vec<&TeamMessage> {
-    let legacy_ids = legacy_operator_board_wake_ids(messages);
     messages
         .iter()
-        .filter(|item| is_visible_peer_chat_item(item, &legacy_ids))
+        .filter(|item| shows_in_peer_chat(item))
         .collect()
-}
-
-pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> bool {
-    !is_system_wake(item)
-        && !involves_outside_chat(item)
-        && !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
-        && !is_human_or_main(&item.to_agent, main_id)
-}
-
-pub(crate) fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
-    let ts = timestamp?.trim();
-    if ts.is_empty() {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(ts)
-        .ok()
-        .map(|dt| dt.timestamp_millis())
-}
-
-/// Groups bot-to-bot dispatches after the latest visible transcript turn whose timestamp precedes
-/// the dispatch, matching `groupAgentNotesByMessageIndex` in Web.
-pub fn group_agent_notes_by_turn_index(
-    turns: &[TranscriptTurn],
-    team_messages: &[TeamMessage],
-    main_id: Option<&str>,
-) -> HashMap<usize, Vec<AgentNoteGroup>> {
-    let mut result = HashMap::new();
-    if turns.is_empty() || team_messages.is_empty() {
-        return result;
-    }
-
-    let parsed_turns: Vec<(usize, Option<i64>)> = turns
-        .iter()
-        .enumerate()
-        .map(|(index, turn)| {
-            let ts = match turn {
-                TranscriptTurn::User(msg) => msg.created_at.as_deref(),
-                TranscriptTurn::Agent(agent_turn) => agent_turn
-                    .replied_at
-                    .as_deref()
-                    .or(agent_turn.created_at.as_deref()),
-            };
-            (index, parse_timestamp_ms(ts))
-        })
-        .collect();
-
-    let Some(earliest_ms) = parsed_turns.iter().find_map(|(_, ts)| *ts) else {
-        return result;
-    };
-
-    let mut dispatches: Vec<(&TeamMessage, i64)> = team_messages
-        .iter()
-        .filter(|item| is_agent_to_agent_dispatch(item, main_id))
-        .filter_map(|item| {
-            let ms = parse_timestamp_ms(Some(item.created_at.as_str()))?;
-            (ms >= earliest_ms).then_some((item, ms))
-        })
-        .collect();
-
-    if dispatches.is_empty() {
-        return result;
-    }
-    dispatches.sort_by_key(|(_, ms)| *ms);
-
-    let is_monotonic = {
-        let mut prev: Option<i64> = None;
-        let mut ok = true;
-        for &(_, turn_ms) in &parsed_turns {
-            if let Some(ms) = turn_ms {
-                if let Some(p) = prev
-                    && ms < p
-                {
-                    ok = false;
-                    break;
-                }
-                prev = Some(ms);
-            }
-        }
-        ok
-    };
-
-    let mut buckets: HashMap<usize, Vec<&TeamMessage>> = HashMap::new();
-    if is_monotonic {
-        let mut cursor = 0usize;
-        let mut current_target = 0usize;
-        for (item, time_ms) in dispatches {
-            while cursor < parsed_turns.len() {
-                let (index, turn_ms) = parsed_turns[cursor];
-                match turn_ms {
-                    Some(t_ms) if t_ms <= time_ms => {
-                        current_target = index;
-                        cursor += 1;
-                    }
-                    Some(_) => break,
-                    None => cursor += 1,
-                }
-            }
-            buckets.entry(current_target).or_default().push(item);
-        }
-    } else {
-        for (item, time_ms) in dispatches {
-            let mut target_index = 0usize;
-            for &(index, turn_ms) in &parsed_turns {
-                if let Some(t_ms) = turn_ms
-                    && t_ms <= time_ms
-                {
-                    target_index = index;
-                }
-            }
-            buckets.entry(target_index).or_default().push(item);
-        }
-    }
-
-    for (index, items) in buckets {
-        let Some(first) = items.first() else {
-            continue;
-        };
-        let mut seen = HashSet::new();
-        let mut target_agent_ids = Vec::new();
-        for item in &items {
-            if seen.insert(item.to_agent.clone()) {
-                target_agent_ids.push(item.to_agent.clone());
-            }
-        }
-        result.insert(
-            index,
-            vec![AgentNoteGroup {
-                id: format!("agent-note-{index}-{}", first.id),
-                created_at: first.created_at.clone(),
-                target_agent_ids,
-                messages: items.iter().map(|item| (*item).clone()).collect(),
-            }],
-        );
-    }
-
-    result
 }
 
 #[cfg(test)]
@@ -618,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_asks_one_field_and_ticks_answer_in_list_order() {
+    fn question_field_requires_single_field_and_ticked_answer_preserves_option_order() {
         let pick = field("mode", InputFieldType::Multiselect);
         let one = spec(vec![pick.clone()]);
         assert_eq!(question_field(&one), Some(&pick));

@@ -9,8 +9,8 @@ use objc2_web_kit::WKContentRuleList;
 use super::super::keep_app_keys;
 use super::FilePage;
 use crate::client::PageFiles;
+use crate::runtime::sandbox::{self, PageEvent, WebPage};
 use crate::theme::ActiveRushTheme as _;
-use crate::web_page::{self, PageEvent, WebPage};
 
 pub(super) struct Web {
     /// The board as an element of the window. It lets go of the view before the page ends.
@@ -34,7 +34,7 @@ impl Web {
             return;
         };
         let (ready, rules) = oneshot::channel();
-        web_page::with_rules(mtm, move |result| {
+        sandbox::with_rules(mtm, move |result| {
             let _ = ready.send(result);
         });
         cx.spawn_in(window, async move |this, cx| {

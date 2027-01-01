@@ -104,7 +104,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_poisoned_cache_discards_incomplete_prefixes_and_reuses_its_budget() {
+    fn poisoned_cache_resets_incomplete_prefixes_and_reclaims_budget() {
         let cache = Mutex::new(Cache::new(10));
         let interrupted = std::panic::catch_unwind(|| {
             let mut guard = Cache::lock(&cache);

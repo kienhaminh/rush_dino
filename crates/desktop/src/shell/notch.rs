@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::sidebar_state::notch_width;
 use super::{WINDOW_HEADER_HEIGHT, lights_padding, window_drag};
-use crate::app_menu::ToggleSidebar;
+use crate::platform::menu::ToggleSidebar;
 use crate::theme::RushTheme;
 
 /// The `canvas` a page paints its content on, flush with the app sidebar's edge or, while that is

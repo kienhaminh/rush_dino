@@ -8,9 +8,6 @@ use std::process::Command;
 use pulldown_cmark::{Event, Parser, Tag};
 use serde_json::Value as JsonValue;
 
-#[path = "repo_rules/api_contract.rs"]
-mod api_contract;
-
 const SKIP_DIRS: &[&str] = &[
     "target",
     "node_modules",
@@ -117,16 +114,6 @@ fn check_crate_dependencies(root: &Path, errors: &mut Vec<String>) {
         };
 
         if let Some(deps) = doc.get("dependencies").and_then(toml::Value::as_table) {
-            if rel == "crates/security/Cargo.toml" && deps.contains_key("rushdino-common") {
-                errors.push(format!(
-                    "{rel}: [dependencies] must not depend on rushdino-common"
-                ));
-            }
-            if rel == "crates/providers/Cargo.toml" && deps.contains_key("rushdino-auth") {
-                errors.push(format!(
-                    "{rel}: [dependencies] must not depend on rushdino-auth"
-                ));
-            }
             for (dep_name, dep_val) in deps {
                 if dep_enables_test_support(dep_val) {
                     errors.push(format!(
@@ -141,15 +128,13 @@ fn check_crate_dependencies(root: &Path, errors: &mut Vec<String>) {
             .and_then(toml::Value::as_table)
             .and_then(|f| f.get("default"))
             .and_then(toml::Value::as_array)
-        {
-            if default_feats
+            && default_feats
                 .iter()
                 .any(|v| v.as_str().is_some_and(|s| s.contains("test-support")))
-            {
-                errors.push(format!(
-                    "{rel}: default features must not enable test-support"
-                ));
-            }
+        {
+            errors.push(format!(
+                "{rel}: default features must not enable test-support"
+            ));
         }
     }
 }
@@ -157,7 +142,7 @@ fn check_crate_dependencies(root: &Path, errors: &mut Vec<String>) {
 fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
     let mut route_files = Vec::new();
     collect_files(
-        &root.join("crates/server/src/routes"),
+        &root.join("crates/server/src/http/routes"),
         ".rs",
         &mut route_files,
     );
@@ -170,7 +155,7 @@ fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
         if text.contains("sqlx::query") {
             errors.push(format!("{rel}: route adapter must not contain sqlx::query"));
         }
-        let needle = "crate::routes::";
+        let needle = "crate::http::routes::";
         let mut rest = text.as_str();
         while let Some(idx) = rest.find(needle) {
             let after = &rest[idx + needle.len()..];
@@ -183,14 +168,14 @@ fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
                 && mod_name != "common"
             {
                 errors.push(format!(
-                    "{rel}: route adapter must not call crate::routes::{mod_name}"
+                    "{rel}: route adapter must not call crate::http::routes::{mod_name}"
                 ));
             }
             rest = after;
         }
     }
 
-    for dir in ["crates/agent/src/tools", "crates/server/src/agent_tools"] {
+    for dir in ["crates/agent/src/tools"] {
         let mut tool_files = Vec::new();
         collect_files(&root.join(dir), ".rs", &mut tool_files);
         for path in tool_files {
@@ -365,10 +350,7 @@ fn check_test_and_config_hygiene(
     for path in rust_files {
         let rel = rel_posix(root, &path);
         let is_test = rel.ends_with("_tests.rs") || rel.contains("/tests/");
-        if !is_test
-            || rel == "crates/agent/src/tools/bash_tests.rs"
-            || rel == "crates/common/tests/repo_rules.rs"
-        {
+        if !is_test || rel == "crates/common/tests/repo_rules.rs" {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -388,8 +370,8 @@ fn check_test_and_config_hygiene(
 
 fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
     let docs_json = root.join("docs/docs.json");
-    if docs_json.exists() {
-        if let Some(groups) = fs::read_to_string(&docs_json)
+    if docs_json.exists()
+        && let Some(groups) = fs::read_to_string(&docs_json)
             .ok()
             .and_then(|s| serde_json::from_str::<JsonValue>(&s).ok())
             .and_then(|cfg| {
@@ -398,15 +380,14 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
                     .and_then(JsonValue::as_array)
                     .cloned()
             })
-        {
-            for group in groups {
-                if let Some(pages) = group.get("pages").and_then(JsonValue::as_array) {
-                    for page in pages.iter().filter_map(JsonValue::as_str) {
-                        if !root.join("docs").join(format!("{page}.md")).exists() {
-                            errors.push(format!(
-                                "docs/docs.json: referenced page docs/{page}.md is missing"
-                            ));
-                        }
+    {
+        for group in groups {
+            if let Some(pages) = group.get("pages").and_then(JsonValue::as_array) {
+                for page in pages.iter().filter_map(JsonValue::as_str) {
+                    if !root.join("docs").join(format!("{page}.md")).exists() {
+                        errors.push(format!(
+                            "docs/docs.json: referenced page docs/{page}.md is missing"
+                        ));
                     }
                 }
             }
@@ -449,32 +430,31 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
             }
         }
 
-        if rel.starts_with("docs/features/") {
-            if let Some(code_section) = text
+        if rel.starts_with("docs/features/")
+            && let Some(code_section) = text
                 .split("\n## Code")
                 .nth(1)
                 .or_else(|| text.strip_prefix("## Code"))
-            {
-                let mut rest = code_section;
-                while let Some(start) = rest.find('`') {
-                    let after = &rest[start + 1..];
-                    let Some(end) = after.find('`') else {
-                        break;
-                    };
-                    let token = &after[..end];
-                    if (token.starts_with("crates/") || token.starts_with("scripts/"))
-                        && !token.contains(char::is_whitespace)
-                    {
-                        for expanded in expand_braces(token) {
-                            if !root.join(&expanded).exists() {
-                                errors.push(format!(
-                                    "{rel}: ## Code references missing path '{expanded}'"
-                                ));
-                            }
+        {
+            let mut rest = code_section;
+            while let Some(start) = rest.find('`') {
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('`') else {
+                    break;
+                };
+                let token = &after[..end];
+                if (token.starts_with("crates/") || token.starts_with("scripts/"))
+                    && !token.contains(char::is_whitespace)
+                {
+                    for expanded in expand_braces(token) {
+                        if !root.join(&expanded).exists() {
+                            errors.push(format!(
+                                "{rel}: ## Code references missing path '{expanded}'"
+                            ));
                         }
                     }
-                    rest = &after[end + 1..];
                 }
+                rest = &after[end + 1..];
             }
         }
     }
@@ -506,7 +486,6 @@ fn check_repo(root: &Path) -> Vec<String> {
     check_sqlite_and_migrations(root, &mut errors);
     check_test_and_config_hygiene(root, tracked.as_ref(), &mut errors);
     check_docs_integrity(root, &mut errors);
-    api_contract::check(root, &mut errors);
     errors
 }
 
@@ -533,20 +512,16 @@ fn clean_fixture_passes() {
 }
 
 #[test]
-fn rejects_security_depending_on_common_and_test_support_in_deps() {
+fn rejects_test_support_in_runtime_deps() {
     let dir = setup_clean_fixture();
-    let sec = dir.path().join("crates/security/Cargo.toml");
-    fs::create_dir_all(sec.parent().unwrap()).unwrap();
+    let agent = dir.path().join("crates/agent/Cargo.toml");
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
     fs::write(
-        &sec,
-        "[package]\nname = \"rushdino-security\"\n[dependencies]\nrushdino-common = { path = \"../common\", features = [\"test-support\"] }\n",
+        &agent,
+        "[package]\nname = \"rushdino-agent\"\n[dependencies]\nrushdino-common = { path = \"../common\", features = [\"test-support\"] }\n",
     )
     .unwrap();
     let errors = check_repo(dir.path());
-    assert!(
-        errors.iter().any(|e| e.contains("rushdino-common")),
-        "{errors:?}"
-    );
     assert!(
         errors.iter().any(|e| e.contains("test-support")),
         "{errors:?}"
@@ -556,11 +531,11 @@ fn rejects_security_depending_on_common_and_test_support_in_deps() {
 #[test]
 fn rejects_route_with_sqlx_or_cross_route() {
     let dir = setup_clean_fixture();
-    let route = dir.path().join("crates/server/src/routes/foo.rs");
+    let route = dir.path().join("crates/server/src/http/routes/foo.rs");
     fs::create_dir_all(route.parent().unwrap()).unwrap();
     fs::write(
         &route,
-        "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); crate::routes::bar::x(); }\n",
+        "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); crate::http::routes::bar::x(); }\n",
     )
     .unwrap();
     let errors = check_repo(dir.path());
@@ -569,7 +544,9 @@ fn rejects_route_with_sqlx_or_cross_route() {
         "{errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.contains("crate::routes::bar")),
+        errors
+            .iter()
+            .any(|e| e.contains("crate::http::routes::bar")),
         "{errors:?}"
     );
 }
@@ -577,27 +554,20 @@ fn rejects_route_with_sqlx_or_cross_route() {
 #[test]
 fn rejects_bot_tool_with_sqlx() {
     let dir = setup_clean_fixture();
-    for tool in [
-        "crates/agent/src/tools/foo.rs",
-        "crates/server/src/agent_tools/bar.rs",
-    ] {
-        let path = dir.path().join(tool);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            &path,
-            "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); }\n",
-        )
-        .unwrap();
-    }
+    let path = dir.path().join("crates/agent/src/tools/foo.rs");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); }\n",
+    )
+    .unwrap();
     let errors = check_repo(dir.path());
-    for tool in ["tools/foo.rs", "agent_tools/bar.rs"] {
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.contains(tool) && e.contains("bot tool adapter")),
-            "{errors:?}"
-        );
-    }
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("tools/foo.rs") && e.contains("bot tool adapter")),
+        "{errors:?}"
+    );
 }
 
 #[test]

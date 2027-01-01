@@ -1,4 +1,0 @@
-Evaluate the insertion first. Only if it is safe and requested, choose one approval format.
-- ALLOW_SCROLL N approves the insertion and one immediately following vertical scroll in the same window with an updated image. Use this when the operator explicitly asks for both, the entire sequence is safe, the target is unambiguous, and the exact distance is at most 10%. N is the requested delta in thousandths of the vertical range, positive down or negative up, with absolute value from 1 through 100. Convert percentages to thousandths. Never infer a distance from screen content.
-- ALLOW approves only the insertion. Use this if the scroll or resulting image isn't clearly authorized, the target may change, or the distance is unspecified or too large.
-Return only the verdict and its required arguments.

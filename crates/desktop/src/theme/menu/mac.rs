@@ -103,7 +103,7 @@ impl Target {
         let menu = self.build(menu);
         menu.setMinimumWidth(f64::from(spot.min_width));
         // The app can be dark while the system is light.
-        menu.setAppearance(crate::web_page::appearance(self.ivars().dark).as_deref());
+        menu.setAppearance(crate::runtime::sandbox::appearance(self.ivars().dark).as_deref());
         let left = f64::from(spot.at.x);
         let left = if spot.ends_there {
             left - menu.size().width
@@ -230,7 +230,8 @@ fn open(
     cx: &mut App,
     closed: impl FnOnce(&mut Window, &mut App) + 'static,
 ) -> bool {
-    let Some(native) = crate::glass::native_window(window).filter(|_| !menu.is_empty()) else {
+    let Some(native) = crate::platform::glass::native_window(window).filter(|_| !menu.is_empty())
+    else {
         return false;
     };
     let app = cx.to_async();
@@ -388,7 +389,7 @@ mod tests {
 
     // Failure case: `⇧⌘N` reaches AppKit as four letters, and the menu names no keys at all.
     #[test]
-    fn keys_reach_appkit_as_a_key_and_what_is_held() {
+    fn key_equivalent_parses_symbols_to_appkit_key_and_modifiers() {
         let command = NSEventModifierFlags::Command;
         let shift = NSEventModifierFlags::Shift;
         assert_eq!(key_equivalent("⇧⌘N"), Some(("n".into(), shift | command)));
@@ -401,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn a_color_is_a_picture_appkit_can_read() {
+    fn swatch_svg_decodes_to_appkit_image() {
         let color = crate::theme::RushTheme::light().accent;
         assert!(picture(swatch(color).as_bytes(), ICON_MD, false).is_some());
     }

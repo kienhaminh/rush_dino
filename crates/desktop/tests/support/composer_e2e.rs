@@ -5,12 +5,15 @@ use gpui::{
 };
 use gpui_component::Root;
 use rushdino_desktop::{
-    assets::RushAssets,
-    client::{ApiClient, composer_drafts::ComposerDraftStore, source_drafts::DraftStore},
-    fonts,
+    client::{
+        ApiClient,
+        cache::{composer::ComposerDraftStore, sources::DraftStore},
+    },
     models::{ChatMessage, ChatRole},
+    platform::fonts,
     state::AppState,
     theme,
+    theme::assets::RushAssets,
     views::composer::{Composer, ComposerEvent},
 };
 use std::{
@@ -91,7 +94,7 @@ fn phase(mode: &str, root: &Path) {
         fonts::register_fonts(app).unwrap();
         gpui_component::init(app);
         theme::init_theme(app);
-        app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+        app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
         let state = app.new(AppState::new);
         rushdino_desktop::views::links::init(state.downgrade(), app);
         state

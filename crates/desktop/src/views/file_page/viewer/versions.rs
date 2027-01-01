@@ -210,7 +210,7 @@ mod tests {
 
     // Failure case: a bot spoils a contract in Word and there is no way back to what it was.
     #[gpui::test]
-    fn an_office_file_goes_back_to_what_it_held_before(cx: &mut TestAppContext) {
+    fn office_version_preview_and_restore_round_trip(cx: &mut TestAppContext) {
         // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"68".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();

@@ -13,8 +13,8 @@ use crate::models::canvas::markup::attributes;
 use crate::models::canvas::shared::resolve;
 use crate::models::canvas::{Span, decode_entities, tokenize};
 
-const ALONE: &str = include_str!("../../web_page/alone.js");
-const PAGE: &str = include_str!("../../web_page/page.js");
+const ALONE: &str = include_str!("../../runtime/sandbox/alone.js");
+const PAGE: &str = include_str!("../../runtime/sandbox/page.js");
 /// What the page may do, as in the app: run its own scripts and load what is in it.
 const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; \
 style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; \
@@ -648,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_named_from_another_and_starts_where_it_can() {
+    fn relative_path_and_head_insertion_point_handle_nested_paths_and_markup() {
         assert_eq!(relative("a/b/c.html", "a/x/y.png"), "../x/y.png");
         assert_eq!(relative("c.html", "x/y.png"), "x/y.png");
         assert_eq!(relative("a/b/c.html", "a/b/y.png"), "y.png");

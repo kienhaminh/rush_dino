@@ -74,7 +74,7 @@ fn schedule_labels_name_utc_but_not_local_time() {
 }
 
 #[test]
-fn a_preset_draft_creates_a_cron_routine() {
+fn routine_draft_create_body_serializes_preset_cron_schedule() {
     let body = draft().create_body("main").expect("valid");
     assert_eq!(
         body,
@@ -90,7 +90,7 @@ fn a_preset_draft_creates_a_cron_routine() {
 }
 
 #[test]
-fn an_interval_update_clears_cron_and_tier_explicitly() {
+fn routine_draft_update_body_clears_cron_and_tier_for_interval() {
     let mut d = draft();
     d.cadence = Cadence::Interval;
     d.interval = "1,200".to_owned();
@@ -104,7 +104,7 @@ fn an_interval_update_clears_cron_and_tier_explicitly() {
 }
 
 #[test]
-fn invalid_drafts_are_refused_before_sending() {
+fn routine_draft_create_body_rejects_invalid_inputs() {
     let mut d = draft();
     d.name = "  ".to_owned();
     assert_eq!(d.create_body("main").unwrap_err(), "Name the routine.");
@@ -145,7 +145,7 @@ fn invalid_drafts_are_refused_before_sending() {
 }
 
 #[test]
-fn a_draft_round_trips_from_a_saved_routine() {
+fn routine_draft_round_trips_from_saved_routine() {
     let r = routine(json!({
         "id": "l", "agentId": "main", "name": "Check", "prompt": "Look",
         "intervalSecs": 900, "timezone": "UTC", "quietIfEmpty": true,
@@ -163,7 +163,7 @@ fn a_draft_round_trips_from_a_saved_routine() {
 }
 
 #[test]
-fn an_interval_is_typed_in_the_largest_unit_that_holds_it_whole() {
+fn interval_unit_split_picks_largest_whole_unit_and_round_trips() {
     assert_eq!(
         IntervalUnit::split(21_600),
         ("6".to_owned(), IntervalUnit::Hours)
@@ -187,7 +187,7 @@ fn an_interval_is_typed_in_the_largest_unit_that_holds_it_whole() {
 }
 
 #[test]
-fn raw_run_states_become_words() {
+fn status_label_formats_known_and_unknown_run_states() {
     assert_eq!(status_label("skipped_paused"), "Skipped: bot paused");
     assert_eq!(status_label("skipped_budget"), "Skipped: over budget");
     assert_eq!(status_label("quiet"), "Quiet");
@@ -196,7 +196,7 @@ fn raw_run_states_become_words() {
 }
 
 #[test]
-fn bodies_only_use_fields_the_server_requests_accept() {
+fn routine_request_bodies_emit_only_server_accepted_fields() {
     use std::collections::BTreeSet;
     // `CreateAgentLoopRequest` / `UpdateAgentLoopRequest` in crates/server/src/routes/agent_loops.rs.
     let create: BTreeSet<&str> = [
@@ -253,7 +253,7 @@ fn bodies_only_use_fields_the_server_requests_accept() {
 }
 
 #[test]
-fn a_failed_read_keeps_the_list_already_shown() {
+fn list_after_read_preserves_existing_items_on_refresh_error() {
     use super::model::list_after_read;
     assert_eq!(
         list_after_read(Some(Ok(vec![1])), Err("x".into())),

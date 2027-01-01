@@ -105,10 +105,6 @@ impl MediaCache {
         self.0.get(path)?.strip.get()?.as_ref()
     }
 
-    pub(super) fn file(&self, path: &str) -> Option<PathBuf> {
-        Some(self.0.get(path)?.file.clone())
-    }
-
     /// A source already on this computer, looked at right away.
     #[cfg(feature = "visual-snapshot")]
     pub(super) fn insert_fixture(&mut self, path: &str, file: PathBuf, duration_us: u64) {
@@ -248,7 +244,7 @@ async fn compose(
     cancel: Arc<AtomicBool>,
     mut media: MediaCache,
     pressure: video_media::PlaybackPressure,
-) -> Result<(tempfile::TempDir, PathBuf, MediaCache, Vec<String>), String> {
+) -> Result<(tempfile::TempDir, PathBuf, MediaCache), String> {
     let preview = path.is_none();
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let output = path.unwrap_or_else(|| dir.path().join("preview.mp4"));
@@ -258,10 +254,10 @@ async fn compose(
     media.retain_project(&project);
     let sources = resolve_sources(&mut media, &api, &id, &project, &cancel)?;
     tokio::task::spawn_blocking(move || {
-        let faceless = video_media::render_with_pressure(
+        video_media::render_with_pressure(
             &project, &sources, &output, preview, &cancel, &pressure,
         )?;
-        Ok((dir, output, media, faceless))
+        Ok((dir, output, media))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -751,16 +747,12 @@ impl FilePage {
                         }
                         v.error = Some(e);
                     }
-                    Ok((dir, path, media, faceless))
-                        if preview && v.buffer.generation == revision =>
-                    {
+                    Ok((dir, path, media)) if preview && v.buffer.generation == revision => {
                         v.media = media;
                         v.frame_request = None;
                         v.frame_at = None;
                         v.proxy = Some(dir);
                         v.opening_sources = None;
-                        v.retouch.faceless = faceless;
-                        v.retouch.settle();
                         if v.early.waiting_for_movie {
                             v.error = None;
                         }
@@ -769,7 +761,7 @@ impl FilePage {
                             this.tick_video(cx);
                         }
                     }
-                    Ok((_, path, media, _)) if !preview => {
+                    Ok((_, path, media)) if !preview => {
                         if v.buffer.generation == revision {
                             v.media = media;
                         }
@@ -952,7 +944,7 @@ mod hybrid_tests {
             project.apply(edit).unwrap();
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let (_preview_dir, preview, media, _) = compose(
+        let (_preview_dir, preview, media) = compose(
             api.clone(),
             "s".into(),
             project.clone(),
@@ -964,7 +956,7 @@ mod hybrid_tests {
         .await
         .unwrap();
         assert!(video_media::probe(&preview).unwrap() > 0);
-        let (_out_dir, output, _, _) = compose(
+        let (_out_dir, output, _) = compose(
             api.clone(),
             "s".into(),
             project,

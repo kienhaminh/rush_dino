@@ -2230,7 +2230,7 @@ impl FilePage {
                                                 MarkKind::Code,
                                                 div()
                                                     .type_size(TYPE_MICRO)
-                                                    .font_family(crate::fonts::MONO_FONT_FAMILY)
+                                                    .font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                                                     .child("<>")
                                                     .into_any_element(),
                                             ))
@@ -2300,7 +2300,7 @@ impl FilePage {
                         .py_6()
                         .type_size(TYPE_BODY)
                         .when(!is_doc, |this| {
-                            this.font_family(crate::fonts::MONO_FONT_FAMILY)
+                            this.font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                         })
                         .child(EmbeddedField::new(
                             Textarea::new(&input)

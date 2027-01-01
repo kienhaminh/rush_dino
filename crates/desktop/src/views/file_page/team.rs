@@ -8,6 +8,7 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::canvas::Panel;
+use super::feed::{COLUMN_INSET, FileChat, GroupFeed};
 use super::{FileKind, FilePage, spawn_api};
 use crate::models::spaces::PendingCheck;
 use crate::state::AppState;
@@ -15,7 +16,6 @@ use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{KeyboardStop as _, TypeScale as _};
 use crate::theme::{RushTheme, TYPE_MICRO, ghost_button, section_heading};
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::groups::feed::{COLUMN_INSET, FileChat, GroupFeed};
 
 /// The team chat's width.
 pub(super) const TEAM_WIDTH: f32 = 340.0;
@@ -351,7 +351,7 @@ mod tests {
     // Failure cases: a message carries a section the user never picked, only because the editor
     // opens on one; or dismissing it in the chat box leaves it on the page's side and it returns.
     #[gpui::test]
-    fn only_what_the_user_picked_goes_with_a_message(cx: &mut TestAppContext) {
+    fn composer_selection_only_tracks_explicit_pick_and_clears_on_drop(cx: &mut TestAppContext) {
         let app_state = cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);

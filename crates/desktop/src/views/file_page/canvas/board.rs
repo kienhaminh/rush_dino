@@ -332,7 +332,7 @@ mod tests {
     use crate::models::canvas::{FrameKind, parse_frame};
 
     #[test]
-    fn a_long_list_opens_only_around_the_picked_layer() {
+    fn listed_layers_collapse_long_lists_and_expand_around_selection() {
         let items = "<li><b>one</b></li>".repeat(60);
         let page = format!("<main><ul>{items}</ul><p>end</p></main>");
         let layers = parse_frame(&page, FrameKind::Html).layers;

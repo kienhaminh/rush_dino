@@ -34,7 +34,7 @@ fn full() -> Overview {
 }
 
 #[test]
-fn numbers_read_like_the_web() {
+fn usage_formatters_round_and_format_numbers_money_duration_and_labels() {
     assert_eq!(number(Some(1234.56)), "1,234.6");
     assert_eq!(number(Some(1_000_000.0)), "1,000,000");
     assert_eq!(compact(Some(3_610_000.0)), "3.6M");
@@ -59,7 +59,7 @@ fn numbers_read_like_the_web() {
 }
 
 #[test]
-fn a_missing_value_is_unavailable_never_zero() {
+fn usage_overview_renders_missing_metrics_as_unavailable_and_preserves_zero() {
     for text in [
         number(None),
         compact(None),
@@ -80,7 +80,7 @@ fn a_missing_value_is_unavailable_never_zero() {
 }
 
 #[test]
-fn a_cost_with_no_priced_request_says_so() {
+fn priced_cost_distinguishes_unpriced_partial_and_zero_requests() {
     assert_eq!(priced_cost(Some(0.0), Some(4.0), 4.0).0, PRICE_UNAVAILABLE);
     let (value, note) = priced_cost(Some(1.2), Some(3.0), 10.0);
     assert_eq!(value, "$1.20");
@@ -92,7 +92,7 @@ fn a_cost_with_no_priced_request_says_so() {
 }
 
 #[test]
-fn headline_figures_follow_the_web() {
+fn overview_kpis_format_totals_tool_errors_and_cache_hit_rate() {
     let data = full();
     let kpis = data.kpis();
     assert_eq!(kpis[0].value, "3.6M");
@@ -148,7 +148,7 @@ fn missing_bot_coverage_never_becomes_free_usage_or_a_partial_average() {
 }
 
 #[test]
-fn sections_show_only_what_was_measured() {
+fn overview_timeline_flags_hide_unmeasured_series_and_zero_sparklines() {
     let data = full();
     assert!(data.has_token_timeline() && data.has_latency_timeline());
     assert_eq!(data.bucket_labels(), ["11-30"]);
@@ -167,7 +167,7 @@ fn sections_show_only_what_was_measured() {
 }
 
 #[test]
-fn models_rank_by_tokens_and_zero_counts_hide() {
+fn overview_top_models_ranks_by_tokens_and_state_groups_hides_zeros() {
     let data = full();
     let top = data.top_models();
     assert_eq!(top[0].0.model, "big");
@@ -178,12 +178,12 @@ fn models_rank_by_tokens_and_zero_counts_hide() {
 }
 
 #[test]
-fn cached_input_never_exceeds_input() {
+fn token_stack_clamps_cached_input_to_prompt_tokens() {
     assert_eq!(token_stack(&full().timeline[0]), [100.0, 0.0, 20.0]);
 }
 
 #[test]
-fn the_route_carries_range_and_minutes_east() {
+fn metrics_path_encodes_range_and_signed_timezone_offset() {
     assert_eq!(MetricsRange::default(), MetricsRange::Week);
     assert_eq!(tz_offset_minutes(7 * 3600), 420, "UTC+7 is 420 east");
     assert_eq!(tz_offset_minutes(-5 * 3600), -300);
@@ -194,7 +194,7 @@ fn the_route_carries_range_and_minutes_east() {
 }
 
 #[test]
-fn a_range_change_keeps_figures_until_the_new_answer_lands() {
+fn load_state_drops_stale_responses_and_preserves_data_on_error() {
     use super::model::LoadState;
     let mut state = LoadState::default();
     let first = state.start();
@@ -218,7 +218,7 @@ fn a_range_change_keeps_figures_until_the_new_answer_lands() {
 }
 
 #[test]
-fn a_tab_reloads_only_for_a_new_request() {
+fn slot_needs_reloads_only_on_key_change_or_explicit_refresh() {
     use super::model::Slot;
     let mut tab: Slot<u8> = Slot::default();
     assert!(
@@ -246,17 +246,7 @@ fn a_tab_reloads_only_for_a_new_request() {
 }
 
 #[test]
-fn a_first_load_failure_has_no_figures() {
-    use super::model::LoadState;
-    let mut state = LoadState::default();
-    let sent = state.start();
-    state.finish(sent, Err("HTTP 500".into()));
-    assert!(state.data.is_none());
-    assert_eq!(state.error.as_deref(), Some("HTTP 500"));
-}
-
-#[test]
-fn chart_axes_and_hover_cards_read_values() {
+fn usage_charts_compute_nice_max_and_format_tooltips() {
     use super::model::{latency_tooltip, nice_max, token_tooltip};
     assert_eq!(nice_max(0.0), 1.0);
     assert_eq!(nice_max(830.0), 1000.0);

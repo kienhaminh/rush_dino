@@ -31,7 +31,7 @@ fn trace() -> TraceDetail {
 }
 
 #[test]
-fn routes_carry_the_web_filters() {
+fn traces_path_encodes_filters_and_pager_label_formats_ranges() {
     let opened = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
     assert_eq!(
         traces_path(
@@ -58,7 +58,7 @@ fn routes_carry_the_web_filters() {
 }
 
 #[test]
-fn a_failed_trace_points_at_its_root_cause() {
+fn trace_detail_resolves_root_cause_failure_path_and_refresh_interval() {
     let t = trace();
     assert_eq!(
         t.failure_path(),
@@ -88,7 +88,7 @@ fn a_failed_trace_points_at_its_root_cause() {
 }
 
 #[test]
-fn rows_follow_the_tree_and_filters() {
+fn trace_detail_rows_handles_tree_folding_filters_and_timeline_bars() {
     let t = trace();
     let ids = |rows: Vec<super::model::SpanRow>| {
         rows.into_iter()
@@ -131,7 +131,7 @@ fn rows_follow_the_tree_and_filters() {
 }
 
 #[test]
-fn values_read_like_the_web_and_missing_stays_missing() {
+fn trace_detail_formatting_matches_web_summary_and_omits_empty_sections() {
     let t = trace();
     assert_eq!(trace_duration(Some(640.0)), "640 ms");
     assert_eq!(trace_duration(Some(2500.0)), "2.50 s");

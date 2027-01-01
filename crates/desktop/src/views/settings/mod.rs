@@ -538,7 +538,7 @@ impl SettingsView {
         if snapshot::current().is_some() {
             return;
         }
-        let Some(entry) = identity.and_then(crate::client::settings_cache::load_entry) else {
+        let Some(entry) = identity.and_then(crate::client::cache::settings::load_entry) else {
             return;
         };
         if let Some(cfg) = entry.config {
@@ -610,7 +610,7 @@ impl SettingsView {
     pub(crate) fn persist_settings_cache(
         &self,
         cx: &gpui::App,
-        mutate: impl FnOnce(&mut crate::client::settings_cache::CachedSettingsEntry),
+        mutate: impl FnOnce(&mut crate::client::cache::settings::CachedSettingsEntry),
     ) {
         #[cfg(feature = "visual-snapshot")]
         if snapshot::current().is_some() {
@@ -621,7 +621,7 @@ impl SettingsView {
             return;
         };
         let rt = state.runtime().clone();
-        crate::client::settings_cache::update_entry(&identity, rt.handle(), mutate);
+        crate::client::cache::settings::update_entry(&identity, rt.handle(), mutate);
     }
 
     fn reset_cached_server_data(&mut self) {
@@ -956,7 +956,7 @@ impl SettingsView {
 
                 let start_resp: StartOpenRouterResponse = api
                     .post_json(
-                        "/api/providers/openrouter/connect/start",
+                        "/api/openrouter/auth",
                         Some(&json!({
                             "callback_url": callback_url,
                             "state": state,
@@ -1011,9 +1011,8 @@ impl SettingsView {
                 };
                 let _: Value = api
                     .post_json(
-                        "/api/providers/openrouter/connect/complete",
+                        &format!("/api/openrouter/auth/{session_id}"),
                         Some(&json!({
-                            "session_id": session_id,
                             "redirect_url": redirect_url,
                         })),
                     )

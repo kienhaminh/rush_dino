@@ -1,48 +1,39 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
-use schemars::JsonSchema;
+use futures::StreamExt;
+use rushdino_common::security::validation::validate_and_resolve_url_async;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
-use std::sync::Arc;
-
-use rushdino_common::Result;
-use rushdino_providers::Provider;
+use serde_json::{Value, json};
 
 use crate::{
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
-    web_page::{PageBody, PageFetcher},
+    constants::{
+        WEB_FETCH_DEFAULT_MAX_CHARS as DEFAULT_MAX_CHARS,
+        WEB_FETCH_DEFAULT_TIMEOUT as DEFAULT_TIMEOUT,
+        WEB_FETCH_MAX_ALLOWED_CHARS as MAX_ALLOWED_CHARS, WEB_FETCH_MAX_REDIRECTS as MAX_REDIRECTS,
+        WEB_FETCH_MAX_RESPONSE_BYTES as MAX_RESPONSE_BYTES,
+        WEB_FETCH_MIN_MAX_CHARS as MIN_MAX_CHARS,
+    },
+    helpers::html::strip_html,
+    react_loop::ToolOutput,
+    tool_registry::{Tool, parse_args},
 };
 
-#[derive(Deserialize, JsonSchema)]
-pub struct WebFetchArgs {
-    pub url: String,
-    #[serde(alias = "maxChars")]
-    #[schemars(range(min = 100))]
-    pub max_chars: Option<u64>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebFetchArgs {
+    url: String,
+    #[serde(default)]
+    max_chars: Option<usize>,
 }
 
+/// Fetches an HTTP or HTTPS resource with SSRF validation via `rushdino-common::security` and extracts
+/// readable plain text for HTML responses.
 pub struct WebFetchTool {
-    pub(crate) fetcher: PageFetcher,
-}
-
-impl WebFetchTool {
-    pub fn new() -> Self {
-        Self {
-            fetcher: PageFetcher::new(),
-        }
-    }
-
-    pub fn with_provider(self, provider: Arc<Provider>) -> Self {
-        Self {
-            fetcher: self.fetcher.with_provider(provider),
-        }
-    }
-
-    pub fn with_allowed_hosts(self, hosts: Vec<String>) -> Self {
-        Self {
-            fetcher: self.fetcher.with_allowed_hosts(hosts),
-        }
-    }
+    timeout: Duration,
+    allowed_hosts: Vec<String>,
+    default_max_chars: usize,
+    max_response_bytes: usize,
 }
 
 impl Default for WebFetchTool {
@@ -51,48 +42,177 @@ impl Default for WebFetchTool {
     }
 }
 
-#[async_trait]
-impl TypedTool for WebFetchTool {
-    type Args = WebFetchArgs;
-    type Output = Value;
-
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::WEB_FETCH;
-
-    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
-        crate::ActionScope::PublicOrCurrentChat
+impl WebFetchTool {
+    pub fn new() -> Self {
+        Self {
+            timeout: DEFAULT_TIMEOUT,
+            allowed_hosts: Vec::new(),
+            default_max_chars: DEFAULT_MAX_CHARS,
+            max_response_bytes: MAX_RESPONSE_BYTES,
+        }
     }
 
-    /// Returns web pages.
-    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
-        true
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Web).with_concurrency_safe(true)
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_hosts = hosts;
+        self
     }
 
-    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let page = self.fetcher.fetch(ctx, &args.url, args.max_chars).await?;
-        Ok(match page.body {
-            PageBody::TooLarge(error) => json!({
-                "url": args.url,
-                "status": page.status,
-                "content_type": page.content_type,
-                "error": error,
-                "truncated": true
-            }),
-            PageBody::Text { text, truncated } => json!({
-                "url": args.url,
-                "status": page.status,
-                "content_type": page.content_type,
-                "truncated": truncated,
-                "length": text.len(),
-                "text": text
-            }),
-        })
+    async fn fetch_following_redirects(
+        &self,
+        initial_url: &str,
+    ) -> Result<(reqwest::Url, reqwest::Response), String> {
+        let mut current = initial_url.trim().to_owned();
+        let mut hops = 0usize;
+
+        loop {
+            let (url, addrs) = validate_and_resolve_url_async(&current, &self.allowed_hosts)
+                .await
+                .map_err(|e| format!("URL rejected: {e}"))?;
+
+            let mut builder = reqwest::Client::builder()
+                .timeout(self.timeout)
+                .redirect(reqwest::redirect::Policy::none());
+            if !addrs.is_empty()
+                && let Some(host) = url.host_str()
+            {
+                let host_unbracketed = host.trim_start_matches('[').trim_end_matches(']');
+                builder = builder.resolve_to_addrs(host_unbracketed, &addrs);
+            }
+            let client = builder
+                .build()
+                .map_err(|e| format!("failed to build HTTP client: {e}"))?;
+
+            let response = client
+                .get(url.clone())
+                .send()
+                .await
+                .map_err(|e| format!("request failed: {e}"))?;
+
+            if response.status().is_redirection() {
+                if hops >= MAX_REDIRECTS {
+                    return Err(format!("too many redirects (max {MAX_REDIRECTS})"));
+                }
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| "redirect response missing Location header".to_owned())?;
+                let next = url
+                    .join(location)
+                    .map_err(|e| format!("invalid redirect URL '{location}': {e}"))?;
+                current = next.to_string();
+                hops += 1;
+                continue;
+            }
+
+            return Ok((url, response));
+        }
     }
 }
 
-#[cfg(test)]
-#[path = "web_fetch_tests.rs"]
-mod tests;
+#[async_trait]
+impl Tool for WebFetchTool {
+    fn name(&self) -> &str {
+        "web_fetch"
+    }
+
+    fn description(&self) -> &str {
+        "Fetch an http/https URL and return its text content (HTML tags are stripped)."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "HTTP or HTTPS URL to fetch."
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": MIN_MAX_CHARS,
+                    "maximum": MAX_ALLOWED_CHARS,
+                    "description": "Maximum number of characters to return (default 20000, clamped to 100..=50000)."
+                }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, args: Value) -> ToolOutput {
+        let parsed: WebFetchArgs = match parse_args(args) {
+            Ok(v) => v,
+            Err(err) => return err,
+        };
+
+        let (url, response) = match self.fetch_following_redirects(&parsed.url).await {
+            Ok(pair) => pair,
+            Err(msg) => return ToolOutput::err(msg),
+        };
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+
+        let mut body = Vec::new();
+        let mut truncated = false;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = match chunk {
+                Ok(b) => b,
+                Err(e) => return ToolOutput::err(format!("failed reading response body: {e}")),
+            };
+            let remaining = self.max_response_bytes.saturating_sub(body.len());
+            if bytes.len() > remaining {
+                body.extend_from_slice(&bytes[..remaining]);
+                truncated = true;
+                break;
+            }
+            body.extend_from_slice(&bytes);
+        }
+
+        let raw_text = String::from_utf8_lossy(&body);
+        let text = if content_type.to_ascii_lowercase().contains("html") {
+            strip_html(&raw_text)
+        } else {
+            raw_text.into_owned()
+        };
+
+        let max_chars = parsed
+            .max_chars
+            .unwrap_or(self.default_max_chars)
+            .clamp(MIN_MAX_CHARS, MAX_ALLOWED_CHARS);
+        let final_text = truncate_chars(&text, max_chars);
+        let truncated = truncated || final_text.len() < text.len();
+
+        let payload = json!({
+            "url": url.as_str(),
+            "status": status.as_u16(),
+            "content_type": content_type,
+            "truncated": truncated,
+            "text": final_text,
+        })
+        .to_string();
+
+        if status.as_u16() >= 400 {
+            ToolOutput::err(payload)
+        } else {
+            ToolOutput::ok(payload)
+        }
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> &str {
+    text.char_indices()
+        .nth(max_chars)
+        .map_or(text, |(end, _)| &text[..end])
+}

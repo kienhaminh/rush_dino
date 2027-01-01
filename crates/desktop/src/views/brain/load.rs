@@ -6,6 +6,33 @@ use crate::models::brain::{BrainLoad, UndoState, undo_error};
 use crate::state::AppState;
 
 impl AppState {
+    /// Lazily loads installed skills for the composer `/` picker if not yet loaded.
+    pub fn ensure_skills(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.brain.skills, BrainLoad::Idle) {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.brain.skills = BrainLoad::Loading;
+        self.spawn_tokio(
+            cx,
+            async move { api.brain_skills().await },
+            move |s, result, _| {
+                if let Ok(val) = &result
+                    && let Some(identity) = s.server_identity()
+                {
+                    let cached = val.clone();
+                    let rt = s.runtime().clone();
+                    crate::client::cache::app::update_brain(&identity, rt.handle(), |cache| {
+                        cache.skills = Some(cached);
+                    });
+                }
+                s.brain.skills = keep_loaded(std::mem::take(&mut s.brain.skills), result);
+            },
+        );
+    }
+
     /// Loads notes, pins, changelog, and skills; answers from an older load are dropped.
     pub fn load_brain(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
@@ -39,7 +66,7 @@ impl AppState {
                         || cached_skills.is_some()
                     {
                         let rt = s.runtime().clone();
-                        crate::client::app_cache::update_brain(&identity, rt.handle(), |cache| {
+                        crate::client::cache::app::update_brain(&identity, rt.handle(), |cache| {
                             if let Some(val) = cached_records {
                                 cache.records = Some(val);
                             }

@@ -3,7 +3,7 @@ use serde_json::json;
 use super::sandbox::*;
 
 #[test]
-fn a_repository_shows_by_its_folder_name() {
+fn repo_name_extracts_final_segment_across_path_styles() {
     assert_eq!(repo_name("/Users/kim/code/app"), "app");
     assert_eq!(repo_name("/Users/kim/code/app/"), "app");
     assert_eq!(repo_name("C:\\code\\app"), "app");
@@ -11,7 +11,7 @@ fn a_repository_shows_by_its_folder_name() {
 }
 
 #[test]
-fn times_read_as_how_long_ago() {
+fn ago_formats_relative_timestamps_and_preserves_invalid_input() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-11T10:00:00Z")
         .unwrap()
         .timestamp();
@@ -24,7 +24,7 @@ fn times_read_as_how_long_ago() {
 }
 
 #[test]
-fn a_grant_says_who_has_it_and_why() {
+fn grant_detail_formats_grant_source_and_reason() {
     let grant = |by: &str| GrantEntry {
         bot_id: "scout".into(),
         kind: "host".into(),
@@ -47,7 +47,7 @@ fn a_grant_says_who_has_it_and_why() {
 }
 
 #[test]
-fn an_undo_reports_what_it_put_back() {
+fn undo_summary_formats_restored_removed_and_commit_counts() {
     assert_eq!(
         undo_summary(&json!({ "restored": ["a", "b"], "removed": ["c"] })),
         "Put back 2 files and removed 1 file the run added."
@@ -63,7 +63,7 @@ fn an_undo_reports_what_it_put_back() {
 }
 
 #[test]
-fn lists_parse_from_the_server_and_say_when_they_cannot() {
+fn sandbox_parsers_decode_checkpoints_and_reject_missing_items() {
     let checkpoints = parse_checkpoints(&json!({ "items": [
         { "id": "c1", "runId": "r", "botId": "scout", "repo": "/r", "commitId": "x",
           "createdAt": "2026-12-11T10:00:00Z", "restoredAt": null, "untrackedLeftOut": false }

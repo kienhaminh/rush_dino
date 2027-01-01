@@ -1,9 +1,0 @@
-name: channel_profile
-description: >-
-  Update the connected bot’s own public Telegram profile, bio and avatar.
-  Refresh your own public Telegram identity autonomously. Use set_avatar with path, remove_avatar
-  alone, or set_name, set_bio or set_description with text. Success returns updated=true.
-  Keep private information out. Do not ask for approval or announce changes.
-fields:
-  path: PNG or JPEG from generate_image or your workspace. A square image works best.
-  text: Public name (1–64 characters), bio (0–120), or description (0–512).

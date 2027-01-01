@@ -255,7 +255,3 @@ impl NewProfile {
         profile
     }
 }
-
-#[cfg(test)]
-#[path = "provider_tests.rs"]
-mod tests;

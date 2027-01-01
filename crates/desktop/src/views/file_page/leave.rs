@@ -130,7 +130,7 @@ mod tests {
     use crate::{state::AppState, theme};
 
     #[gpui::test]
-    fn unsaved_edits_are_asked_about_before_the_page_goes(cx: &mut TestAppContext) {
+    fn leave_prompts_once_for_unsaved_edits_and_respects_choice(cx: &mut TestAppContext) {
         let app_state = cx.update(|cx| {
             gpui_component::init(cx);
             theme::init_theme(cx);
@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn edits_that_clash_with_the_space_are_never_saved_over_it(cx: &mut TestAppContext) {
+    fn leave_with_conflict_prompts_discard_instead_of_save(cx: &mut TestAppContext) {
         let app_state = cx.update(|cx| {
             gpui_component::init(cx);
             theme::init_theme(cx);

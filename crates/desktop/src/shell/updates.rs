@@ -1,6 +1,6 @@
 //! The footer's update button and its popover. The button (28px, beside Settings) shows only
 //! when there is something to do; the popover opens above it with one row per part that has an
-//! update. Which state and which rows is [`crate::updates::decide`]; this file only draws it.
+//! update. Which state and which rows is [`crate::runtime::updates::decide`]; this file only draws it.
 
 use gpui::{
     Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
@@ -9,15 +9,15 @@ use gpui::{
 use gpui_component::{Icon, Selectable as _, Sizable as _, h_flex, spinner::Spinner, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::runtime::updates::decide::{
+    Action, ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
+};
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::popover::{Popover, in_page, popover_theme};
 use crate::theme::{
     ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, primary_button,
     secondary_button,
-};
-use crate::updates::decide::{
-    Action, ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
 };
 
 /// The popover stays inside the sidebar: its width less this margin on each side.
@@ -352,14 +352,17 @@ pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyE
     if !state.server_gated() {
         return None;
     }
-    let view = crate::updates::decide::decide(&state.update_inputs())?;
+    let view = crate::runtime::updates::decide::decide(&state.update_inputs())?;
     let rush = *cx.rush_theme();
     let popover = view.popover;
     let row = popover.rows.first();
     let updating = row.is_some_and(|row| row.status == RowStatus::Installing);
-    let versions = row
-        .and_then(|row| row.from.as_deref())
-        .map(|from| format!("Server {from}, app {}.", crate::updates::app_version()));
+    let versions = row.and_then(|row| row.from.as_deref()).map(|from| {
+        format!(
+            "Server {from}, app {}.",
+            crate::runtime::updates::app_version()
+        )
+    });
     let detail = [
         popover.note.clone(),
         versions,
@@ -375,13 +378,13 @@ pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyE
         .find(|b| b.primary)
         .map(|spec| action_button(app_state, SharedString::from("server-gate-update"), spec));
     let progress = updating.then(|| Spinner::new().small().into_any_element());
-    let other = {
+    let other = crate::state::REMOTE_SERVERS_ENABLED.then(|| {
         let state = app_state.clone();
         ghost_button("server-gate-other")
             .label("Use Another Server…")
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.open_server_connect(cx)))
             .into_any_element()
-    };
+    });
     let anyway = cfg!(debug_assertions).then(|| {
         let state = app_state.clone();
         ghost_button("server-gate-anyway")
@@ -393,7 +396,7 @@ pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyE
         .gap_2()
         .children(progress)
         .children(primary)
-        .child(other)
+        .children(other)
         .children(anyway)
         .into_any_element();
     Some(

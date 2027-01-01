@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// HMAC-SHA256 request signer matching `crates/security/src/auth_hmac.rs`.
+/// HMAC-SHA256 request signer matching `crates/common/src/security/hmac.rs`.
 ///
 /// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path}:{sha256_hex(body)}`, where `path` is
 /// the request target as sent: the path with its query string (API version 3).

@@ -4,9 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
-    px,
+    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName,
@@ -16,18 +15,17 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
-use rushdino_widgets::markdown::Fence;
 
-use crate::client::context_sources::source_link_id;
-use crate::content_render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
-use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::UiWidgetData;
+use crate::client::cache::context::source_link_id;
 use crate::models::spaces::{MessageLink, message_link};
+use crate::platform::fonts::MONO_FONT_FAMILY;
+use crate::render::fence::Fence;
+use crate::render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{
-    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
-    data_table, table_columns, table_text,
+    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TableCells, data_table,
+    table_columns, table_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +48,7 @@ pub(crate) enum MessageBubble {
         language: String,
         source: String,
     },
-    UiCard {
+    Ui {
         source: String,
         closed: bool,
     },
@@ -90,15 +88,17 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
                 body_end += 1;
             }
             let raw_body = lines[body_start..body_end].join("\n");
-            let lang = info.split_whitespace().next().unwrap_or("").trim();
+            let mut info_parts = info.split_whitespace();
+            let lang = info_parts.next().unwrap_or("").trim();
+            let modifier = info_parts.next().unwrap_or("").trim();
             let lang_lower = lang.to_ascii_lowercase();
             if is_diagram_format(&lang_lower) {
                 out.push(MessageBubble::Diagram {
                     language: lang_lower,
                     source: raw_body,
                 });
-            } else if is_ui_format(&lang_lower) {
-                out.push(MessageBubble::UiCard {
+            } else if is_live_ui_fence(&lang_lower, modifier) {
+                out.push(MessageBubble::Ui {
                     source: raw_body,
                     closed,
                 });
@@ -237,8 +237,9 @@ fn is_diagram_format(lang_lower: &str) -> bool {
     matches!(lang_lower, "mermaid" | "diagram" | "rd-diagram")
 }
 
-fn is_ui_format(lang_lower: &str) -> bool {
-    matches!(lang_lower, "ui" | "rushui")
+fn is_live_ui_fence(lang_lower: &str, modifier: &str) -> bool {
+    lang_lower == "ui"
+        || (matches!(lang_lower, "jsx" | "tsx") && modifier.eq_ignore_ascii_case("live"))
 }
 
 fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, usize)> {
@@ -502,6 +503,16 @@ fn is_standalone_json_block(trimmed: &str) -> bool {
     }
 }
 
+/// Sends text produced by a live UI block's `send(...)` handler into the active chat.
+pub(crate) fn chat_send_handler(
+    cx: &mut Context<crate::views::chat::view::ChatView>,
+) -> crate::render::UiSendHandler {
+    let view = cx.entity().downgrade();
+    Rc::new(move |text, _, cx| {
+        let _ = view.update(cx, |this, cx| this.send_text(text, cx));
+    })
+}
+
 /// Renders pre-segmented bubbles without re-parsing the message markdown on every frame.
 pub(crate) fn render_presegmented_message_bubbles(
     element_id: SharedString,
@@ -509,7 +520,7 @@ pub(crate) fn render_presegmented_message_bubbles(
     bubbles: &[MessageBubble],
     rush: RushTheme,
     md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
+    on_send: Option<crate::render::UiSendHandler>,
 ) -> AnyElement {
     if bubbles.is_empty() {
         return div().into_any_element();
@@ -564,14 +575,13 @@ fn prose_starts_with_heading(text: &str) -> bool {
     (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')
 }
 
-/// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
 pub(crate) fn render_segmented_message_bubbles(
     element_id: SharedString,
     copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
+    on_send: Option<crate::render::UiSendHandler>,
 ) -> AnyElement {
     let bubbles = segment_message_bubbles(markdown.as_ref());
     render_presegmented_message_bubbles(element_id, copy_prefix, &bubbles, rush, md_style, on_send)
@@ -583,7 +593,7 @@ fn render_single_bubble(
     bubble: MessageBubble,
     rush: RushTheme,
     md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
+    on_send: Option<crate::render::UiSendHandler>,
 ) -> AnyElement {
     match bubble {
         MessageBubble::Prose(text) => render_prose_bubble(
@@ -605,18 +615,11 @@ fn render_single_bubble(
             render_code_block_bubble(element_id, copy_prefix, language, code, rush, md_style)
         }
         MessageBubble::Diagram { source, .. } => {
-            crate::content_render::mermaid::render_mermaid_card(element_id, source, rush)
+            crate::render::mermaid::render_mermaid_card(element_id, source, rush)
         }
-        MessageBubble::UiCard { source, closed } => InlineUiBubble {
-            element_id,
-            copy_prefix,
-            source,
-            closed,
-            rush,
-            md_style,
-            on_send,
+        MessageBubble::Ui { source, closed } => {
+            crate::render::render_ui_block(element_id, source, closed, rush, on_send)
         }
-        .into_any_element(),
         MessageBubble::Image { source, alt } => render_image_bubble(element_id, source, alt, rush),
         MessageBubble::LinkAttachment { items } => {
             render_link_attachment_bubble(element_id, items, rush)
@@ -662,7 +665,7 @@ pub(crate) fn part_actions(bubble: &MessageBubble) -> Option<PartActions> {
         MessageBubble::Image { source, .. } => Some(image_actions(source)),
         MessageBubble::Prose(_)
         | MessageBubble::Diagram { .. }
-        | MessageBubble::UiCard { .. }
+        | MessageBubble::Ui { .. }
         | MessageBubble::LinkAttachment { .. } => None,
     }
 }
@@ -854,45 +857,6 @@ fn image_actions(source: &str) -> PartActions {
     })
 }
 
-/// A widget's actions for its message's More menu: its code, shown or copied. Reset stays on the
-/// widget's own right-click menu, next to the view it resets.
-pub(crate) fn widget_actions(
-    widget: &UiWidgetData,
-    show_code: bool,
-    view: gpui::Entity<crate::views::chat::view::ChatView>,
-) -> PartActions {
-    let code = widget_code_text(&widget.spec);
-    let widget_id = widget.id.clone();
-    let label = if widget.title.trim().is_empty() {
-        "Widget".to_owned()
-    } else {
-        widget.title.trim().to_owned()
-    };
-    PartActions::new(label, move |menu, _, _| {
-        let view = view.clone();
-        let widget_id = widget_id.clone();
-        let code = code.clone();
-        menu.item(
-            MenuItem::new(if show_code { "Show View" } else { "View Code" }).on_click(
-                move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.toggle_widget_code(widget_id.clone(), cx)
-                    });
-                },
-            ),
-        )
-        .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
-            copy_to_clipboard(code.clone(), cx);
-        }))
-    })
-}
-
-fn widget_code_text(spec: &serde_json::Value) -> String {
-    serde_yaml::to_string(spec)
-        .ok()
-        .unwrap_or_else(|| serde_json::to_string_pretty(spec).unwrap_or_else(|_| spec.to_string()))
-}
-
 fn copy_to_clipboard(text: String, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
@@ -1016,7 +980,7 @@ fn render_prose_bubble(
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
-    crate::content_render::markdown::render_markdown(element_id, markdown.as_ref(), rush, md_style)
+    crate::render::markdown::render_markdown(element_id, markdown.as_ref(), rush, md_style)
 }
 
 fn render_data_table_bubble(
@@ -1077,7 +1041,7 @@ fn render_table_cell_content(
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
-    crate::content_render::markdown::render_inline_markdown(cell_id, value, rush, md_style)
+    crate::render::markdown::render_inline_markdown(cell_id, value, rush, md_style)
 }
 
 fn render_data_block_bubble(
@@ -1088,7 +1052,7 @@ fn render_data_block_bubble(
 ) -> AnyElement {
     let card_id = SharedString::from(format!("{element_id}-card"));
     let actions = data_actions(&format, &raw);
-    let card = crate::content_render::data::render_data_card(element_id, format, raw, rush);
+    let card = crate::render::data::render_data_card(element_id, format, raw, rush);
     with_part_menu(card_id, false, card, actions)
 }
 
@@ -1144,15 +1108,9 @@ fn render_code_block_bubble(
     md_style: TextViewStyle,
 ) -> AnyElement {
     if is_plain_or_tree_language(language.as_deref())
-        && let Some(parsed) = crate::content_render::tree::try_parse_ascii_tree(&code)
+        && let Some(parsed) = crate::render::tree::try_parse_ascii_tree(&code)
     {
-        return crate::content_render::tree::render_tree_card(
-            element_id,
-            copy_prefix,
-            parsed,
-            code,
-            rush,
-        );
+        return crate::render::tree::render_tree_card(element_id, copy_prefix, parsed, code, rush);
     }
 
     let card_id = SharedString::from(format!("{element_id}-card"));
@@ -1277,7 +1235,7 @@ fn render_image_bubble(
 /// it, since loading it would tell that host the message was opened (and hand it anything a bot
 /// put in the address).
 fn render_web_image_card(element_id: &SharedString, url: String, rush: RushTheme) -> AnyElement {
-    let host = crate::content_render::markdown::web_host(&url);
+    let host = crate::render::markdown::web_host(&url);
     let title = if host.is_empty() {
         "Image from the web".to_owned()
     } else {
@@ -1490,310 +1448,6 @@ fn link_address(url: &str) -> String {
         .unwrap_or(url);
     let bare = bare.strip_prefix("www.").unwrap_or(bare);
     bare.strip_suffix('/').unwrap_or(bare).to_owned()
-}
-
-type ActionHandler = crate::native_ui::renderer::ActionHandler;
-
-/// A widget's send button in a chat: the text goes out as the user's next message.
-pub(crate) fn chat_send_handler(
-    cx: &mut Context<crate::views::chat::view::ChatView>,
-) -> ActionHandler {
-    let view = cx.entity().downgrade();
-    Rc::new(move |text, _, cx| {
-        let _ = view.update(cx, |this, cx| this.send_text(text, cx));
-    })
-}
-
-pub(crate) fn render_ui_widget_bubble(
-    element_id: SharedString,
-    widget: &UiWidgetData,
-    show_code: bool,
-    rush: RushTheme,
-    md_style: TextViewStyle,
-    cx: &mut Context<crate::views::chat::view::ChatView>,
-) -> AnyElement {
-    let on_action = chat_send_handler(cx);
-
-    NativeUiWidgetBubble {
-        element_id,
-        widget: widget.clone(),
-        show_code,
-        rush,
-        md_style,
-        toggle_widget_id: widget.id.clone(),
-        toggle_view: cx.entity().clone(),
-        on_action,
-    }
-    .into_any_element()
-}
-
-#[derive(IntoElement)]
-struct NativeUiWidgetBubble {
-    element_id: SharedString,
-    widget: UiWidgetData,
-    show_code: bool,
-    rush: RushTheme,
-    md_style: TextViewStyle,
-    toggle_widget_id: String,
-    toggle_view: gpui::Entity<crate::views::chat::view::ChatView>,
-    on_action: crate::native_ui::renderer::ActionHandler,
-}
-
-impl RenderOnce for NativeUiWidgetBubble {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let reset_state = window.use_keyed_state(
-            (
-                gpui::ElementId::from(self.element_id.clone()),
-                "native-widget-reset",
-            ),
-            cx,
-            |_, _| 0_u64,
-        );
-        let reset_nonce = *reset_state.read(cx);
-
-        let parsed_spec = crate::native_ui::spec::from_value(&self.widget.spec);
-        let code_text = widget_code_text(&self.widget.spec);
-
-        let toggle_view = self.toggle_view;
-        let toggle_id = self.toggle_widget_id;
-        let reset_click = reset_state.clone();
-
-        render_ui_card_frame(UiCardFrameArgs {
-            element_id: self.element_id,
-            title: Some(self.widget.title),
-            fallback_summary: self.widget.summary,
-            parsed_spec,
-            code_text,
-            show_code: self.show_code,
-            reset_nonce,
-            rush: self.rush,
-            md_style: self.md_style,
-            on_action: self.on_action,
-            on_toggle_code: Rc::new(move |_, cx| {
-                toggle_view.update(cx, |this, cx| {
-                    this.toggle_widget_code(toggle_id.clone(), cx);
-                });
-            }),
-            on_reset: Rc::new(move |_, cx| {
-                reset_click.update(cx, |n, cx| {
-                    *n = n.wrapping_add(1);
-                    cx.notify();
-                });
-            }),
-        })
-    }
-}
-
-type UiCardCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-
-struct UiCardFrameArgs {
-    element_id: SharedString,
-    /// Shown as a plain heading above the view; none when the spec has no title.
-    title: Option<String>,
-    fallback_summary: String,
-    parsed_spec: Option<crate::native_ui::spec::UiSpec>,
-    code_text: String,
-    show_code: bool,
-    reset_nonce: u64,
-    rush: RushTheme,
-    md_style: TextViewStyle,
-    on_action: crate::native_ui::renderer::ActionHandler,
-    on_toggle_code: UiCardCallback,
-    on_reset: UiCardCallback,
-}
-
-/// A widget as part of the message: its parts sit in the reply like text and tables do, with
-/// no frame of its own. Code, copy and reset open on right-click, and code also from the
-/// message's More menu.
-fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
-    let UiCardFrameArgs {
-        element_id,
-        title,
-        fallback_summary,
-        parsed_spec,
-        code_text,
-        show_code,
-        reset_nonce,
-        rush,
-        md_style,
-        on_action,
-        on_toggle_code,
-        on_reset,
-    } = args;
-    let can_reset = parsed_spec.is_some();
-
-    let view = if show_code {
-        // The widget's own menu copies the code, so the card goes without a second one.
-        let fence = fence_for_code(&code_text);
-        code_card(
-            SharedString::from(format!("{element_id}-src")),
-            format!("{fence}yaml\n{code_text}\n{fence}"),
-            rush,
-            md_style,
-        )
-    } else if let Some(spec) = parsed_spec {
-        crate::native_ui::renderer::NativeUiWidget::new(
-            SharedString::from(format!("{element_id}-native")),
-            spec,
-            rush,
-            reset_nonce,
-            on_action,
-        )
-        .into_any_element()
-    } else {
-        div()
-            .w_full()
-            .prose_size(TYPE_BODY)
-            .text_color(rush.text)
-            .child(fallback_summary)
-            .into_any_element()
-    };
-
-    let content = v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_2()
-        .when_some(title.filter(|t| !t.trim().is_empty()), |col, title| {
-            col.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .type_size(TYPE_BODY)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rush.text)
-                    .child(title),
-            )
-        })
-        .child(view)
-        .into_any_element();
-
-    let menu = PartActions::new("Widget", move |menu, _, _| {
-        let toggle = on_toggle_code.clone();
-        let reset = on_reset.clone();
-        let spec = code_text.clone();
-        let menu = menu
-            .item(
-                MenuItem::new(if show_code { "Show View" } else { "View Code" })
-                    .on_click(move |_, window, cx| toggle(window, cx)),
-            )
-            .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
-                copy_to_clipboard(spec.clone(), cx);
-            }));
-        if can_reset {
-            menu.separator()
-                .item(MenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)))
-        } else {
-            menu
-        }
-    });
-    with_part_menu(
-        SharedString::from(format!("{element_id}-widget")),
-        true,
-        content,
-        menu,
-    )
-}
-
-#[derive(IntoElement)]
-struct InlineUiBubble {
-    element_id: SharedString,
-    copy_prefix: SharedString,
-    source: String,
-    closed: bool,
-    rush: RushTheme,
-    md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
-}
-
-impl RenderOnce for InlineUiBubble {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if !self.closed {
-            return h_flex()
-                .id(SharedString::from(format!(
-                    "{}-inline-ui-loading",
-                    self.element_id
-                )))
-                .w_full()
-                .gap_2()
-                .items_center()
-                .type_size(TYPE_MICRO)
-                .text_color(self.rush.text_muted)
-                .child(
-                    Icon::new(KitIcon::AppWindow)
-                        .size(ICON_SM)
-                        .text_color(self.rush.accent_text),
-                )
-                .child("Building interactive view…")
-                .into_any_element();
-        }
-
-        let Ok(spec) = crate::native_ui::spec::from_yaml_str(&self.source) else {
-            return render_code_block_bubble(
-                self.element_id,
-                self.copy_prefix,
-                Some("yaml".to_owned()),
-                self.source,
-                self.rush,
-                self.md_style,
-            );
-        };
-
-        let show_code_state = window.use_keyed_state(
-            (
-                gpui::ElementId::from(self.element_id.clone()),
-                "inline-ui-code",
-            ),
-            cx,
-            |_, _| false,
-        );
-        let reset_state = window.use_keyed_state(
-            (
-                gpui::ElementId::from(self.element_id.clone()),
-                "inline-ui-reset",
-            ),
-            cx,
-            |_, _| 0_u64,
-        );
-        let show_code = *show_code_state.read(cx);
-        let reset_nonce = *reset_state.read(cx);
-        let title = spec.title.clone();
-        let fallback_summary = spec
-            .summary
-            .clone()
-            .or_else(|| title.clone())
-            .unwrap_or_default();
-        let toggle_handle = show_code_state.clone();
-        let reset_handle = reset_state.clone();
-        // Where nothing can be sent (a capture), a send button copies its text.
-        let on_action = self.on_send.unwrap_or_else(|| {
-            Rc::new(|text, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)))
-        });
-
-        render_ui_card_frame(UiCardFrameArgs {
-            element_id: self.element_id,
-            title,
-            fallback_summary,
-            parsed_spec: Some(spec),
-            code_text: self.source,
-            show_code,
-            reset_nonce,
-            rush: self.rush,
-            md_style: self.md_style,
-            on_action,
-            on_toggle_code: Rc::new(move |_, cx| {
-                toggle_handle.update(cx, |flag, cx| {
-                    *flag = !*flag;
-                    cx.notify();
-                });
-            }),
-            on_reset: Rc::new(move |_, cx| {
-                reset_handle.update(cx, |n, cx| {
-                    *n = n.wrapping_add(1);
-                    cx.notify();
-                });
-            }),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -2031,7 +1685,7 @@ mod tests {
     // Slack-like messages: parts carry no buttons, so a part's actions must reach the message's
     // More menu under a name the reader can tell apart, or they would be lost.
     #[test]
-    fn a_messages_more_menu_names_each_part_with_actions_and_numbers_repeats() {
+    fn part_actions_and_number_repeated_labels_number_duplicate_part_types() {
         let md = "Two tables and some code.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n\n| C |\n| --- |\n| 3 |\n\n[Docs](https://example.com)\n\n![chart](/tmp/chart.png)";
         let bubbles = segment_message_bubbles(md);
         let mut parts: Vec<PartActions> = bubbles.iter().filter_map(part_actions).collect();
@@ -2049,7 +1703,7 @@ mod tests {
     // link list run on past the prose after it, an address keeps its scheme and `www.`, or a
     // file of My Space goes by its internal address.
     #[test]
-    fn links_on_their_own_lines_are_one_list_whatever_the_blank_lines_between() {
+    fn segment_message_bubbles_merges_blank_separated_links_and_formats_addresses() {
         let md = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
         let bubbles = segment_message_bubbles(md);
         assert_eq!(
@@ -2214,16 +1868,6 @@ mod tests {
     }
 
     #[test]
-    fn maps_code_and_data_extensions() {
-        assert_eq!(code_file_extension(Some("rust")), "rs");
-        assert_eq!(code_file_extension(Some("TypeScript")), "ts");
-        assert_eq!(code_file_extension(None), "txt");
-        assert_eq!(data_file_extension("yml"), "yaml");
-        assert_eq!(data_file_extension("json"), "json");
-        assert_eq!(data_file_extension("unknown"), "txt");
-    }
-
-    #[test]
     fn detects_prose_segments_starting_with_markdown_heading() {
         assert!(prose_starts_with_heading("# Title\nBody"));
         assert!(prose_starts_with_heading("  ### 2. Quy trình vận hành"));
@@ -2255,27 +1899,25 @@ mod tests {
     }
 
     #[test]
-    fn segments_inline_yaml_ui_fences_closed_and_streaming() {
-        let closed_md = "Here is an estimate:\n\n```ui\ntitle: Cloud Cost\nblocks:\n  - type: kpi\n    label: Monthly\n    value: 42\n```\n\nLet me know.";
+    fn segments_live_ui_jsx_fences_without_hijacking_regular_jsx_code_blocks() {
+        let md = "Estimate:\n\n```ui\nconst [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />\n```\n\nExample React:\n\n```jsx\nexport function Demo() { return <div />; }\n```\n\nStreaming:\n\n```jsx live\n<Stack>\n  <Text>Loading";
         assert_eq!(
-            segment_message_bubbles(closed_md),
+            segment_message_bubbles(md),
             vec![
-                MessageBubble::Prose("Here is an estimate:".to_owned()),
-                MessageBubble::UiCard {
-                    source: "title: Cloud Cost\nblocks:\n  - type: kpi\n    label: Monthly\n    value: 42".to_owned(),
+                MessageBubble::Prose("Estimate:".to_owned()),
+                MessageBubble::Ui {
+                    source: "const [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />"
+                        .to_owned(),
                     closed: true,
                 },
-                MessageBubble::Prose("Let me know.".to_owned()),
-            ]
-        );
-
-        let streaming_md = "Working:\n\n```rushui\ntitle: Partial\nblocks:\n  - type: kpi";
-        assert_eq!(
-            segment_message_bubbles(streaming_md),
-            vec![
-                MessageBubble::Prose("Working:".to_owned()),
-                MessageBubble::UiCard {
-                    source: "title: Partial\nblocks:\n  - type: kpi".to_owned(),
+                MessageBubble::Prose("Example React:".to_owned()),
+                MessageBubble::CodeBlock {
+                    language: Some("jsx".to_owned()),
+                    code: "export function Demo() { return <div />; }".to_owned(),
+                },
+                MessageBubble::Prose("Streaming:".to_owned()),
+                MessageBubble::Ui {
+                    source: "<Stack>\n  <Text>Loading".to_owned(),
                     closed: false,
                 },
             ]

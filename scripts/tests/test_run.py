@@ -366,9 +366,6 @@ else
 fi
 """)
         self._write_stub('app', 'printf "%s\\n" "$@" >> "$LOG"')
-        cleanup = self.root / 'scripts/prune-target.sh'
-        cleanup.write_text('#!/bin/bash\necho "$1:$SCCACHE_CACHE_SIZE:$RUSHDINO_PRUNE_WORKSPACE" >> "$LOG"\nexit 2\n')
-        cleanup.chmod(0o755)
         args = ['--', 'title with spaces', '$(echo literal)']
         result = subprocess.run(
             ['bash', str(self.script), '--desktop', '--pair', *args], cwd=self.root,
@@ -376,9 +373,15 @@ fi
             timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text().splitlines(), ['built', 'auto:3G:desktop', *args])
+        expected = ['built', *args]
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if self.log.read_text().splitlines() == expected:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.log.read_text().splitlines(), expected)
 
-    def test_server_watch_prunes_once_after_success_before_exec(self):
+    def test_server_watch_builds_then_execs_only_on_success(self):
         self._write_stub('cargo-watch', 'exit 0')
         self._write_stub('cargo', """
 if [[ "$1" == watch ]]; then
@@ -389,9 +392,8 @@ elif [[ "${WATCHING:-}" == 1 ]]; then
   exit "${BUILD_STATUS:-0}"
 fi
 """)
-        self._write_stub('../scripts/prune-target.sh', 'echo "$1:$RUSHDINO_PRUNE_WORKSPACE" >> "$LOG"')
         self._write_stub('../target/debug/rushdino', 'echo start >> "$LOG"')
-        for status, expected in [(0, ['build', 'auto:root', 'start']), (101, ['build'])]:
+        for status, expected in [(0, ['build', 'start']), (101, ['build'])]:
             self.log.write_text('')
             result = subprocess.run(
                 ['bash', str(self.script), '--server'], cwd=self.root,
@@ -430,6 +432,188 @@ fi
         self.assertNotIn(' -c ', f'{watch_calls[0]} ')
         self.assertIn('-w ../../landing/public/logos ', watch_calls[0])
         self.assertIn('-w ../../landing/public/app-icon.png ', watch_calls[0])
+
+    def test_desktop_watch_keeps_previous_app_until_next_build_succeeds(self):
+        pid_file = self.root / 'tmp' / 'desktop.pid'
+        ready_file = self.root / 'tmp' / 'ready'
+        app = self._write_stub(
+            'mock-app',
+            '''label="$1"
+echo "start:$label:$$" >> "$LOG"
+echo "$label:$$" >> "$READY"
+trap 'echo "stop:$label:$$" >> "$LOG"; exit 0' TERM
+while true; do sleep 0.05; done
+''',
+        )
+        env = {
+            **self.env,
+            'RUSHDINO_DESKTOP_PID_FILE': str(pid_file),
+            'READY': str(ready_file),
+        }
+
+        try:
+            first = subprocess.run(
+                ['bash', str(self.script), '--launch-built-desktop', str(app), 'v1'],
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            pid1 = int(pid_file.read_text().strip())
+
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if ready_file.exists() and f'v1:{pid1}' in ready_file.read_text():
+                    break
+                time.sleep(0.05)
+            # First app stays alive in its own session after the runner exits.
+            os.kill(pid1, 0)
+
+            second = subprocess.run(
+                ['bash', str(self.script), '--launch-built-desktop', str(app), 'v2'],
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            pid2 = int(pid_file.read_text().strip())
+            self.assertNotEqual(pid1, pid2)
+
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if ready_file.exists() and f'v2:{pid2}' in ready_file.read_text():
+                    break
+                time.sleep(0.05)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid1, 0)
+            os.kill(pid2, 0)
+            events = self.log.read_text().splitlines()
+            self.assertIn(f'start:v1:{pid1}', events)
+            self.assertIn(f'stop:v1:{pid1}', events)
+            self.assertIn(f'start:v2:{pid2}', events)
+        finally:
+            if pid_file.exists():
+                raw = pid_file.read_text().strip()
+                if raw.isdigit():
+                    pid = int(raw)
+                    try:
+                        os.killpg(pid, 15)
+                    except ProcessLookupError:
+                        pass
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        try:
+                            os.killpg(pid, 0)
+                            time.sleep(0.05)
+                        except ProcessLookupError:
+                            break
+
+    def test_fast_flag_enables_incremental_and_disables_sccache(self):
+        dev_env = self.root / 'tmp' / 'rushdino-dev-server.env'
+        dev_env.write_text(
+            'RUSHDINO_URL=http://127.0.0.1:28848\n'
+            'RUSH_DINO_API_SECRET=deadbeef0123456789\n'
+        )
+        env = {**self.env, 'RUSHDINO_DEV_ENV': str(dev_env)}
+        env.pop('CARGO_INCREMENTAL', None)
+        env['RUSTC_WRAPPER'] = 'sccache'
+        self._write_stub(
+            'cargo',
+            'echo "inc=${CARGO_INCREMENTAL:-unset}:wrap=${RUSTC_WRAPPER-unset}" >> "$LOG"\nexit 0\n',
+        )
+
+        normal = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--once'],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(normal.returncode, 0, normal.stderr)
+        fast = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--once', '--fast'],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertEqual(
+            [line for line in self.log.read_text().splitlines() if line.startswith('inc=')],
+            ['inc=unset:wrap=sccache', 'inc=1:wrap='],
+        )
+
+    def test_clean_db_runs_dev_mode_and_clears_watched_db(self):
+        # --desktop --clean-db must fail clearly because no server is started.
+        bad = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--clean-db', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn('--clean-db', bad.stderr)
+
+        # --server --once --clean-db launches `rushdino dev --fresh`.
+        self._write_stub(
+            'cargo',
+            f'''if [[ "${{1:-}}" == "build" ]]; then
+  cat > "{self.root}/target/debug/rushdino" <<'SRV'
+#!/usr/bin/env bash
+echo "server:$*" >> "$LOG"
+SRV
+  chmod +x "{self.root}/target/debug/rushdino"
+fi
+exit 0
+''',
+        )
+        once = subprocess.run(
+            ['bash', str(self.script), '--server', '--once', '--clean-db'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(once.returncode, 0, once.stderr + once.stdout)
+        self.assertIn('server:dev --fresh', self.log.read_text().splitlines())
+
+        # Watched --server --clean-db wipes existing sessions.db* upfront and runs `dev` in watch loop.
+        self.log.write_text('')
+        db_dir = self.root / 'home' / '.rushdino'
+        db_dir.mkdir(parents=True, exist_ok=True)
+        for name in ('sessions.db', 'sessions.db-wal', 'sessions.db-shm'):
+            (db_dir / name).write_text('stale')
+        self._write_stub('cargo-watch', 'exit 0')
+        self._write_stub(
+            'cargo',
+            '''if [[ "$1" == watch ]]; then
+  while [[ "$1" != -s ]]; do shift; done
+  /bin/sh -c "$2"
+fi
+exit 0
+''',
+        )
+        watched = subprocess.run(
+            ['bash', str(self.script), '--server', '--clean-db'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(watched.returncode, 0, watched.stderr + watched.stdout)
+        for name in ('sessions.db', 'sessions.db-wal', 'sessions.db-shm'):
+            self.assertFalse((db_dir / name).exists(), name)
+        self.assertIn('server:dev', self.log.read_text().splitlines())
 
 
 if __name__ == '__main__':

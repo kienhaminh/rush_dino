@@ -1,0 +1,11 @@
+[package]
+name = "rushdino-video"
+version = "0.2.1"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }

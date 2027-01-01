@@ -3,8 +3,35 @@
 //! each file opens as a page with a team chat.
 
 use rushdino_documents::DocumentKind;
-pub use rushdino_widgets::links::{space_file_link, space_relative_path};
 use serde::{Deserialize, Serialize};
+
+/// How every Space file link starts: `rushdino://space/<spaceId>/<url-encoded path>`.
+const SPACE_LINK_PREFIX: &str = "rushdino://space/";
+
+/// Encode a file path as one URL segment, including any directory separators.
+pub fn space_file_link(space_id: &str, path: &str) -> String {
+    let encoded: String = path
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("{SPACE_LINK_PREFIX}{space_id}/{encoded}")
+}
+
+/// A path relative to the Space folder that stays inside it.
+pub fn space_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|step| !step.is_empty() && step != "." && step != "..")
+}
 
 /// My Space uses a stable ID. Only the desktop knows its absolute path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -747,22 +774,6 @@ pub fn ago(rfc3339: &str, now: chrono::DateTime<chrono::Utc>) -> String {
         3_600..86_400 => format!("{}h", secs / 3_600),
         86_400..172_800 => "yesterday".to_owned(),
         _ => format!("{}d", secs / 86_400),
-    }
-}
-
-/// The right side of a tree row: who changed it last and when.
-#[cfg(test)]
-pub fn entry_meta(entry: &TreeEntry, now: chrono::DateTime<chrono::Utc>) -> String {
-    let when = entry
-        .modified_at
-        .as_deref()
-        .map(|t| ago(t, now))
-        .unwrap_or_default();
-    match (entry.last_editor.as_deref(), when.is_empty()) {
-        (Some(who), false) => format!("{who}, {when}"),
-        (Some(who), true) => who.to_owned(),
-        (None, false) => when,
-        (None, true) => String::new(),
     }
 }
 

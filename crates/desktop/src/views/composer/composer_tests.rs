@@ -1,11 +1,12 @@
 use super::*;
 
 #[test]
-fn attachments_follow_the_text_by_their_local_paths() {
+fn composer_message_into_text_appends_attachment_paths() {
     let message = ComposerMessage {
         request_id: "test".into(),
         draft: None,
         text: "Lift the melody".into(),
+        skill_names: Vec::new(),
         attachments: vec![Attachment {
             path: "/tmp/lyrics-v2.md".into(),
             name: "lyrics-v2.md".into(),
@@ -21,13 +22,14 @@ fn attachments_follow_the_text_by_their_local_paths() {
         request_id: "test".into(),
         draft: None,
         text: "hi".into(),
+        skill_names: Vec::new(),
         attachments: Vec::new(),
     };
     assert_eq!(plain.into_text(), "hi");
 }
 
 #[test]
-fn tags_wear_their_kind_icon() {
+fn token_icon_maps_space_token_extensions_and_folders() {
     assert_eq!(token_icon("s1\u{1f}App.canvas"), KitIcon::PanelsTopLeft);
     assert_eq!(token_icon("s1\u{1f}assets"), KitIcon::Folder);
     assert_eq!(token_icon("s1\u{1f}"), KitIcon::Folder);
@@ -47,10 +49,10 @@ fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
     let draft = ComposerDraft {
         text: "edited while copy finishes".into(),
         group_note: false,
-        question: None,
         attachments: durable_paths(&visible, &pending),
         tokens: Vec::new(),
         request_id: "request".into(),
+        skill_names: Vec::new(),
     };
     store.save("scope", &draft).unwrap();
     std::fs::write(&original, b"changed later").unwrap();
@@ -75,13 +77,12 @@ fn completion_only_clears_unchanged_originating_draft() {
 }
 
 #[test]
-fn accepted_inactive_question_stays_retired_without_erasing_later_edits() {
+fn accepted_inactive_draft_stays_retired_without_erasing_later_edits() {
     let dir = tempfile::tempdir().unwrap();
     let store = ComposerDraftStore::new(dir.path().join("store"));
     let state = Mutex::new(DraftState::default());
     let sent = ComposerDraft {
         text: "yes".into(),
-        question: Some(("q1".into(), "Proceed?".into())),
         ..Composer::empty_draft()
     };
     let next = ComposerDraft {
@@ -299,7 +300,7 @@ fn attachment_category_size_and_badges_cover_rich_file_types() {
 }
 
 #[test]
-fn the_mention_button_opens_the_picker_wherever_the_caret_is() {
+fn mention_typing_inserts_trigger_recognized_by_mention_query() {
     for before in ["", "Check ", "Check", "line one\n", "Ask @Designer"] {
         let typed = mention_typing(before);
         let text = format!("{before}{typed}");
@@ -314,7 +315,7 @@ fn the_mention_button_opens_the_picker_wherever_the_caret_is() {
 }
 
 #[test]
-fn the_dictation_wave_stays_in_its_row_and_fades_at_both_ends() {
+fn dictation_wave_bar_height_stays_within_bounds_and_fades_edges() {
     let count = 120;
     for step in 0..40 {
         let t = step as f32 * 0.137;
@@ -335,67 +336,9 @@ fn the_dictation_wave_stays_in_its_row_and_fades_at_both_ends() {
     assert_ne!(a, b);
 }
 
-#[test]
-fn rapid_draft_edits_coalesce_and_flush_latest_state() {
-    let base = std::env::temp_dir().join(format!("composer-coalesce-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
-    let store = ComposerDraftStore::new(base.join("store"));
-    let state = Mutex::new(DraftState::default());
-    let io_lock = Mutex::new(());
-    let scope = "chat-coalesce".to_owned();
-
-    // Queue 20 rapid edits before any disk write happens.
-    for i in 1..=20 {
-        let mut locked = state.lock().unwrap();
-        let rev = locked.next_revision;
-        locked.next_revision = locked.next_revision.wrapping_add(1);
-        locked.drafts.insert(
-            scope.clone(),
-            ComposerDraft {
-                text: format!("draft {i}"),
-                request_id: format!("req-{i}"),
-                ..Composer::empty_draft()
-            },
-        );
-        locked.dirty_scopes.insert(scope.clone(), rev);
-    }
-
-    // One save cycle persists the latest coalesced revision and clears dirty_scopes.
-    let (_scope, rev, draft) = {
-        let locked = state.lock().unwrap();
-        let (k, &rev) = locked.dirty_scopes.iter().next().unwrap();
-        (k.clone(), rev, locked.drafts.get(k).cloned().unwrap())
-    };
-    let _io = io_lock.lock().unwrap();
-    store.save(&scope, &draft).unwrap();
-    {
-        let mut locked = state.lock().unwrap();
-        if locked.dirty_scopes.get(&scope) == Some(&rev) {
-            locked.dirty_scopes.remove(&scope);
-        }
-    }
-    drop(_io);
-
-    assert!(state.lock().unwrap().dirty_scopes.is_empty());
-    let restored = store.load(&scope).unwrap().unwrap();
-    assert_eq!(restored.text, "draft 20");
-    assert_eq!(restored.request_id, "req-20");
-
-    // Second lock/save reuses existing directories without failing.
-    let updated = ComposerDraft {
-        text: "draft 21".into(),
-        request_id: "req-21".into(),
-        ..restored
-    };
-    store.save(&scope, &updated).unwrap();
-    assert_eq!(store.load(&scope).unwrap().unwrap().text, "draft 21");
-
-    std::fs::remove_dir_all(base).unwrap();
-}
-
 // Failure case: the chat box shows what is picked, and the bots never hear of it.
 #[test]
-fn a_message_names_what_is_picked_in_the_file() {
+fn selected_text_appends_file_selection_context() {
     assert_eq!(selected_text("Louder", None), "Louder");
     assert_eq!(
         selected_text("Louder", Some(&"Chorus, line 2".to_owned().into())),

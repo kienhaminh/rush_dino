@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_video::{Project, Retouch};
+use rushdino_video::Project;
 use tokio::sync::Notify;
 
 use super::{Clock, FPS, Sound, native, preview_size};
@@ -66,7 +66,6 @@ impl Timeline {
             && project.clips.iter().all(|c| {
                 !c.denoise
                     && c.zoom.unwrap_or(1.0) == 1.0
-                    && c.retouch == Retouch::default()
                     && supported(&c.path, &["mp4", "mov", "m4v"])
             })
             && project
@@ -513,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn never_silently_discards_an_edit_or_layer() {
+    fn timeline_supports_rejects_unsupported_edits_and_layers() {
         let mut p = timeline();
         p.clips[0].zoom = Some(1.12);
         assert!(!Timeline::supports(&p));
@@ -522,9 +521,6 @@ mod tests {
         p.clips[0].denoise = true;
         assert!(!Timeline::supports(&p));
         p.clips[0].denoise = false;
-        p.clips[1].retouch.smooth = 35.;
-        assert!(!Timeline::supports(&p));
-        p.clips[1].retouch = Retouch::default();
         p.overlays.push(rushdino_video::Overlay {
             id: "marker".into(),
             path: "label.png".into(),

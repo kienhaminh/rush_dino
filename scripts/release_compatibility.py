@@ -11,7 +11,7 @@ def compatibility(tag: str, source: Path) -> dict:
     if not match:
         raise ValueError(f"Invalid release tag: {tag}")
     desktop, version = match.groups()
-    path = source / ("crates/desktop/src/client/backend.rs" if desktop else "crates/server/src/devices.rs")
+    path = source / ("crates/desktop/src/client/backend.rs" if desktop else "crates/common/src/constants.rs")
     rust = path.read_text(encoding="utf-8")
 
     def constant(name):

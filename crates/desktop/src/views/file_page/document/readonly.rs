@@ -131,7 +131,7 @@ pub fn open_markdown(
             size(px(860.0), px(700.0)),
             cx,
         ))),
-        app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
+        app_id: Some(crate::platform::macos::APP_BUNDLE_ID.to_owned()),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title.clone().into()),
             traffic_light_position: Some(crate::shell::TRAFFIC_LIGHTS_ORIGIN),
@@ -152,8 +152,8 @@ pub fn open_markdown(
         cx.new(|cx| {
             Root::new(view, window, cx)
                 .bg(gpui::transparent_black())
-                .font_weight(crate::fonts::UI_BODY_WEIGHT)
-                .font_features(crate::fonts::ui_font_features())
+                .font_weight(crate::platform::fonts::UI_BODY_WEIGHT)
+                .font_features(crate::platform::fonts::ui_font_features())
         })
     });
 }
@@ -169,7 +169,7 @@ pub fn preview(content: &str, window: &mut Window, cx: &mut gpui::App) -> gpui::
     });
     cx.new(|cx| {
         Root::new(page, window, cx)
-            .font_weight(crate::fonts::UI_BODY_WEIGHT)
-            .font_features(crate::fonts::ui_font_features())
+            .font_weight(crate::platform::fonts::UI_BODY_WEIGHT)
+            .font_features(crate::platform::fonts::ui_font_features())
     })
 }

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -17,7 +16,7 @@ use gpui_component::{
 use crate::client::LiveStreamDraft;
 use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
-    UiWidgetData, turn_senders,
+    turn_senders,
 };
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::shell::window_drag;
@@ -27,12 +26,11 @@ use crate::theme::{
     SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, reveal_share,
 };
 use crate::views::chat::bubbles::{
-    MessageBubble, message_menu, part_actions, segment_message_bubbles, widget_actions,
+    MessageBubble, message_menu, part_actions, segment_message_bubbles,
 };
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
-    group_agent_notes_by_turn_index, group_messages_into_turns, is_human, is_main_actor,
-    paginate_turns, parse_timestamp_ms, visible_peer_chat_messages,
+    group_messages_into_turns, is_human, paginate_turns, visible_peer_chat_messages,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
@@ -42,10 +40,6 @@ use crate::views::chat::message_row::{
 };
 use crate::views::chat::motion::{EnterMotion, ReplyPacer, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
-use crate::views::chat::team_line::{
-    TeamActivity, TeamExchange, one_line, render_team_exchanges, render_team_note,
-    render_team_summary,
-};
 use crate::views::chat::turn_cards::{
     parse_operator_message, render_agent_turn, render_direct_operator_message,
     render_failed_run_notice, render_peer_bot_reply, trace_button_id,
@@ -56,11 +50,6 @@ use crate::views::chat::view::ChatView;
 const SAME_SENDER_GAP: Pixels = px(2.0);
 /// Extra top space on a non-compact row (sender change or >5m gap), reaching `8px` total.
 const SENDER_CHANGE_EXTRA: Pixels = px(6.0);
-/// Extra top space before a team line on a row of its own, so it sits `12px` from the bubble
-/// above.
-const NOTE_EXTRA: Pixels = px(8.0);
-/// Extra top space on the row after a note, so the bubble it introduces sits `8px` below it.
-const AFTER_NOTE_EXTRA: Pixels = px(4.0);
 
 #[derive(Clone)]
 pub(crate) struct RenderedReply {
@@ -68,7 +57,6 @@ pub(crate) struct RenderedReply {
     pub copy_prefix: SharedString,
     pub markdown: SharedString,
     pub bubbles: Arc<Vec<MessageBubble>>,
-    pub ui_widgets: Vec<UiWidgetData>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -88,7 +76,6 @@ pub(crate) struct TranscriptCacheKey {
     pub messages_ptr: usize,
     pub messages_len: usize,
     pub agents_len: usize,
-    pub activity_len: usize,
     pub direct_len: usize,
 }
 
@@ -120,14 +107,6 @@ pub(crate) enum TranscriptRow {
         last_user_prompt: Option<SharedString>,
         trace_id: Option<String>,
         trace_element_id: Option<SharedString>,
-        /// The bots' messages that led to this reply, summed up in its header.
-        team: Option<TeamActivity>,
-        extra_top: Pixels,
-    },
-    /// Messages bots sent each other that no reply of the chat's bot followed (yet): one line
-    /// for the whole stretch. While planning, one per dispatch group or bot-started turn.
-    TeamNote {
-        activity: TeamActivity,
         extra_top: Pixels,
     },
     PeerOperatorMessage {
@@ -147,9 +126,6 @@ pub(crate) enum TranscriptRow {
         content_len: usize,
         created_at: Option<String>,
         compact: bool,
-        ui_widgets: Vec<UiWidgetData>,
-        /// The bots' messages that led to this reply, summed up in its header.
-        team: Option<TeamActivity>,
         extra_top: Pixels,
     },
     FailedRun {
@@ -169,48 +145,10 @@ impl TranscriptRow {
             Self::LoadOlder { .. } | Self::DayDivider(_) => px(0.0),
             Self::MainUserTurn { extra_top, .. }
             | Self::MainAgentTurn { extra_top, .. }
-            | Self::TeamNote { extra_top, .. }
             | Self::PeerOperatorMessage { extra_top, .. }
             | Self::PeerBotReply { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
             | Self::PendingInputRequest { extra_top, .. } => *extra_top,
-        }
-    }
-
-    fn extra_top_mut(&mut self) -> Option<&mut Pixels> {
-        match self {
-            Self::LoadOlder { .. } | Self::DayDivider(_) => None,
-            Self::MainUserTurn { extra_top, .. }
-            | Self::MainAgentTurn { extra_top, .. }
-            | Self::TeamNote { extra_top, .. }
-            | Self::PeerOperatorMessage { extra_top, .. }
-            | Self::PeerBotReply { extra_top, .. }
-            | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. } => Some(extra_top),
-        }
-    }
-
-    fn is_note(&self) -> bool {
-        matches!(self, Self::TeamNote { .. })
-    }
-
-    /// The chat bot's reply a stretch of team messages can lead to: its team slot, compact
-    /// flag and top space.
-    fn reply_team_slot(&mut self) -> Option<(&mut Option<TeamActivity>, &mut bool, &mut Pixels)> {
-        match self {
-            Self::MainAgentTurn {
-                team,
-                compact,
-                extra_top,
-                ..
-            }
-            | Self::PeerBotReply {
-                team,
-                compact,
-                extra_top,
-                ..
-            } => Some((team, compact, extra_top)),
-            _ => None,
         }
     }
 
@@ -344,7 +282,6 @@ pub(crate) fn build_transcript_plan(
     active_bot: &BotOption,
     combined_messages: &[ChatMessage],
     direct_messages: &[TeamMessage],
-    team_activity: &[TeamMessage],
     agents: &[AgentSummary],
     active_run: Option<&ConversationRun>,
     pending_requests: &[InputRequest],
@@ -356,7 +293,6 @@ pub(crate) fn build_transcript_plan(
         active_bot,
         combined_messages,
         direct_messages,
-        team_activity,
         agents,
         active_run,
         None,
@@ -374,7 +310,6 @@ pub(crate) fn build_transcript_plan_with_older(
     active_bot: &BotOption,
     combined_messages: &[ChatMessage],
     direct_messages: &[TeamMessage],
-    team_activity: &[TeamMessage],
     agents: &[AgentSummary],
     active_run: Option<&ConversationRun>,
     live_draft: Option<&LiveStreamDraft>,
@@ -390,9 +325,6 @@ pub(crate) fn build_transcript_plan_with_older(
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
     let _has_pending_requests = !pending_requests.is_empty();
     let today = Local::now().date_naive();
-    let main_id = agents.iter().find(|a| a.is_main()).map(|a| a.id.as_str());
-    let main_bot = main_id.unwrap_or("main");
-    let mut shown_wakes: HashSet<String> = HashSet::new();
 
     if active_bot.is_main {
         let mut turns = group_messages_into_turns(combined_messages);
@@ -417,7 +349,6 @@ pub(crate) fn build_transcript_plan_with_older(
             .rev()
             .find(|m| m.role == crate::models::ChatRole::User && turn_senders(&m.content).is_none())
             .map(|m| SharedString::from(m.content.clone()));
-        let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity, main_id);
 
         if hidden_turns > 0 || has_older_server {
             rows.push(TranscriptRow::LoadOlder { hidden_turns });
@@ -426,7 +357,7 @@ pub(crate) fn build_transcript_plan_with_older(
         let mut prev_day: Option<String> = None;
         let mut prev_sender: Option<&'static str> = None;
         let mut prev_created_at: Option<&str> = None;
-        for (ix, turn) in visible_turns.iter().enumerate() {
+        for turn in visible_turns {
             let day = format_day_label_with_today(turn.created_at(), today);
             let show_day = day.is_some() && day != prev_day;
             let emit_day_if_needed =
@@ -446,42 +377,8 @@ pub(crate) fn build_transcript_plan_with_older(
                     }
                 };
             match turn {
-                // A bot's message that woke Dino reads as a note of who sent it; a wake-up
-                // by the app itself (a retry, a routine, a trigger) shows nothing.
-                TranscriptTurn::User(msg) if let Some(senders) = turn_senders(&msg.content) => {
-                    if !senders.is_empty() {
-                        emit_day_if_needed(
-                            &mut rows,
-                            &mut keys,
-                            &mut prev_day,
-                            &mut prev_sender,
-                            &mut prev_created_at,
-                        );
-                        let exchanges = senders
-                            .iter()
-                            .map(|sender| TeamExchange {
-                                id: format!("{}:{sender}", msg.id),
-                                from: sender.clone(),
-                                to: main_bot.to_owned(),
-                                text: wake_preview(
-                                    sender,
-                                    msg.created_at.as_deref(),
-                                    team_activity,
-                                    main_id,
-                                    &mut shown_wakes,
-                                ),
-                                at: msg.created_at.clone(),
-                            })
-                            .collect();
-                        keys.push(format!("from:{}", msg.id));
-                        rows.push(TranscriptRow::TeamNote {
-                            activity: main_team_activity(exchanges, main_id),
-                            extra_top: NOTE_EXTRA,
-                        });
-                        prev_sender = None;
-                        prev_created_at = None;
-                    }
-                }
+                // Internal system or automated wake turns are not rendered as operator messages.
+                TranscriptTurn::User(msg) if turn_senders(&msg.content).is_some() => {}
                 TranscriptTurn::User(msg) => {
                     emit_day_if_needed(
                         &mut rows,
@@ -566,17 +463,11 @@ pub(crate) fn build_transcript_plan_with_older(
                                 } else {
                                     msg.id.clone()
                                 };
-                                let ui_widgets = msg
-                                    .rich_content
-                                    .as_ref()
-                                    .map(|rich| rich.ui_widgets())
-                                    .unwrap_or_default();
                                 RenderedReply {
                                     element_id: SharedString::from(format!("md-{msg_key}")),
                                     copy_prefix: SharedString::from(format!("copy-code-{msg_key}")),
                                     bubbles: Arc::new(segment_message_bubbles(markdown.as_ref())),
                                     markdown: markdown.clone(),
-                                    ui_widgets,
                                 }
                             })
                             .collect();
@@ -597,28 +488,11 @@ pub(crate) fn build_transcript_plan_with_older(
                             last_user_prompt: last_user_prompt.clone(),
                             trace_id,
                             trace_element_id,
-                            team: None,
                             extra_top,
                         });
                         prev_sender = Some("agent");
                         prev_created_at = curr_created_at;
                     }
-                }
-            }
-            if let Some(groups) = agent_notes.get(&ix) {
-                for group in groups {
-                    let exchanges = group
-                        .messages
-                        .iter()
-                        .map(TeamExchange::from_team_message)
-                        .collect();
-                    keys.push(format!("note:{}", group.id));
-                    rows.push(TranscriptRow::TeamNote {
-                        activity: main_team_activity(exchanges, main_id),
-                        extra_top: NOTE_EXTRA,
-                    });
-                    prev_sender = None;
-                    prev_created_at = None;
                 }
             }
         }
@@ -659,19 +533,9 @@ pub(crate) fn build_transcript_plan_with_older(
             let is_operator_side = to_this_bot && is_human(&item.from_agent);
             let is_direct_reply = from_this_bot && is_human(&item.to_agent);
             if !is_operator_side && !is_direct_reply {
-                keys.push(format!("peer-note:{}", item.id));
-                rows.push(TranscriptRow::TeamNote {
-                    activity: team_activity_for(
-                        vec![TeamExchange::from_team_message(item)],
-                        &active_bot.id,
-                        |id| id == active_bot.id,
-                        main_id,
-                    ),
-                    extra_top: NOTE_EXTRA,
-                });
-                prev_side = Some("handoff");
-                prev_created_at = None;
-            } else if is_operator_side {
+                continue;
+            }
+            if is_operator_side {
                 let compact = !show_day
                     && should_group_consecutive(
                         prev_side == Some("operator"),
@@ -706,19 +570,7 @@ pub(crate) fn build_transcript_plan_with_older(
                 } else {
                     px(0.0)
                 };
-                let ui_widgets = item
-                    .rich_content
-                    .as_ref()
-                    .map(|rich| rich.ui_widgets())
-                    .unwrap_or_default();
-                let peer_markdown = if ui_widgets.is_empty() {
-                    item.content.clone()
-                } else {
-                    item.rich_content
-                        .as_ref()
-                        .and_then(|rich| rich.markdown())
-                        .unwrap_or_default()
-                };
+                let peer_markdown = item.content.clone();
                 keys.push(format!("peer-bot:{}", item.id));
                 rows.push(TranscriptRow::PeerBotReply {
                     id: item.id.clone(),
@@ -729,8 +581,6 @@ pub(crate) fn build_transcript_plan_with_older(
                     content: SharedString::from(peer_markdown),
                     created_at: Some(item.created_at.clone()),
                     compact,
-                    ui_widgets,
-                    team: None,
                     extra_top,
                 });
                 prev_side = Some("bot");
@@ -759,17 +609,6 @@ pub(crate) fn build_transcript_plan_with_older(
         });
     }
 
-    let (mut rows, keys) = fold_team_notes(rows, keys);
-
-    // A note belongs to the bubble it introduces: the row after it sits close.
-    for ix in 1..rows.len() {
-        if rows[ix - 1].is_note()
-            && let Some(extra) = rows[ix].extra_top_mut()
-        {
-            *extra = AFTER_NOTE_EXTRA;
-        }
-    }
-
     let mut hasher = DefaultHasher::new();
     if let Some(last) = rows.last() {
         hash_row_tail(last, &mut hasher);
@@ -794,130 +633,6 @@ pub(crate) fn build_transcript_plan_with_older(
     }
 }
 
-/// A team line in Dino's chat: Dino itself is left out of the names.
-fn main_team_activity(exchanges: Vec<TeamExchange>, main_id: Option<&str>) -> TeamActivity {
-    team_activity_for(
-        exchanges,
-        main_id.unwrap_or("main"),
-        |id| is_main_actor(id, main_id),
-        main_id,
-    )
-}
-
-/// The bots a stretch names, in the order they first took part, leaving out the chat's own
-/// bot and people. Dino reads as one bot under its id or `main`.
-fn team_activity_for(
-    exchanges: Vec<TeamExchange>,
-    chat_bot: &str,
-    is_chat_bot: impl Fn(&str) -> bool,
-    main_id: Option<&str>,
-) -> TeamActivity {
-    let mut bots: Vec<String> = Vec::new();
-    for exchange in &exchanges {
-        for party in [exchange.from.as_str(), exchange.to.as_str()] {
-            if is_chat_bot(party) || is_human(party) {
-                continue;
-            }
-            let party = if is_main_actor(party, main_id) {
-                main_id.unwrap_or("main")
-            } else {
-                party
-            };
-            if !bots.iter().any(|known| known == party) {
-                bots.push(party.to_owned());
-            }
-        }
-    }
-    TeamActivity {
-        exchanges,
-        bots,
-        chat_bot: chat_bot.to_owned(),
-    }
-}
-
-/// The text of the message from `sender` that started a turn of Dino's: the latest one it sent
-/// Dino at or before the turn that no earlier turn showed, when the loaded team activity still
-/// holds it.
-fn wake_preview(
-    sender: &str,
-    turn_at: Option<&str>,
-    team_activity: &[TeamMessage],
-    main_id: Option<&str>,
-    shown: &mut HashSet<String>,
-) -> Option<String> {
-    let turn_ms = parse_timestamp_ms(turn_at)?;
-    let (_, item) = team_activity
-        .iter()
-        .filter(|item| item.from_agent == sender && is_main_actor(&item.to_agent, main_id))
-        .filter(|item| !shown.contains(&item.id))
-        .filter_map(|item| Some((parse_timestamp_ms(Some(item.created_at.as_str()))?, item)))
-        .filter(|(ms, _)| *ms <= turn_ms)
-        .max_by_key(|(ms, _)| *ms)?;
-    shown.insert(item.id.clone());
-    one_line(&item.content)
-}
-
-/// One line per stretch of team messages between two messages, never one per message. A
-/// stretch the chat bot's reply follows moves into that reply's header, which then always
-/// shows; any other stretch stays a line of its own, keyed by its first note so it keeps its
-/// place in the list.
-fn fold_team_notes(
-    rows: Vec<TranscriptRow>,
-    keys: Vec<String>,
-) -> (Vec<TranscriptRow>, Vec<String>) {
-    let mut out_rows: Vec<TranscriptRow> = Vec::with_capacity(rows.len());
-    let mut out_keys: Vec<String> = Vec::with_capacity(keys.len());
-    let mut pending: Option<(TeamActivity, String)> = None;
-    for (mut row, key) in rows.into_iter().zip(keys) {
-        if let TranscriptRow::TeamNote { activity, .. } = row {
-            match pending.as_mut() {
-                Some((stretch, _)) => stretch.absorb(activity),
-                None => pending = Some((activity, key)),
-            }
-            continue;
-        }
-        if let Some((activity, note_key)) = pending.take() {
-            let after_message = out_rows.last().is_some_and(TranscriptRow::is_message);
-            match row.reply_team_slot() {
-                Some((team, compact, extra_top)) => {
-                    *team = Some(activity);
-                    *compact = false;
-                    *extra_top = if after_message {
-                        SENDER_CHANGE_EXTRA
-                    } else {
-                        px(0.0)
-                    };
-                }
-                None => {
-                    out_rows.push(TranscriptRow::TeamNote {
-                        activity,
-                        extra_top: NOTE_EXTRA,
-                    });
-                    out_keys.push(note_key);
-                }
-            }
-        }
-        out_rows.push(row);
-        out_keys.push(key);
-    }
-    if let Some((activity, note_key)) = pending {
-        out_rows.push(TranscriptRow::TeamNote {
-            activity,
-            extra_top: NOTE_EXTRA,
-        });
-        out_keys.push(note_key);
-    }
-    (out_rows, out_keys)
-}
-
-fn hash_team(team: Option<&TeamActivity>, hasher: &mut DefaultHasher) {
-    if let Some(team) = team {
-        team.key().hash(hasher);
-        team.exchanges.len().hash(hasher);
-        team.bots.hash(hasher);
-    }
-}
-
 fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
     match row {
         TranscriptRow::MainAgentTurn {
@@ -927,19 +642,14 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             compact,
             live,
             show_retry,
-            team,
             ..
         } => {
             turn_id.hash(hasher);
             combined_text_len.hash(hasher);
             replies.len().hash(hasher);
-            for r in replies {
-                r.ui_widgets.len().hash(hasher);
-            }
             compact.hash(hasher);
             live.hash(hasher);
             show_retry.hash(hasher);
-            hash_team(team.as_ref(), hasher);
         }
         TranscriptRow::MainUserTurn {
             id,
@@ -970,17 +680,12 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             id,
             content_len,
             compact,
-            ui_widgets,
-            team,
             ..
         } => {
             id.hash(hasher);
             content_len.hash(hasher);
             compact.hash(hasher);
-            ui_widgets.len().hash(hasher);
-            hash_team(team.as_ref(), hasher);
         }
-        TranscriptRow::TeamNote { activity, .. } => hash_team(Some(activity), hasher),
         TranscriptRow::PendingInputRequest {
             request, primary, ..
         } => {
@@ -989,31 +694,6 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
         }
         _ => {}
     }
-}
-
-/// A reply's team line: the summary for its header, and its messages under the header once
-/// opened.
-fn render_reply_team(
-    team: Option<&TeamActivity>,
-    view: &ChatView,
-    agents: &[AgentSummary],
-    rush: RushTheme,
-    cx: &mut Context<ChatView>,
-) -> (Option<AnyElement>, Option<AnyElement>) {
-    let Some(team) = team else {
-        return (None, None);
-    };
-    let open = view.team_lines_open.contains(team.key());
-    let summary = render_team_summary(
-        SharedString::from(format!("team-reply-{}", team.key())),
-        team,
-        open,
-        agents,
-        rush,
-        cx,
-    );
-    let messages = open.then(|| render_team_exchanges(team, agents, rush, cx));
-    (Some(summary), messages)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1104,7 +784,6 @@ fn render_transcript_row(
             last_user_prompt,
             trace_id,
             trace_element_id,
-            team,
             ..
         } => {
             let main_agent = agents.iter().find(|a| a.is_main());
@@ -1127,13 +806,6 @@ fn render_transcript_row(
             let mut parts = Vec::new();
             for reply in replies {
                 parts.extend(reply.bubbles.iter().filter_map(part_actions));
-                parts.extend(reply.ui_widgets.iter().map(|widget| {
-                    widget_actions(
-                        widget,
-                        view.widget_code_views.contains(&widget.id),
-                        cx.entity(),
-                    )
-                }));
             }
             let more = !parts.is_empty();
             if let Some((trace, el_id)) = trace_id.as_ref().zip(trace_element_id.as_ref()) {
@@ -1141,7 +813,6 @@ fn render_transcript_row(
             }
             let body = render_agent_turn(
                 replies,
-                &view.widget_code_views,
                 *allow_retry,
                 retry_element_id.clone(),
                 last_user_prompt.as_ref(),
@@ -1149,8 +820,6 @@ fn render_transcript_row(
                 rush,
                 cx,
             );
-            let (team_summary, team_open) =
-                render_reply_team(team.as_ref(), view, agents, rush, cx);
             SlackMessageRow::new(
                 SharedString::from(format!("slack-main-agent-{turn_id}")),
                 MessageAuthor {
@@ -1165,19 +834,10 @@ fn render_transcript_row(
             .in_thread(view.is_thread().then_some(ThreadSide::Bot))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
-            .header_aside(team_summary)
-            .meta_line(team_open)
             .actions(actions)
             .menu(message_menu(copy, parts), more)
             .into_any_element()
         }
-        TranscriptRow::TeamNote { activity, .. } => render_team_note(
-            activity,
-            view.team_lines_open.contains(activity.key()),
-            agents,
-            rush,
-            cx,
-        ),
         TranscriptRow::PeerOperatorMessage {
             id,
             content,
@@ -1226,8 +886,6 @@ fn render_transcript_row(
             bubbles,
             created_at,
             compact,
-            ui_widgets,
-            team,
             ..
         } => {
             let active_bot_id = view
@@ -1246,27 +904,16 @@ fn render_transcript_row(
                     content.to_string(),
                 ));
             }
-            let mut parts: Vec<_> = bubbles.iter().filter_map(part_actions).collect();
-            parts.extend(ui_widgets.iter().map(|widget| {
-                widget_actions(
-                    widget,
-                    view.widget_code_views.contains(&widget.id),
-                    cx.entity(),
-                )
-            }));
+            let parts: Vec<_> = bubbles.iter().filter_map(part_actions).collect();
             let more = !parts.is_empty();
             let body = render_peer_bot_reply(
                 element_id.clone(),
                 copy_prefix.clone(),
                 bubbles,
-                ui_widgets,
-                &view.widget_code_views,
                 rush,
                 md_style,
                 cx,
             );
-            let (team_summary, team_open) =
-                render_reply_team(team.as_ref(), view, agents, rush, cx);
             SlackMessageRow::new(
                 SharedString::from(format!("slack-peer-bot-{id}")),
                 MessageAuthor {
@@ -1281,8 +928,6 @@ fn render_transcript_row(
             .in_thread(view.is_thread().then_some(ThreadSide::Bot))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
-            .header_aside(team_summary)
-            .meta_line(team_open)
             .actions(actions)
             .menu(message_menu(copy, parts), more)
             .into_any_element()
@@ -1335,13 +980,10 @@ pub(crate) fn is_peer_working(
     active_agent.is_some_and(|a| {
         matches!(
             a.mood,
-            AgentMood::Focused
-                | AgentMood::Researching
-                | AgentMood::Collaborating
-                | AgentMood::WaitingApproval
+            AgentMood::Focused | AgentMood::Researching | AgentMood::Collaborating
         )
     }) || direct_messages.iter().any(|m| {
-        m.to_agent == active_bot_id && matches!(m.state.as_str(), "pending" | "processing")
+        m.to_agent == active_bot_id && !m.id.starts_with("optimistic-") && m.state == "processing"
     })
 }
 
@@ -1375,7 +1017,7 @@ pub(crate) fn should_show_active_run_bubble(
     active_run: Option<&ConversationRun>,
     has_pending_requests: bool,
 ) -> bool {
-    is_main && !has_pending_requests && active_run.is_some_and(ConversationRun::is_active)
+    is_main && !has_pending_requests && active_run.is_some_and(|r| r.state == "running")
 }
 
 pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
@@ -1453,12 +1095,7 @@ pub fn render_transcript_area(
         } else {
             view.composer_height
         };
-    let pinned_height = if view.follow_tail {
-        px(0.0)
-    } else {
-        view.status_height
-    };
-    let composer_inset = smooth_composer_height + pinned_height + padding;
+    let composer_inset = smooth_composer_height + padding;
     let visible_turn_limit = view.visible_turn_limit();
     let (
         cache_key,
@@ -1524,7 +1161,6 @@ pub fn render_transcript_area(
             messages_ptr: Arc::as_ptr(&app_state.messages) as usize,
             messages_len: app_state.messages.len(),
             agents_len: app_state.agents.len(),
-            activity_len: app_state.team_activity.len(),
             direct_len: app_state.direct_bot_messages.len(),
         };
         let agents_version_key = (app_state.agents_version, app_state.agents.len());
@@ -1656,7 +1292,6 @@ pub fn render_transcript_area(
                 &active_bot,
                 &messages,
                 &app_state.direct_bot_messages,
-                &app_state.team_activity,
                 &agents,
                 active_run.as_ref(),
                 app_state.live_draft.as_ref(),
@@ -1801,8 +1436,7 @@ pub fn render_transcript_area(
                                 cx,
                             );
                             // Keep activity outside the message's own entrance and hover toolbar.
-                            if this.follow_tail
-                                && ix + 1 == rows_arc.len()
+                            if ix + 1 == rows_arc.len()
                                 && let Some(status) = this.render_work_status(cx)
                             {
                                 return v_flex()
@@ -1817,19 +1451,16 @@ pub fn render_transcript_area(
                     .size_full()
                     .pb(composer_inset + px(16.0)),
                 )
-                .when(
-                    view.follow_tail && view.transcript_rows.is_empty(),
-                    |area| {
-                        area.children(view.render_work_status(cx).map(|status| {
-                            div()
-                                .absolute()
-                                .left(padding)
-                                .right(padding)
-                                .bottom(composer_inset)
-                                .child(status)
-                        }))
-                    },
-                )
+                .when(view.transcript_rows.is_empty(), |area| {
+                    area.children(view.render_work_status(cx).map(|status| {
+                        div()
+                            .absolute()
+                            .left(padding)
+                            .right(padding)
+                            .bottom(composer_inset)
+                            .child(status)
+                    }))
+                })
                 // What scrolls under the chat box fades out below it, as under the header.
                 .child(crate::theme::fade_below(composer_inset + px(16.0), &rush))
                 .vertical_scrollbar(&list_state)
@@ -1989,27 +1620,13 @@ fn render_transcript_header(
                     .child(bot_name.trim().to_owned())
                     .into_any_element()
             };
-            let run_dot = active_run.filter(|r| r.is_active()).map(|run| {
-                let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
-                let dot_color = if waiting {
-                    rush.attention_fill
-                } else {
-                    rush.live
-                };
+            let run_dot = active_run.filter(|r| r.state == "running").map(|_| {
                 h_flex()
                     .ml_2()
                     .flex_shrink_0()
                     .items_center()
                     .gap_1p5()
-                    .child(div().size(px(7.0)).rounded(RADIUS_PILL).bg(dot_color))
-                    .when(waiting, |row| {
-                        row.child(
-                            div()
-                                .type_size(TYPE_SECONDARY)
-                                .text_color(rush.text_subtle)
-                                .child("Waiting on you"),
-                        )
-                    })
+                    .child(div().size(px(7.0)).rounded(RADIUS_PILL).bg(rush.live))
             });
             crate::theme::toolbar_face(crate::shell::stops_window_drag(
                 h_flex().id("chat-header-bot"),

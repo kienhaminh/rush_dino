@@ -1,6 +1,0 @@
-name: runtime
-description: >-
-  Choose where subsequent tools run this turn. List returns the active runtime, available devices
-  and their tools. Select pins a runtime. Clear restores automatic path-based routing.
-fields:
-  runtime: Required for select only. Use an ID or device name from list, such as cloud or MacBook.

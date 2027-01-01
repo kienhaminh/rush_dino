@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn headings_keep_their_words_and_their_depth() {
+    fn outline_headings_strip_inline_markdown_and_normalize_depth() {
         let found = headings(&blocks(&[
             "## The **plan** ##",
             "Text with # inside",
@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn the_heading_being_read_is_the_last_one_passed() {
+    fn outline_current_selects_last_heading_above_scroll_offset() {
         let found = headings(&blocks(&["# One", "# Two", "# Three"]));
         let places = HashMap::from([(0, px(20.0)), (1, px(400.0)), (2, px(900.0))]);
         assert_eq!(current(&found, &places, px(0.0)), Some(0));

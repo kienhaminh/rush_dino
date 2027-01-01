@@ -123,7 +123,7 @@ mod tests {
     // Failure cases: the top folder is missing, the order is reversed, or a step leads to its
     // own name instead of its whole path.
     #[test]
-    fn each_step_leads_to_its_whole_path_from_the_top_down() {
+    fn folders_to_builds_cumulative_paths_from_root() {
         assert_eq!(
             folders_to("Work/2027/Plans"),
             [

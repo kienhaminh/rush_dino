@@ -1,9 +1,0 @@
-{
-  "id": "product-marketing",
-  "name": "Product Marketing",
-  "version": "1.0.0",
-  "description": "Product positioning, messaging, sales copy, and launch material workflows.",
-  "category": "marketing",
-  "skills": ["product-marketing"],
-  "connectors": []
-}

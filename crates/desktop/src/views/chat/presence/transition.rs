@@ -9,9 +9,8 @@ use rushdino_dino::portrait::{Frame, Motion, State};
 use std::time::{Duration, Instant};
 
 use super::BotPresence;
-use crate::assets::{CIRCLE_QUESTION_FILL, TRIANGLE_ALERT_FILL};
 use crate::models::AgentSummary;
-use crate::theme::{ActiveRushTheme as _, next_face_frame};
+use crate::theme::next_face_frame;
 use crate::views::chat::avatar::{LiveAvatar, ResolvedBotAvatar, resolve_shown_avatar};
 
 /// When a face moves. Each of its frames has the window around it drawn again, so one that would
@@ -112,7 +111,7 @@ impl Render for PresenceAvatarView {
                 });
             }));
         }
-        let (image, frame) = LiveAvatar::show(
+        let (image, _frame) = LiveAvatar::show(
             &mut self.playback.live,
             self.resolved,
             self.size,
@@ -120,7 +119,7 @@ impl Render for PresenceAvatarView {
             window,
             cx,
         );
-        let mut body = div()
+        div()
             .id(SharedString::from(format!("portrait-{}", self.state_key)))
             .relative()
             .size_full()
@@ -128,11 +127,7 @@ impl Render for PresenceAvatarView {
                 this.playback.hovered = *hovered;
                 cx.notify();
             }))
-            .child(image);
-        if let Some((presence, alpha)) = displayed_badge(&frame) {
-            body = body.children(attention_badge(presence, self.size, alpha, cx));
-        }
-        body
+            .child(image)
     }
 }
 
@@ -196,67 +191,14 @@ impl RenderOnce for PresenceAvatar {
     }
 }
 
-// A question and an alert occupy the same corner. Fade through zero
-// when the state changes directly between them, even on interruption.
-fn displayed_badge(frame: &Frame) -> Option<(BotPresence, f32)> {
-    let delta = frame.weight(State::Waiting) - frame.weight(State::Blocked);
-    if delta > 0. {
-        Some((BotPresence::Waiting, delta))
-    } else if delta < 0. {
-        Some((BotPresence::Blocked, -delta))
-    } else {
-        None
-    }
-}
-
-fn attention_badge(presence: BotPresence, size: f32, alpha: f32, cx: &App) -> Option<AnyElement> {
-    let theme = cx.rush_theme();
-    let badge = (size * 0.29).clamp(14.0, 22.0);
-    let inset = px((size * 0.09 - badge * 0.5 - 3.).clamp(-5.5, 0.0));
-    // Keep the triangle clear of the horn on compact portraits.
-    let (icon, color, side) = match presence {
-        BotPresence::Waiting => (CIRCLE_QUESTION_FILL, theme.attention, badge),
-        BotPresence::Blocked => (
-            TRIANGLE_ALERT_FILL,
-            theme.danger,
-            if size <= 84.0 {
-                (badge - 2.0).max(14.0)
-            } else {
-                badge
-            },
-        ),
-        _ => return None,
-    };
-    Some(
-        gpui::svg()
-            .path(icon)
-            .absolute()
-            .right(inset)
-            .top(inset)
-            .size(px(side))
-            .text_color(color.opacity(alpha))
-            .into_any_element(),
-    )
-}
-
 pub(in crate::views::chat) fn static_presence_avatar(
     agent: Option<&AgentSummary>,
     id_hint: &str,
     size: f32,
-    presence: BotPresence,
+    _presence: BotPresence,
     cx: &App,
 ) -> AnyElement {
-    let avatar = crate::views::chat::avatar::render_bot_avatar(agent, id_hint, size, cx);
-    let Some(badge) = attention_badge(presence, size, 1.0, cx) else {
-        return avatar;
-    };
-    div()
-        .relative()
-        .size(px(size))
-        .flex_shrink_0()
-        .child(avatar)
-        .child(badge)
-        .into_any_element()
+    crate::views::chat::avatar::render_bot_avatar(agent, id_hint, size, cx)
 }
 
 pub fn render_presence_avatar(
@@ -293,7 +235,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hello_is_idle_only_and_attention_tracks_interrupted_blends() {
+    fn playback_hover_greets_only_when_idle_and_preserves_interrupted_blend_weight() {
         let mut player = Playback {
             moves: Moves::Always,
             hovered: true,
@@ -313,19 +255,6 @@ mod tests {
         let next = player.sample(State::Blocked, now + Duration::from_millis(160), false);
         assert_eq!(next.weight(State::Waiting), alpha);
         assert_eq!(next.weight(State::Blocked), 0.);
-    }
-
-    #[test]
-    fn a_question_fades_out_before_the_warning_appears() {
-        let mut clock = Motion::default();
-        let mut badge = |state, dt| displayed_badge(&clock.advance(state, dt, false));
-        assert_eq!(badge(State::Waiting, 0.), Some((BotPresence::Waiting, 1.)));
-        assert_eq!(badge(State::Blocked, 0.16), None);
-        assert_eq!(
-            badge(State::Blocked, 0.16),
-            Some((BotPresence::Blocked, 1.))
-        );
-        assert_eq!(badge(State::Waiting, 0.16), None);
     }
 
     #[test]
@@ -412,9 +341,7 @@ mod window_tests {
     }
 
     #[gpui::test]
-    fn a_page_rests_unless_a_bot_in_the_list_works_or_the_pointer_is_on_a_face(
-        cx: &mut TestAppContext,
-    ) {
+    fn presence_avatar_draws_only_when_working_or_hovered(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);
@@ -442,8 +369,6 @@ mod window_tests {
             BotPresence::Idle,
             BotPresence::Thinking,
             BotPresence::Working,
-            BotPresence::Waiting,
-            BotPresence::Blocked,
             BotPresence::Done,
         ] {
             show(presence, Moves::OnHover, 1, cx);

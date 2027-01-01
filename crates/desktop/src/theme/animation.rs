@@ -82,6 +82,9 @@ pub const DAY_DIVIDER_ENTER: RowEnter = RowEnter {
 /// How long a new row stays marked as entering: the longest [`RowEnter`] plus slack for the
 /// first frame to land.
 pub const ROW_ENTER_WINDOW: Duration = Duration::from_millis(600);
+/// Natural pause after the user sends a message before showing the bot's working status, so the
+/// reply feels read rather than reflexively triggered.
+pub const BOT_STATUS_DELAY: Duration = Duration::from_millis(850);
 
 /// One left-to-right pass, including the fades beyond both ends of the text.
 pub fn activity_sweep() -> Animation {
@@ -95,6 +98,28 @@ pub(super) fn sweep_center(t: f32) -> f32 {
 pub(super) fn sweep_light(center: f32, x: f32) -> f32 {
     let distance = ((x - center).abs() / 0.3).min(1.0);
     (1.0 - distance * distance).powi(2)
+}
+
+/// One full wave across the three thinking dots.
+pub const THINKING_DOTS_CYCLE: Duration = Duration::from_millis(1200);
+
+/// Synced looping cycle for [`super::thinking_dots`] so multiple thinking bots share one frame beat.
+pub fn thinking_dots_cycle() -> Animation {
+    Animation::new(THINKING_DOTS_CYCLE).repeat_synced()
+}
+
+/// Smooth pulse opacity in `[0.30, 1.0]` for dot `index` (`0..3`) at cycle progress `t`.
+pub(super) fn thinking_dot_opacity(t: f32, index: usize) -> f32 {
+    const MIN: f32 = 0.30;
+    const STAGGER: f32 = 0.18;
+    const PULSE_WINDOW: f32 = 0.55;
+    let phase = (t - index as f32 * STAGGER).rem_euclid(1.0);
+    if phase < PULSE_WINDOW {
+        let wave = 0.5 - 0.5 * (phase / PULSE_WINDOW * std::f32::consts::TAU).cos();
+        MIN + (1.0 - MIN) * wave
+    } else {
+        MIN
+    }
 }
 
 /// One breath of a loading skeleton, from full to [`SKELETON_PULSE_LOW`] and back: slow, so a

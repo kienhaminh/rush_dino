@@ -549,7 +549,7 @@ impl Render for Row {
                 Some(p) => div()
                     .when(p.section.is_none(), |d| d.mt_3())
                     .when(p.monospaced, |d| {
-                        d.font_family(crate::fonts::MONO_FONT_FAMILY)
+                        d.font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                     })
                     .prose_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
@@ -669,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn only_supported_files_inside_a_space_become_cards() {
+    fn artifact_link_accepts_supported_space_files_and_rejects_external_or_traversal() {
         for name in [
             "Review%20notes.MD",
             "page.htm",

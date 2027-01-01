@@ -1,75 +1,22 @@
 //! Async dispatch and reply polling for Built-in Browser feedback pins.
 //!
-//! Routes feedback directly into real RushDino conversations (Group via `parentId`, Peer Bot via
-//! `send_direct_message`, Main via `submit_chat`) and polls replies so native GPUI
-//! mini-thread popovers stay live without injecting chat text into WebKit.
+//! Routes feedback directly into real RushDino conversations (Peer Bot via `send_direct_message`,
+//! Main via `submit_chat`) and polls replies so native GPUI mini-thread popovers stay live
+//! without injecting chat text into WebKit.
 
 use std::path::PathBuf;
 
 use gpui::Context;
-use reqwest::Method;
-use serde::Deserialize;
-use serde_json::json;
 
 use super::BrowserPane;
-use crate::browser::pins::{
+use crate::models::ChatRole;
+use crate::runtime::browser::pins::{
     BrowserPin, PinReply, PinStatus, PinTarget, PinThreadRef, format_feedback_message,
     format_followup_message,
 };
-use crate::models::{ChatRole, TeamMessage};
 use crate::views::composer::attached_source_text;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct GroupSummary {
-    pub id: String,
-    pub title: String,
-}
-
-#[derive(Deserialize)]
-struct GroupListResponse {
-    items: Vec<GroupSummary>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GroupMessageDto {
-    id: String,
-    seq: i64,
-    author: String,
-    body: String,
-    parent_id: Option<String>,
-    created_at: String,
-    #[serde(default)]
-    silent: bool,
-}
-
-#[derive(Deserialize)]
-struct GroupDetailResponse {
-    messages: Vec<GroupMessageDto>,
-}
-
 impl BrowserPane {
-    /// Refreshes the list of Groups available in the pin target picker / `@` autocomplete.
-    pub(super) fn refresh_groups(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        let runtime = self.app_state.read(cx).runtime().handle().clone();
-        cx.spawn(async move |this, cx| {
-            let task =
-                runtime.spawn(async move { api.get::<GroupListResponse>("/api/groups").await });
-            let Ok(Ok(resp)) = task.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.groups = resp.items;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Sends one pin or a batch of draft pins to `target` and links them to the resulting chat
     /// message/thread so mini-thread replies sync back live.
     pub(super) fn send_pins(
@@ -143,25 +90,10 @@ impl BrowserPane {
                     };
                     let body = attached_source_text(&base_body, &uploaded);
                     match target_clone {
-                        PinTarget::Group { group_id, .. } => {
-                            let path = format!("/api/groups/{group_id}/messages");
-                            let payload = json!({
-                                "body": body,
-                                "parentId": serde_json::Value::Null,
-                                "silent": false,
-                                "requestId": req_id_clone,
-                            });
-                            let msg: GroupMessageDto =
-                                api.send_json(Method::POST, &path, Some(&payload)).await?;
-                            Ok::<_, crate::client::ApiError>(PinThreadRef::Group {
-                                group_id,
-                                root_message_id: msg.id,
-                            })
-                        }
                         PinTarget::Peer { bot_id, .. } => {
-                            api.send_direct_message(&bot_id, &body, &req_id_clone, None)
+                            api.send_direct_message(&bot_id, &body, &req_id_clone)
                                 .await?;
-                            Ok(PinThreadRef::Peer {
+                            Ok::<_, crate::client::ApiError>(PinThreadRef::Peer {
                                 bot_id,
                                 root_request_id: req_id_clone,
                                 sent_at,
@@ -170,7 +102,7 @@ impl BrowserPane {
                         }
                         PinTarget::Main => {
                             let run = api
-                                .submit_chat(&body, &conv_id_clone, None, &req_id_clone, None)
+                                .submit_chat(&body, &conv_id_clone, None, &[], &req_id_clone)
                                 .await?;
                             Ok(PinThreadRef::Main {
                                 conversation_id: conv_id_clone,
@@ -295,38 +227,24 @@ impl BrowserPane {
             let outcome = runtime
                 .spawn(async move {
                     let uploaded = if let Some(png) = fresh_screenshot {
-                        let path = crate::browser::pins::PinStore::save_screenshot(&shot_id, &png)
-                            .map_err(|e| crate::client::ApiError::new(e, None, None))?;
+                        let path = crate::runtime::browser::pins::PinStore::save_screenshot(
+                            &shot_id, &png,
+                        )
+                        .map_err(|e| crate::client::ApiError::new(e, None, None))?;
                         api.upload_chat_attachments(vec![path]).await?
                     } else {
                         Vec::new()
                     };
                     let body = attached_source_text(&body_text, &uploaded);
                     match thread {
-                        PinThreadRef::Group {
-                            group_id,
-                            root_message_id,
-                        } => {
-                            let path = format!("/api/groups/{group_id}/messages");
-                            let payload = json!({
-                                "body": body,
-                                "parentId": root_message_id,
-                                "silent": false,
-                                "requestId": request_id,
-                            });
-                            let msg: GroupMessageDto =
-                                api.send_json(Method::POST, &path, Some(&payload)).await?;
-                            Ok::<_, crate::client::ApiError>(Some(msg.id))
-                        }
                         PinThreadRef::Peer { bot_id, .. } => {
-                            api.send_direct_message(&bot_id, &body, &request_id, None)
-                                .await?;
-                            Ok(None)
+                            api.send_direct_message(&bot_id, &body, &request_id).await?;
+                            Ok::<_, crate::client::ApiError>(None::<String>)
                         }
                         PinThreadRef::Main {
                             conversation_id, ..
                         } => {
-                            api.submit_chat(&body, &conversation_id, None, &request_id, None)
+                            api.submit_chat(&body, &conversation_id, None, &[], &request_id)
                                 .await?;
                             Ok(None)
                         }
@@ -479,87 +397,37 @@ async fn fetch_thread_replies(
     thread: &PinThreadRef,
     agents: &[(String, String)],
 ) -> Result<Vec<PinReply>, crate::client::ApiError> {
-    match thread {
-        PinThreadRef::Group {
-            group_id,
-            root_message_id,
-        } => {
-            let path = format!("/api/groups/{group_id}?limit=80");
-            let detail: GroupDetailResponse = api.get(&path).await?;
-            let mut msgs: Vec<_> = detail
-                .messages
-                .into_iter()
-                .filter(|m| !m.silent && m.parent_id.as_deref() == Some(root_message_id.as_str()))
-                .collect();
-            msgs.sort_by_key(|m| m.seq);
-            Ok(msgs
-                .into_iter()
-                .map(|m| PinReply {
-                    id: m.id,
-                    author_name: bot_display_name(agents, &m.author),
-                    is_operator: m.author == "operator",
-                    author_id: m.author,
-                    body: m.body,
-                    created_at: m.created_at,
-                })
-                .collect())
-        }
+    let (conversation_id, sent_at, fallback_bot_id) = match thread {
         PinThreadRef::Peer {
             bot_id, sent_at, ..
-        } => {
-            let page = api.list_team_activity(Some(bot_id), None, 40).await?;
-            let mut items: Vec<TeamMessage> = page
-                .items
-                .into_iter()
-                .filter(|m| {
-                    m.from_agent == *bot_id
-                        && m.to_agent == "operator"
-                        && m.created_at.as_str() >= sent_at.as_str()
-                })
-                .collect();
-            items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-            Ok(items
-                .into_iter()
-                .map(|m| PinReply {
-                    id: m.id,
-                    author_name: bot_display_name(agents, &m.from_agent),
-                    is_operator: false,
-                    author_id: m.from_agent,
-                    body: m.content,
-                    created_at: m.created_at,
-                })
-                .collect())
-        }
+        } => (format!("bot:{bot_id}"), sent_at.as_str(), bot_id.as_str()),
         PinThreadRef::Main {
             conversation_id,
             sent_at,
             ..
-        } => {
-            let updates = api.conversation_updates(conversation_id, None).await?;
-            let items = match updates {
-                crate::models::ConversationUpdates::Snapshot { messages, .. } => messages,
-                crate::models::ConversationUpdates::Delta { upserts, .. } => upserts,
-            };
-            let replies = items
-                .into_iter()
-                .map(|dm| dm.message)
-                .filter(|m| {
-                    m.role == ChatRole::Assistant
-                        && !m.content.trim().is_empty()
-                        && m.created_at
-                            .as_deref()
-                            .is_some_and(|ts| ts >= sent_at.as_str())
-                })
-                .map(|m| PinReply {
-                    id: m.id,
-                    author_id: "main".to_owned(),
-                    author_name: "Dino".to_owned(),
-                    is_operator: false,
-                    body: m.content,
-                    created_at: m.created_at.unwrap_or_default(),
-                })
-                .collect();
-            Ok(replies)
-        }
-    }
+        } => (conversation_id.clone(), sent_at.as_str(), "main"),
+    };
+    let updates = api.conversation_updates(&conversation_id, None).await?;
+    let items = match updates {
+        crate::models::ConversationUpdates::Snapshot { messages, .. } => messages,
+        crate::models::ConversationUpdates::Delta { upserts, .. } => upserts,
+    };
+    let replies = items
+        .into_iter()
+        .map(|dm| dm.message)
+        .filter(|m| {
+            m.role == ChatRole::Assistant
+                && !m.content.trim().is_empty()
+                && m.created_at.as_deref().is_some_and(|ts| ts >= sent_at)
+        })
+        .map(|m| PinReply {
+            id: m.id,
+            author_name: bot_display_name(agents, fallback_bot_id),
+            is_operator: false,
+            author_id: fallback_bot_id.to_owned(),
+            body: m.content,
+            created_at: m.created_at.unwrap_or_default(),
+        })
+        .collect();
+    Ok(replies)
 }

@@ -22,7 +22,7 @@ use super::model::{
     row_tokens, trace_duration, trace_path, traces_path,
 };
 use super::{SERVER_NOT_READY, pill, request, snapshot_mode, status_color};
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};

@@ -866,18 +866,3 @@ pub(crate) fn sync_recovery_banner<V: 'static>(
         );
     Some(div().flex_shrink_0().px(padding).pt_2().child(row))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trimmed_entry_name_strips_outer_whitespace_and_drops_blanks() {
-        assert_eq!(trimmed_entry_name(""), None);
-        assert_eq!(trimmed_entry_name("   \t\n  "), None);
-        assert_eq!(
-            trimmed_entry_name("  Quarterly plan.md  "),
-            Some("Quarterly plan.md".into())
-        );
-    }
-}

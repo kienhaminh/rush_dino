@@ -418,7 +418,7 @@ customElements.define("app-nav", class extends HTMLElement {
 
     // Failure case: text the script puts together is written over with what one frame showed.
     #[test]
-    fn what_the_script_works_out_is_left_to_it() {
+    fn apply_rejects_dynamic_template_text_unsafe_styles_and_cross_template_moves() {
         assert!(made(vec![written(3, "home now", "here")], None).is_err());
         assert!(made(vec![written(4, "a", "b")], None).is_err());
         assert!(made(vec![change(99)], None).is_err());

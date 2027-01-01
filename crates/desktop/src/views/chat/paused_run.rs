@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn the_card_says_what_the_check_found_and_picks_its_answer() {
+    fn paused_run_metadata_maps_verdict_to_title_recommendation_and_detail() {
         let going = paused(PausedVerdict::Progressing);
         assert_eq!(paused_title(going.verdict), "Keep going?");
         assert!(recommends_keep_going(going.verdict));
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn the_answers_use_the_servers_field_and_values() {
+    fn paused_answer_uses_server_field_and_values_and_meta_handles_unnamed_routine() {
         let card = paused(PausedVerdict::Progressing);
         assert_eq!(
             paused_answer(&card, true),

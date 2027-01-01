@@ -61,7 +61,7 @@ impl PluginsData {
 
 impl PluginRecord {
     pub fn builtin(&self) -> bool {
-        self.built_in && self.source == "catalog"
+        self.built_in && self.source == "builtin"
     }
 }
 
@@ -80,7 +80,6 @@ impl PluginsData {
     pub fn section_enabled(&self, section: crate::state::NavSection) -> bool {
         use crate::state::NavSection;
         match section {
-            NavSection::Board => self.view_enabled("board"),
             NavSection::Spaces => self.view_enabled("space"),
             NavSection::Channels => self.view_enabled("telegram"),
             _ => true,
@@ -119,7 +118,7 @@ mod tests {
     fn space() -> PluginRecord {
         PluginRecord {
             built_in: true,
-            source: "catalog".into(),
+            source: "builtin".into(),
             views: vec!["space".into()],
             installed: true,
             enabled: true,
@@ -131,10 +130,10 @@ mod tests {
     fn only_catalog_records_gate_native_views() {
         let mut data = PluginsData::default();
         assert!(data.view_enabled("board"));
-        let mut record: PluginRecord = serde_json::from_str(r#"{"id":"board","views":["board","video"],"tools":["tasks"],"installed":true,"enabled":false,"defaultEnabled":true,"source":"catalog","builtIn":true}"#).unwrap();
+        let mut record: PluginRecord = serde_json::from_str(r#"{"id":"board","views":["board","video"],"tools":["tasks"],"installed":true,"enabled":false,"defaultEnabled":true,"source":"builtin","builtIn":true}"#).unwrap();
         assert!(record.default_enabled);
         data.items = PluginsLoad::Ready(vec![space(), record.clone()]);
-        assert!(!data.section_enabled(NavSection::Board));
+        assert!(data.section_enabled(NavSection::Tasks));
         assert!(data.section_enabled(NavSection::Chat));
         assert!(!data.file_enabled(FileKind::Video));
         assert!(!data.file_enabled(FileKind::Slides));
@@ -150,7 +149,7 @@ mod tests {
                 space(),
                 PluginRecord {
                     built_in: true,
-                    source: "catalog".into(),
+                    source: "builtin".into(),
                     views: vec![
                         "document".into(),
                         "spreadsheet".into(),
@@ -176,7 +175,7 @@ mod tests {
         let data = PluginsData {
             items: PluginsLoad::Ready(vec![PluginRecord {
                 built_in: true,
-                source: "catalog".into(),
+                source: "builtin".into(),
                 views: [
                     "canvas",
                     "song",

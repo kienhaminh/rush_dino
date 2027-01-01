@@ -1,10 +1,9 @@
-pub mod channel;
-pub(crate) mod exposure;
-pub mod import;
-#[cfg(test)]
-mod longevity;
-pub mod pinned_instructions;
-pub mod recall;
-pub(crate) mod repo_context;
-pub mod scope;
-pub mod unified;
+//! Shared, self-improving long-term memory backed by SQLite + FTS5.
+pub mod store;
+pub mod types;
+
+pub use store::MemoryStore;
+pub use types::{
+    MemoryItem, MemoryKind, MemoryQuery, MemoryTier, MemoryUpdate, NewMemory, PruneReport,
+    format_memory_block,
+};

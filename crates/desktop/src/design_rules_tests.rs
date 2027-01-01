@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// file pages, the desktop update restart and the copy/upload choices in Spaces follow the
 /// macOS alert convention. Every other confirmation is `theme::confirm_dialog`.
 const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
-    "crates/desktop/src/state_updates.rs",
+    "crates/desktop/src/state/updates.rs",
     "crates/desktop/src/views/file_page/leave.rs",
     "crates/desktop/src/views/file_page/video/ui.rs",
     "crates/desktop/src/views/spaces/mod.rs",

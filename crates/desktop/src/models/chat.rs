@@ -55,20 +55,6 @@ pub enum RichContentBlock {
     LinkButtons {
         items: Vec<LinkTarget>,
     },
-    UiWidget {
-        id: String,
-        title: String,
-        spec: Value,
-        summary: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UiWidgetData {
-    pub id: String,
-    pub title: String,
-    pub spec: Value,
-    pub summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,41 +92,12 @@ impl RichContent {
                     let alt = alt.as_deref().unwrap_or("image");
                     out.push(format!("![{alt}]({url})"));
                 }
-                RichContentBlock::UiWidget { .. } => {}
             }
         }
         if !out.is_empty() {
             return Some(out.join("\n\n"));
         }
-        let has_widgets = self
-            .blocks
-            .iter()
-            .any(|b| matches!(b, RichContentBlock::UiWidget { .. }));
-        if has_widgets {
-            None
-        } else {
-            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
-        }
-    }
-
-    pub fn ui_widgets(&self) -> Vec<UiWidgetData> {
-        self.blocks
-            .iter()
-            .filter_map(|block| match block {
-                RichContentBlock::UiWidget {
-                    id,
-                    title,
-                    spec,
-                    summary,
-                } => Some(UiWidgetData {
-                    id: id.clone(),
-                    title: title.clone(),
-                    spec: spec.clone(),
-                    summary: summary.clone(),
-                }),
-                _ => None,
-            })
-            .collect()
+        (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
     }
 }
 
@@ -311,8 +268,7 @@ pub struct HealthResponse {
     /// The oldest desktop API generation the server still accepts.
     #[serde(default, alias = "min_client_api_version")]
     pub min_client_api_version: Option<u32>,
-    /// The level of what the server offers (`crates/desktop/api-contract.txt`); servers from
-    /// before levels send none (0).
+    /// The API capability level the server offers; older servers omit this field (0).
     #[serde(default, alias = "api_level")]
     pub api_level: Option<u32>,
 }
@@ -549,7 +505,7 @@ pub struct RunPausedMetadata {
 pub struct InputRequest {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub computer: Option<crate::client::computer::ClientTask>,
+    pub computer: Option<crate::runtime::computer::ClientTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<RunPausedMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -702,23 +658,25 @@ pub struct RunDetailResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamMessage {
     pub id: String,
+    #[serde(alias = "fromBot")]
     pub from_agent: String,
+    #[serde(alias = "toBot")]
     pub to_agent: String,
     #[serde(default)]
     pub content: String,
     #[serde(default)]
     pub read: bool,
-    #[serde(default)]
+    #[serde(default, alias = "createdAt")]
     pub created_at: String,
-    #[serde(default)]
+    #[serde(default, alias = "status")]
     pub state: String,
     #[serde(default)]
     pub reply_to_message_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "error")]
     pub failure_reason: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "threadId")]
     pub mission_id: Option<String>,
     #[serde(default)]
     pub loop_id: Option<String>,
@@ -739,7 +697,19 @@ pub struct TeamActivityPage {
 #[serde(rename_all = "camelCase")]
 pub struct DictationCapabilities {
     pub available: bool,
+    #[serde(default)]
+    pub realtime: bool,
+    #[serde(default)]
+    pub record: bool,
     pub reason: Option<String>,
+}
+
+impl DictationCapabilities {
+    /// True when live WebRTC dictation is supported, including older servers that only sent
+    /// `available: true`.
+    pub fn supports_realtime(&self) -> bool {
+        self.realtime || (self.available && !self.record)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

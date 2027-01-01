@@ -126,25 +126,10 @@ Follow the pairing instructions printed in the terminal. This mode uses a separa
 | --- | --- |
 | Build the workspace or macOS desktop bundle | `./scripts/build.sh` · `./scripts/build.sh --app` |
 | Run server and desktop watchers separately | `./scripts/run.sh --server` · `./scripts/run.sh --desktop` |
-| Inspect the last ten runs in a disposable database | `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` opens SQLite read-only. The script also accepts `messages` and `spans`. |
-| Scan both Rust workspaces for unused code | `python3 scripts/deadcode.py --full` exits with status 1 for findings. Check that both indexes finished and no checks were skipped. |
+| Clean workspace build artifacts (keep third-party deps) | `./scripts/prune-target.sh` (`stale [days]` with `cargo-sweep`, or `--all`) |
 | Preview the landing and docs site locally | `cd landing && bun run dev` |
 
-### Local Rust build cache
-
-Each checkout keeps independent Cargo output directories. Run `scripts/prune-target.sh stale --dry-run` to preview the plan before the open-file check. Run `scripts/prune-target.sh stale` to apply it. Dev launches, successful workspace builds, Rust checks and installed lockfile hooks request cleanup. Each checkout throttles its automatic checks to once an hour.
-
-| Scope | Trigger | Goal | Override |
-| --- | ---: | ---: | --- |
-| Main checkout, server | 14 GiB | 11.2 GiB | `PRUNE_ROOT_GIB` |
-| Main checkout, Desktop | 12 GiB | 9.6 GiB | `PRUNE_DESKTOP_GIB` |
-| All linked Git worktrees, server and Desktop combined | 10 GiB | 8 GiB | `PRUNE_WORKTREES_GIB` |
-
-The main checkout checks its own targets and the linked pool. A linked checkout only checks the pool. Within each budget, cleanup selects the oldest eligible units first and removes consumers before dependencies. The limits are soft. A worktree with a busy lease, a locked build, or an open candidate can defer cleanup while idle peers release space. Only superseded workspace builds and invalidated remnants older than three days in native debug and release profiles qualify. The latest completed build per variant, published outputs, dependencies of retained units, third-party crates and unrecognized layouts stay. Disk usage is based on allocated blocks per target and can overestimate physical space shared by APFS clones.
-
-Use `0` to disable an individual budget. Each corresponding `_LOW_GIB` setting (for example `PRUNE_WORKTREES_LOW_GIB`) defaults to 80% of the trigger. Set `PRUNE_STALE_DAYS=0` to disable stale cleanup. Busy automatic checks retry up to ten times at 30-second intervals. See `target/.rushdino-prune-retry.log` or set `PRUNE_RETRY_SECONDS=0` to disable retries.
-
-Running `scripts/prune-target.sh` **without arguments** explicitly invokes `cargo clean --workspace` for the current checkout's root dev and release profiles, including the latest build. Use `scripts/prune-target.sh run cargo test` to protect a custom command through test execution. Plain Cargo commands do not trigger cleanup. The dev, build and check scripts default `SCCACHE_CACHE_SIZE` to `8G` for a new shared daemon and leave an existing daemon running.
+Dev, build, and check scripts enable `sccache` automatically when available (`SCCACHE_CACHE_SIZE=8G` by default).
 
 ### Where to look
 

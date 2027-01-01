@@ -266,7 +266,7 @@ mod tests {
     use gpui::{point, size};
 
     #[test]
-    fn a_fader_reads_full_at_its_top_and_silent_at_its_bottom() {
+    fn fader_level_at_maps_bounds_and_clamps_endpoints() {
         let fader = Bounds::new(point(px(0.0), px(100.0)), size(px(90.0), px(214.0)));
         assert_eq!(level_at(px(100.0), fader), 1.0);
         assert_eq!(level_at(px(207.0), fader), 0.5);

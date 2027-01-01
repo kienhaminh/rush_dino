@@ -26,9 +26,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
+use crate::theme::logos::render_provider_logo;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,

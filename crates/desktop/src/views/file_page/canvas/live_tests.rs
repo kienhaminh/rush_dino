@@ -221,7 +221,7 @@ impl Canvas {
 // Failure cases: an edit made on the board reloads the frame it was made in, losing where the
 // user was; undo changes the file but the board goes on showing the edit.
 #[gpui::test]
-fn an_edit_goes_to_the_file_and_undo_goes_back_to_the_board(cx: &mut TestAppContext) {
+fn canvas_edit_persists_undoes_and_rejects_stale_revision(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Edits");
     let told = canvas.told(cx);
     let sync = &told.iter().find(|(what, _)| what == "sync").unwrap().1;
@@ -285,7 +285,7 @@ fn an_edit_goes_to_the_file_and_undo_goes_back_to_the_board(cx: &mut TestAppCont
 
 // Failure case: a bot saves the frame while the user writes in it, and their words are gone.
 #[gpui::test]
-fn words_written_while_a_bot_saves_are_kept(cx: &mut TestAppContext) {
+fn canvas_text_edit_merges_with_concurrent_external_edit(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Both");
     let path = canvas.path("Home/Login.html");
     let bots = |cx: &mut VisualTestContext, text: &str| {
@@ -317,7 +317,7 @@ fn words_written_while_a_bot_saves_are_kept(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_bots_edit_reaches_the_board_and_ends_the_steps_back(cx: &mut TestAppContext) {
+fn canvas_external_edit_syncs_to_board_and_clears_undo_history(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Shared");
     let path = canvas.path("Home/Login.html");
     canvas.says(
@@ -347,7 +347,7 @@ fn a_bots_edit_reaches_the_board_and_ends_the_steps_back(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn frames_stay_where_they_are_put(cx: &mut TestAppContext) {
+fn canvas_frame_placement_persists_to_index_and_undoes(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Places");
     let path = canvas.path("Home/Card.svg");
     canvas.told(cx);
@@ -376,7 +376,7 @@ fn frames_stay_where_they_are_put(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn frames_are_copied_deleted_and_brought_back(cx: &mut TestAppContext) {
+fn canvas_copy_delete_and_undo_restore_frame_and_position(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Copies");
     let path = canvas.path("Home/Card.svg");
     canvas.says(
@@ -429,7 +429,7 @@ fn frames_are_copied_deleted_and_brought_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_frames_earlier_version_is_looked_at_and_put_back(cx: &mut TestAppContext) {
+fn canvas_version_preview_blocks_edits_and_restore_supports_undo(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Versions");
     let path = canvas.path("Home/Login.html");
     canvas.pick_heading(cx);
@@ -476,7 +476,7 @@ fn a_frames_earlier_version_is_looked_at_and_put_back(cx: &mut TestAppContext) {
 
 // Failure case: a bot moves a frame and its cursor waits at the edge, on "canvas".
 #[gpui::test]
-fn a_frame_a_bot_moves_goes_there_and_is_known_as_moved(cx: &mut TestAppContext) {
+fn canvas_external_index_move_updates_board_and_cursor_changes(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Arranged");
     canvas.told(cx);
     let index = json!({ "frames": { "Home/Card.svg": { "x": 0, "y": 1200 } } });
@@ -496,7 +496,7 @@ fn a_frame_a_bot_moves_goes_there_and_is_known_as_moved(cx: &mut TestAppContext)
 
 // Failure case: one frame whose script never ends leaves the whole canvas empty, every time.
 #[gpui::test]
-fn a_frame_that_never_starts_is_left_out(cx: &mut TestAppContext) {
+fn canvas_stuck_loading_frame_times_out_and_recovers_on_change(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Stuck");
     canvas.told(cx);
     canvas.says(
@@ -528,7 +528,7 @@ fn a_frame_that_never_starts_is_left_out(cx: &mut TestAppContext) {
 // Failure cases: leaving a field writes what it was filled with; a value the frame cannot take
 // goes to it; the field of one element writes to the next one picked.
 #[gpui::test]
-fn a_field_is_sent_to_the_element_it_was_filled_for(cx: &mut TestAppContext) {
+fn canvas_inspector_field_commits_element_styles_and_frame_dimensions(cx: &mut TestAppContext) {
     use crate::models::canvas::board::Field;
     let (canvas, cx) = Canvas::open(cx, "Fields");
     canvas.pick_heading(cx);
@@ -586,7 +586,7 @@ fn a_field_is_sent_to_the_element_it_was_filled_for(cx: &mut TestAppContext) {
 
 // A new frame is a page here, and takes shapes right away.
 #[gpui::test]
-fn a_new_frame_is_a_page_to_draw_on(cx: &mut TestAppContext) {
+fn canvas_new_frame_selects_itself_and_accepts_added_shapes(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Fresh");
     canvas
         .page
@@ -615,7 +615,7 @@ fn a_new_frame_is_a_page_to_draw_on(cx: &mut TestAppContext) {
 // Failure case: a bot's save loads the frame again, and its cursor stays where the element was
 // before, or on the frame's middle.
 #[gpui::test]
-fn an_element_a_bot_is_at_is_measured_again_once_the_frame_has_loaded(cx: &mut TestAppContext) {
+fn canvas_element_bounds_cache_invalidates_after_frame_reload(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Boxes");
     canvas.told(cx);
     let path = canvas.path("Home/Login.html");
@@ -677,7 +677,7 @@ impl Canvas {
 // Failure cases: a change to a shared color reaches the file but not the frames, or loads them
 // again; it touches more of the stylesheet than the value; undo leaves the file changed.
 #[gpui::test]
-fn a_shared_value_changes_once_for_every_frame(cx: &mut TestAppContext) {
+fn canvas_shared_token_edit_restyles_linked_frames_and_undoes(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::designed(cx, "Tokens");
     let restyled = |cx: &mut VisualTestContext| {
         let told = canvas.told(cx);
@@ -710,7 +710,9 @@ fn a_shared_value_changes_once_for_every_frame(cx: &mut TestAppContext) {
 
 // Failure case: a bot changed the stylesheet, and the user's change writes over it.
 #[gpui::test]
-fn a_shared_file_a_bot_changed_is_not_written_over(cx: &mut TestAppContext) {
+fn canvas_shared_stylesheet_edit_rejects_stale_write_and_reloads_external_change(
+    cx: &mut TestAppContext,
+) {
     let (canvas, cx) = Canvas::designed(cx, "Bots");
     let file = canvas.folder.join("design/look.css");
     let write = |text: &str| {
@@ -748,7 +750,9 @@ fn a_shared_file_a_bot_changed_is_not_written_over(cx: &mut TestAppContext) {
 // Failure cases: the class changes but the picked element keeps its own value over it; undo takes
 // two steps, or puts back only one of the files.
 #[gpui::test]
-fn a_change_for_all_that_wear_a_class_goes_to_its_stylesheet(cx: &mut TestAppContext) {
+fn canvas_class_scope_edit_updates_stylesheet_clears_inline_override_and_undoes(
+    cx: &mut TestAppContext,
+) {
     use crate::models::canvas::board::Field;
     let (canvas, cx) = Canvas::designed(cx, "Classes");
     let style = json!({ "display": "block", "border-top-left-radius": "2px",
@@ -790,7 +794,7 @@ fn a_change_for_all_that_wear_a_class_goes_to_its_stylesheet(cx: &mut TestAppCon
 // Failure cases: an element a component draws is looked for in the frame's own file; the other
 // frames go on with the old component.
 #[gpui::test]
-fn an_element_of_a_component_changes_in_its_script(cx: &mut TestAppContext) {
+fn canvas_component_element_edit_updates_shared_script_and_reloads_frames(cx: &mut TestAppContext) {
     use crate::models::canvas::parts::APART;
     let (canvas, cx) = Canvas::designed(cx, "Parts");
     canvas.pick_in_a(cx, APART + 1, "a", json!({ "display": "inline" }));
@@ -823,7 +827,7 @@ fn an_element_of_a_component_changes_in_its_script(cx: &mut TestAppContext) {
 
 // Failure case: a new frame knows nothing of the design of those beside it.
 #[gpui::test]
-fn a_new_frame_shares_the_design_of_those_beside_it(cx: &mut TestAppContext) {
+fn canvas_new_frame_inherits_sibling_stylesheet_and_script_links(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::designed(cx, "Newer");
     canvas
         .page

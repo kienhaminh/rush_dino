@@ -84,8 +84,16 @@ pub fn pin_for(base_url: &str) -> Option<String> {
         .cloned()
 }
 
+/// Installs `aws-lc-rs` (with post-quantum X25519MLKEM768 support) as the process-wide default
+/// rustls crypto provider so `reqwest`, `tokio-tungstenite`, and pinned TLS clients share one
+/// provider. Safe to call multiple times.
+pub fn init_crypto() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 /// A client builder for requests to `base_url`: held to its pin when it has one.
 pub fn client_builder(base_url: &str) -> reqwest::ClientBuilder {
+    init_crypto();
     let mut builder = reqwest::Client::builder();
     if is_loopback_http(base_url) {
         builder = builder
@@ -106,6 +114,7 @@ fn is_loopback_http(base_url: &str) -> bool {
 
 /// A shared client for short requests to `base_url` (health checks, pairing): one per pin.
 pub fn client_for(base_url: &str) -> reqwest::Client {
+    init_crypto();
     static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
     if is_loopback_http(base_url) {
         return LOCAL
@@ -152,11 +161,11 @@ pub fn websocket_connector(url: &str) -> Option<tokio_tungstenite::Connector> {
 }
 
 fn pinned_config(pin: &str) -> rustls::ClientConfig {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let algorithms = provider.signature_verification_algorithms;
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .expect("ring supports the default TLS versions")
+        .expect("aws-lc-rs supports the default TLS versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(PinnedVerifier {
             pin: pin.to_owned(),

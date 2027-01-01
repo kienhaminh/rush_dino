@@ -2,7 +2,6 @@
 //! selection used by the inspector, the keyboard and the file's team chat.
 mod inspector;
 mod library;
-mod retouch;
 mod timeline;
 
 use gpui::{
@@ -25,7 +24,7 @@ use super::{
     jobs::{Output, footage, subtitle},
     time,
 };
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
@@ -172,9 +171,6 @@ impl FilePage {
                 .child(crate::theme::loading_line("Opening video…", &rush))
                 .into_any_element();
         };
-        if let Some(index) = v.selected() {
-            v.retouch.sync(&p.clips[index], window, cx);
-        }
         let empty = p.clips.is_empty();
         let compact = width < 980.;
         let padding = page_content_padding(window);

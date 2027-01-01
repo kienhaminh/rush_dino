@@ -39,7 +39,7 @@ fn format_connection_error_gives_actionable_guidance() {
 }
 
 #[test]
-fn a_server_must_speak_api_version_3() {
+fn check_server_compat_enforces_supported_api_version_range() {
     let health = |value: serde_json::Value| -> HealthResponse {
         serde_json::from_value(value).expect("health")
     };

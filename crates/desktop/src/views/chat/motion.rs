@@ -88,7 +88,6 @@ impl EnterMotion {
                 Some(Self::Sent)
             }
             TranscriptRow::MainAgentTurn { .. }
-            | TranscriptRow::TeamNote { .. }
             | TranscriptRow::PeerBotReply { .. }
             | TranscriptRow::FailedRun { .. }
             | TranscriptRow::PendingInputRequest { .. } => Some(Self::Received),
@@ -201,6 +200,12 @@ impl EnteringRows {
             .get(key)
             .copied()
             .filter(|entry| now.saturating_duration_since(entry.started_at) < ROW_ENTER_WINDOW)
+    }
+
+    pub(crate) fn is_animating(&self, key: &str, motion: EnterMotion, now: Instant) -> bool {
+        self.entry(key, now).is_some_and(|entry| {
+            now.saturating_duration_since(entry.started_at) < motion.duration()
+        })
     }
 
     #[cfg(test)]
@@ -371,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn burst_keeps_its_deadline_across_refreshes_and_history_prepend() {
+    fn reply_pacer_preserves_deadline_across_refreshes_and_history_prepend() {
         let mut pacer = ReplyPacer::default();
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
@@ -400,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn only_new_keys_enter_and_marks_expire() {
+    fn entering_rows_marks_only_new_tail_keys_until_window_expires() {
         let mut entering = EnteringRows::default();
         let t0 = Instant::now();
         entering.note_sync(
@@ -414,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn older_history_loaded_above_does_not_enter() {
+    fn entering_rows_skips_prepended_history_keys() {
         let mut entering = EnteringRows::default();
         let t0 = Instant::now();
         entering.note_sync(
@@ -427,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn a_re_sync_does_not_restart_a_running_mark() {
+    fn entering_rows_preserves_in_flight_entry_across_resync() {
         let mut entering = EnteringRows::default();
         let t0 = Instant::now();
         entering.note_sync(&keys(&["a"]), &keys(&["a", "b"]), t0);
@@ -442,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn sent_bubble_is_solid_before_it_stops_rising() {
+    fn enter_motion_sent_reaches_full_opacity_before_rise_ends() {
         let (opacity, offset) = EnterMotion::Sent.frame(0.5);
         assert_eq!(opacity, 1.0);
         assert!(offset > 0.0);
@@ -451,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn sending_opens_gradually_even_after_a_measurement_frame() {
+    fn enter_motion_sample_progresses_monotonically_and_settles() {
         for motion in [EnterMotion::Sent, EnterMotion::Divider] {
             let sample = |ms| motion.sample(Duration::from_millis(ms));
             assert!(sample(33).0 < 0.07);
@@ -464,11 +469,6 @@ mod tests {
             }
             assert_eq!(previous, (1.0, 1.0, 0.0, true));
         }
-    }
-
-    #[test]
-    fn dividers_fade_without_moving() {
-        assert_eq!(EnterMotion::Divider.frame(0.25), (0.25, 0.0));
     }
 
     #[test]

@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_board_says_is_read_as_it_sends_it() {
+    fn said_messages_deserialize_from_board_json() {
         assert_eq!(said(r#"{"said":"ready"}"#), Said::Ready);
         assert_eq!(
             said(r#"{"said":"command","name":"stop-using"}"#),
@@ -794,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn a_field_shows_only_where_it_means_something() {
+    fn field_value_formats_applicable_css_and_omits_inapplicable_fields() {
         let row = element("flex", None);
         let value = |field: Field| field.value(&row);
         assert_eq!(value(Field::Y).as_deref(), Some("2"));
@@ -819,7 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_user_writes_becomes_css() {
+    fn field_read_parses_css_inputs_and_rejects_invalid_values() {
         let info = element("flex", None);
         let read = |field: Field, text: &str| field.read(text, &info);
         assert_eq!(

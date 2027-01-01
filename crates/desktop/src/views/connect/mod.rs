@@ -16,11 +16,11 @@ use gpui_component::{
 
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::connect_code::ConnectCode;
+use crate::client::connect::ConnectCode;
 use crate::client::keychain::SECRET_STORE_LABEL;
 use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollResult};
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::error_line;
@@ -486,7 +486,10 @@ impl ServerConnectView {
             .saved_servers
             .profiles
             .iter()
-            .filter(|p| !cfg!(target_os = "macos") || p.kind != ServerKind::Local)
+            .filter(|p| {
+                (crate::state::REMOTE_SERVERS_ENABLED || p.kind == ServerKind::Local)
+                    && (!cfg!(target_os = "macos") || p.kind != ServerKind::Local)
+            })
             .cloned()
             .collect();
         let reconnecting = state.reconnecting();
@@ -524,16 +527,22 @@ impl ServerConnectView {
             .as_ref()
             .map(|s| s.kind)
             .or_else(|| state.saved_servers.active_profile().map(|p| p.kind));
-        let method = self.method.unwrap_or(match preferred {
-            Some(ServerKind::Local) => Method::Local,
-            Some(ServerKind::Remote) => Method::Remote,
-            None if !saved_profiles.is_empty()
-                || (!cfg!(target_os = "macos") && !local_available) =>
-            {
-                Method::Remote
-            }
-            None => Method::Local,
-        });
+        let method = self
+            .method
+            .unwrap_or(if !crate::state::REMOTE_SERVERS_ENABLED {
+                Method::Local
+            } else {
+                match preferred {
+                    Some(ServerKind::Local) => Method::Local,
+                    Some(ServerKind::Remote) => Method::Remote,
+                    None if !saved_profiles.is_empty()
+                        || (!cfg!(target_os = "macos") && !local_available) =>
+                    {
+                        Method::Remote
+                    }
+                    None => Method::Local,
+                }
+            });
         let busy = local_busy || pairing_busy || connecting;
         #[cfg(target_os = "macos")]
         let local_folder = state.local_data_folder.clone();
@@ -567,7 +576,7 @@ impl ServerConnectView {
             .items_center()
             .mr_6()
             .child(
-                gpui::img(crate::assets::APP_ICON)
+                gpui::img(crate::theme::assets::APP_ICON)
                     .size(px(24.0))
                     .rounded(crate::theme::RADIUS_SM),
             )
@@ -592,7 +601,11 @@ impl ServerConnectView {
                 false
             })
             .on_ok(move |_, _, cx| {
-                if !show_recovery && method != Method::Local && !busy {
+                if crate::state::REMOTE_SERVERS_ENABLED
+                    && !show_recovery
+                    && method != Method::Local
+                    && !busy
+                {
                     enter.update(cx, |view, cx| view.start_pair(cx));
                 }
                 false
@@ -624,11 +637,12 @@ impl ServerConnectView {
             let url = active
                 .map(|s| s.api_url.as_deref())
                 .unwrap_or_else(|| profile.and_then(|s| s.api_url.as_deref()));
-            let hint = if preferred == Some(ServerKind::Local) {
-                "Check that RushDino is running on this computer."
-            } else {
-                "Check your network connection and make sure the server is running."
-            };
+            let hint =
+                if !crate::state::REMOTE_SERVERS_ENABLED || preferred == Some(ServerKind::Local) {
+                    "Check that RushDino is running on this computer."
+                } else {
+                    "Check your network connection and make sure the server is running."
+                };
             let app = self.app_state.clone();
             let server = v_flex()
                 .w_full()
@@ -695,7 +709,10 @@ impl ServerConnectView {
         }
         let footer = dialog_footer().child(back);
         let panel = match method {
-            Method::Remote => render_remote_group(self, &rush, snapshot_waiting, cx),
+            Method::Remote if crate::state::REMOTE_SERVERS_ENABLED => {
+                render_remote_group(self, &rush, snapshot_waiting, cx)
+            }
+            Method::Remote => render_remote_coming_soon(&rush),
             Method::Local if local_available => render_local_group(
                 #[cfg(target_os = "macos")]
                 local_folder.as_deref(),
@@ -763,6 +780,7 @@ impl ServerConnectView {
                 )
             }
             Method::Local => footer,
+            Method::Remote if !crate::state::REMOTE_SERVERS_ENABLED => footer,
             Method::Remote => {
                 let label = if self.has_code(cx) {
                     "Connect"
@@ -816,6 +834,43 @@ fn method_choices(
     )
     .fill(true)
     .disabled(busy)
+}
+
+fn render_remote_coming_soon(rush: &RushTheme) -> gpui::Div {
+    v_flex()
+        .w_full()
+        .gap_2()
+        .child(detail_list(
+            [h_flex()
+                .w_full()
+                .py_3()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text)
+                                .child("Remote Server"),
+                        )
+                        .child(crate::theme::note(
+                            "Connecting to a remote server is coming soon. Run RushDino on this computer for now.",
+                            rush,
+                        )),
+                )
+                .child(crate::theme::tag(
+                    "Coming soon",
+                    crate::theme::TagTone::Neutral,
+                    rush,
+                ))
+                .into_any_element()],
+            rush,
+        ))
 }
 
 fn render_remote_group(
@@ -925,7 +980,7 @@ fn compat_action(
     app_state: &Entity<AppState>,
     msg: Option<&str>,
     cx: &gpui::App,
-) -> Option<crate::updates::decide::ButtonSpec> {
+) -> Option<crate::runtime::updates::decide::ButtonSpec> {
     let issue = crate::client::backend::CompatIssue::from_message(msg?)?;
     app_state.read(cx).compat_button(issue)
 }
@@ -935,7 +990,7 @@ fn compat_action(
 fn error_block(
     app_state: &Entity<AppState>,
     msg: &str,
-    action: Option<crate::updates::decide::ButtonSpec>,
+    action: Option<crate::runtime::updates::decide::ButtonSpec>,
     rush: &RushTheme,
 ) -> gpui::AnyElement {
     v_flex()

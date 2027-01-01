@@ -2,13 +2,13 @@ use serde_json::json;
 
 use super::connectors::mcp_servers::{host, own_servers, server_detail};
 use super::connectors::{
-    ConnectorState, SEARCH_FROM, client_body, client_form_text, connector_detail, display_name,
-    is_ready_made, key_header, matches_search, offers, package_of, packages, parse_connectors,
-    parse_presets, row_detail, shown_name, shows_search,
+    ConnectorState, SEARCH_FROM, client_body, connector_detail, display_name, is_ready_made,
+    key_header, matches_search, offers, package_of, packages, parse_connectors, parse_presets,
+    row_detail, shown_name, shows_search,
 };
 
 #[test]
-fn parses_each_connector_state_from_the_server_tag() {
+fn parse_connectors_maps_server_status_and_tool_count_pluralization() {
     let list = parse_connectors(&json!([
         { "name": "github", "status": { "kind": "connected" }, "tool_count": 12 },
         { "name": "linear", "status": { "kind": "connecting" }, "tool_count": 0 },
@@ -27,18 +27,7 @@ fn parses_each_connector_state_from_the_server_tag() {
 }
 
 #[test]
-fn state_labels_match_the_web() {
-    assert_eq!(ConnectorState::Connecting.label(), "Connecting…");
-    assert_eq!(ConnectorState::Connected.label(), "Connected");
-    assert_eq!(
-        ConnectorState::SignInRequired(String::new()).label(),
-        "Sign in required"
-    );
-    assert_eq!(ConnectorState::Error(String::new()).label(), "Unavailable");
-}
-
-#[test]
-fn an_oauth_connector_keeps_its_sign_in_and_scopes() {
+fn parse_connectors_preserves_oauth_flags_scopes_and_sign_in_state() {
     let list = parse_connectors(&json!([
         { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
           "signed_in": false, "scopes": ["s1", "s2"], "bots": ["writer"],
@@ -58,7 +47,7 @@ fn an_oauth_connector_keeps_its_sign_in_and_scopes() {
 }
 
 #[test]
-fn presets_say_whether_their_client_is_saved() {
+fn parse_presets_extracts_client_setup_and_drops_entries_without_id() {
     let presets = parse_presets(&json!([
         { "id": "gmail", "label": "Gmail", "description": "Mail", "name": "gmail",
           "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a", "b"],
@@ -85,7 +74,7 @@ fn presets_say_whether_their_client_is_saved() {
 }
 
 #[test]
-fn a_connector_made_from_a_preset_goes_by_the_preset_label() {
+fn display_name_matches_preset_variant_by_url_and_scopes() {
     let presets = parse_presets(&json!([
         { "id": "gmail", "label": "Gmail", "name": "gmail", "url": "https://g/mcp", "scopes": ["a", "b"] },
         { "id": "gmail_readonly", "label": "Gmail (read only)", "name": "gmail", "url": "https://g/mcp", "scopes": ["a"] },
@@ -100,7 +89,7 @@ fn a_connector_made_from_a_preset_goes_by_the_preset_label() {
 }
 
 #[test]
-fn a_malformed_list_is_an_error_not_an_empty_list() {
+fn parse_connectors_errors_on_malformed_root_and_degrades_unknown_status() {
     assert!(parse_connectors(&json!({ "oops": true })).is_err());
     assert!(
         parse_connectors(&json!([]))
@@ -127,7 +116,7 @@ fn google_presets() -> serde_json::Value {
 }
 
 #[test]
-fn presets_sharing_a_connector_name_make_one_package() {
+fn packages_groups_presets_sharing_connector_name() {
     let packages = packages(&parse_presets(&google_presets()));
     assert_eq!(packages.len(), 2);
     assert_eq!(packages[0].name, "gmail");
@@ -143,7 +132,7 @@ fn presets_sharing_a_connector_name_make_one_package() {
 }
 
 #[test]
-fn available_offers_only_the_ready_made_packages_not_added_yet() {
+fn offers_excludes_installed_packages_and_package_of_matches_by_url() {
     let presets = parse_presets(&google_presets());
     let packages = packages(&presets);
     let none = parse_connectors(&json!([])).expect("valid list");
@@ -162,7 +151,7 @@ fn available_offers_only_the_ready_made_packages_not_added_yet() {
 }
 
 #[test]
-fn a_row_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
+fn connector_detail_and_row_detail_format_state_and_pending_signin() {
     let list = parse_connectors(&json!([
         { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30 },
         { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" } },
@@ -193,7 +182,7 @@ fn a_row_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
 }
 
 #[test]
-fn search_matches_every_typed_word_and_shows_once_the_lists_grow() {
+fn matches_search_requires_all_words_and_shows_search_respects_query() {
     let words = ["Google Drive", "Read files; edit the ones it made."];
     assert!(matches_search("", &words));
     assert!(matches_search("  drive ", &words));
@@ -208,7 +197,7 @@ fn search_matches_every_typed_word_and_shows_once_the_lists_grow() {
 }
 
 #[test]
-fn a_hand_written_server_name_shows_in_sentence_case() {
+fn shown_name_sentence_cases_custom_servers_and_keeps_preset_labels() {
     let presets = parse_presets(&google_presets());
     let list = parse_connectors(&json!([
         { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "status": { "kind": "connected" } },
@@ -221,7 +210,7 @@ fn a_hand_written_server_name_shows_in_sentence_case() {
 }
 
 #[test]
-fn pasted_clients_become_a_file_an_id_or_an_id_and_secret() {
+fn client_body_parses_json_id_or_id_and_secret() {
     assert_eq!(
         client_body(" {\"installed\": {}} "),
         json!({ "client_json": "{\"installed\": {}}" })
@@ -235,19 +224,10 @@ fn pasted_clients_become_a_file_an_id_or_an_id_and_secret() {
     assert_eq!(client_body("a b c"), json!({ "client_id": "a b c" }));
 }
 
-#[test]
-fn the_client_form_explains_each_authorization_server() {
-    let (google, google_button) = client_form_text(Some("https://accounts.google.com"));
-    assert!(google.contains("Google Cloud"));
-    assert_eq!(google_button, "Open Google Cloud");
-    let (other, _) = client_form_text(None);
-    assert!(other.contains("does not register apps"));
-}
-
 // Failure cases: a connector whose tools changed since its first listing looks like any other,
 // or the note grows past one line.
 #[test]
-fn a_connector_whose_tools_changed_says_which() {
+fn tools_label_summarizes_changed_tool_names() {
     let list = parse_connectors(&json!([
         { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 12,
           "tools_changed": ["search"] },
@@ -264,7 +244,7 @@ fn a_connector_whose_tools_changed_says_which() {
 }
 
 #[test]
-fn servers_added_by_address_live_apart_from_the_ready_made_connectors() {
+fn own_servers_excludes_preset_connectors() {
     let presets = parse_presets(&google_presets());
     let list = parse_connectors(&json!([
         { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
@@ -286,7 +266,7 @@ fn servers_added_by_address_live_apart_from_the_ready_made_connectors() {
 }
 
 #[test]
-fn a_server_row_names_its_tools_and_host_or_what_went_wrong() {
+fn server_detail_formats_host_tools_and_status() {
     assert_eq!(host("https://wiki.example.com/mcp"), "wiki.example.com");
     assert_eq!(host("http://127.0.0.1:3845/mcp"), "127.0.0.1:3845");
     assert_eq!(host("not a url"), "not a url");
@@ -312,7 +292,7 @@ fn a_server_row_names_its_tools_and_host_or_what_went_wrong() {
 }
 
 #[test]
-fn a_pasted_key_becomes_a_bearer_token_unless_it_names_its_scheme() {
+fn key_header_prepends_bearer_unless_scheme_is_present() {
     assert_eq!(key_header("  sk-123 "), Some("Bearer sk-123".to_owned()));
     assert_eq!(
         key_header("Bearer sk-123"),

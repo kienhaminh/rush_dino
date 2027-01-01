@@ -422,7 +422,7 @@ mod tests {
     // Failure cases: a short song leaves the end of a wide page empty, or a long one is
     // squeezed until its bars can't be read.
     #[test]
-    fn a_short_song_fills_the_page_and_a_long_one_scrolls() {
+    fn bar_width_fills_viewport_and_clamps_to_minimum() {
         assert_eq!(NAMES_WIDTH + 12.0 * bar_width(12, 1728.0), 1728.0);
         assert_eq!(bar_width(200, 1728.0), BAR_MIN_WIDTH);
         assert_eq!(
@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_sounds_until_the_next_one_across_sections() {
+    fn chords_in_carries_active_chord_across_section_boundaries() {
         let song = song();
         assert_eq!(chords_in(&song, 1, 2), [(1.0, 2.0, "F".into())]);
         assert_eq!(
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn clips_draw_only_what_their_section_plays() {
+    fn marks_in_maps_section_notes_and_repeats_drum_patterns() {
         let song = song();
         let melody = marks_in(&song, &song.tracks[0], Part::Melody, 1, 2);
         assert_eq!(melody.len(), 1);

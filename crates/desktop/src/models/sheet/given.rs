@@ -80,14 +80,14 @@ mod tests {
         "Item,Price,Note\nDesk,120,\"two\nlines\"\nLamp,=B2/3,=====\nAll,=SUM(B2:B3),\n";
 
     #[test]
-    fn others_read_what_the_formulas_give() {
+    fn calculated_writes_evaluated_formula_results_and_skips_plain_csv() {
         let read = "Item,Price,Note\nDesk,120,\"two\nlines\"\nLamp,40,=====\nAll,160,\n";
         assert_eq!(calculated(SHOP).as_deref(), Some(read));
         assert_eq!(calculated("a,b\n1,x=2\n"), None);
     }
 
     #[test]
-    fn a_part_of_the_file_comes_with_its_own_results() {
+    fn given_returns_formula_results_for_line_range_within_byte_limit() {
         assert_eq!(given(SHOP, 1, 5, 100).unwrap(), "B3 = 40\nB4 = 160\n");
         // The row of the lamp is the fourth line of the file.
         assert_eq!(given(SHOP, 4, 4, 100).unwrap(), "B3 = 40\n");

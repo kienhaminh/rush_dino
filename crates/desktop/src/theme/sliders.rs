@@ -333,7 +333,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_slider_fills_from_zero() {
+    fn slider_filled_tracks_fill_span_from_zero() {
         assert_eq!(filled(0.0, 100.0, 25.0), (0.0, 0.25));
         assert_eq!(filled(-50.0, 50.0, 0.0), (0.5, 0.5));
         assert_eq!(filled(-50.0, 50.0, 25.0), (0.5, 0.75));
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn amounts_are_whole_and_zero_has_no_sign() {
+    fn slider_amount_rounds_and_normalizes_negative_zero() {
         assert_eq!(slider_amount(40.0), "40");
         assert_eq!(slider_amount(-12.0), "−12");
         assert_eq!(slider_amount(-0.2), "0");
@@ -378,7 +378,7 @@ mod interaction_tests {
     }
 
     #[gpui::test]
-    fn a_press_sets_the_amount_and_leaves_the_focus(cx: &mut TestAppContext) {
+    fn slider_click_updates_value_without_stealing_focus(cx: &mut TestAppContext) {
         let (cx, state) = panel(cx);
         let y = cx.update(|_, cx| state.read(cx).bounds().center().y);
         cx.simulate_click(point(px(75.0) + THUMB / 2.0, y), Modifiers::default());
@@ -389,7 +389,7 @@ mod interaction_tests {
     }
 
     #[gpui::test]
-    fn the_keyboard_reaches_and_steps_it(cx: &mut TestAppContext) {
+    fn slider_keyboard_focus_steps_value_and_emits_release(cx: &mut TestAppContext) {
         let (cx, state) = panel(cx);
         let released = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = released.clone();
@@ -474,7 +474,7 @@ mod waveform_tests {
     // Failure cases: a short peak disappears between bars, or a wide page asks for more bars
     // than were measured and runs past the end.
     #[test]
-    fn bars_keep_the_peaks_at_any_width() {
+    fn waveform_resample_preserves_peaks_across_widths_and_empty_input() {
         let mut shape = vec![0.1; 100];
         shape[57] = 1.0;
         let few = resample(&shape, 10);

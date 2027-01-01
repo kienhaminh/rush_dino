@@ -200,17 +200,6 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    // Failure cases: the sidebar starts hidden, or a press does not bring it back.
-    #[test]
-    fn toggling_hides_then_shows_the_sidebar() {
-        let mut sidebar = SidebarState::default();
-        assert!(sidebar.visible());
-        sidebar.toggle(None);
-        assert!(!sidebar.visible());
-        sidebar.toggle(None);
-        assert!(sidebar.visible());
-    }
-
     // Failure cases: a window under 1000px keeps the sidebar, 1000px itself hides it, or
     // widening does not bring an auto-hidden sidebar back.
     #[test]

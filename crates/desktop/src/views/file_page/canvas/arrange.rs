@@ -809,7 +809,7 @@ mod tests {
     // Failure case: undo brings back a frame's text from before a bot changed it, and the bot's
     // work is lost.
     #[test]
-    fn a_frame_someone_else_wrote_has_no_steps_back() {
+    fn history_forget_drops_steps_for_externally_modified_frame() {
         let mut history = History::default();
         history.record(vec![text("a")]);
         history.record(vec![text("b")]);
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_made_in_one_go_are_one_step() {
+    fn history_coalesces_consecutive_moves_and_clears_redo_on_new_edit() {
         let mut history = History::default();
         for _ in 0..5 {
             history.record(moved("a"));
@@ -843,7 +843,7 @@ mod tests {
     // Failure case: dragging a color to its place leaves dozens of steps, and undo crawls back
     // through every shade.
     #[test]
-    fn changes_to_one_element_in_one_go_are_one_step() {
+    fn history_coalesces_consecutive_edits_to_same_layer() {
         let change = |path: &str, layer: &str| {
             vec![Step::Text {
                 path: path.into(),
@@ -862,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_takes_the_next_free_name() {
+    fn free_name_picks_next_available_suffix_case_insensitively() {
         let taken = ["a.canvas/login.html", "a.canvas/login 2.html"].map(str::to_owned);
         let taken = HashSet::from(taken);
         assert_eq!(

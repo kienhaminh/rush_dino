@@ -19,7 +19,7 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::brand_logos::render_provider_logo;
+use crate::theme::logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     ThemeButton, destructive_button, dialog_footer, dialog_frame, error_line, field_area,

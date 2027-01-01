@@ -875,7 +875,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_formula_that_is_none_is_said_to_be_unread() {
+    fn formula_read_rejects_malformed_syntax_and_marks_unknown_functions() {
         for formula in [
             "=",
             "=1+",

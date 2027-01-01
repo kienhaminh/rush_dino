@@ -18,26 +18,20 @@ use super::header_icon_button;
 use super::notch::hide_sidebar_button;
 use super::sidebar_state::SIDEBAR_INSET;
 use super::{WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
-use crate::app_menu::NewConversation;
-use crate::models::ConversationRun;
+use crate::platform::menu::NewConversation;
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme as _, DotTone, RADIUS_PILL, icon_button, sidebar_icon, status_dot,
 };
 use crate::views::chat::message_row::operator_avatar_sized;
 use crate::views::chat::roster;
-use crate::views::{ChatView, GroupsView, SettingsView};
+use crate::views::{ChatView, SettingsView};
 
 const FOOTER_HEIGHT: f32 = 44.0;
 const FOOTER_BUTTON: f32 = 28.0;
 
-/// The pages the navigation lists, in order (⌘1…⌘6 open them in the same order).
-const NAV_ITEMS: [NavItem; 6] = [
-    NavItem {
-        section: NavSection::Chat,
-        id: "nav-home",
-        icon: KitIcon::House,
-    },
+/// The pages the navigation lists, in order.
+const NAV_ITEMS: [NavItem; 5] = [
     NavItem {
         section: NavSection::Brain,
         id: "nav-brain",
@@ -59,7 +53,7 @@ const NAV_ITEMS: [NavItem; 6] = [
         icon: KitIcon::Plug,
     },
     NavItem {
-        section: NavSection::Board,
+        section: NavSection::Tasks,
         id: "nav-board",
         icon: KitIcon::Columns3,
     },
@@ -90,7 +84,6 @@ pub fn reset_sidebar_render_count() {
 pub struct AppSidebarView {
     app_state: Entity<AppState>,
     chat_view: Entity<ChatView>,
-    groups_view: Entity<GroupsView>,
     settings_view: Option<Entity<SettingsView>>,
     settings_sub: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -100,20 +93,17 @@ impl AppSidebarView {
     pub fn new(
         app_state: Entity<AppState>,
         chat_view: Entity<ChatView>,
-        groups_view: Entity<GroupsView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
         let chat_sub = cx.observe(&chat_view, |_, _, cx| cx.notify());
-        let groups_sub = cx.observe(&groups_view, |_, _, cx| cx.notify());
         let theme_sub = cx.observe_global::<crate::theme::RushTheme>(|_, cx| cx.notify());
         Self {
             app_state,
             chat_view,
-            groups_view,
             settings_view: None,
             settings_sub: None,
-            _subscriptions: vec![state_sub, chat_sub, groups_sub, theme_sub],
+            _subscriptions: vec![state_sub, chat_sub, theme_sub],
         }
     }
 
@@ -145,7 +135,6 @@ impl Render for AppSidebarView {
         render(
             &self.app_state,
             &self.chat_view,
-            &self.groups_view,
             self.settings_view.as_ref(),
             window,
             cx,
@@ -157,7 +146,6 @@ impl Render for AppSidebarView {
 fn render(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
-    groups_view: &Entity<GroupsView>,
     settings_view: Option<&Entity<SettingsView>>,
     window: &mut Window,
     cx: &mut Context<AppSidebarView>,
@@ -172,7 +160,6 @@ fn render(
             .into_any_element();
     }
     let roster = chat_view.update(cx, |view, cx| roster::render(view, window, cx));
-    let groups = groups_view.update(cx, |view, cx| view.render_sidebar(cx));
     v_flex()
         .id("app-sidebar")
         .size_full()
@@ -183,12 +170,7 @@ fn render(
             app_state.read(cx).plugins.view_enabled("browser"),
         ))
         .child(navigation(app_state, cx))
-        .children(
-            super::needs_you::nav_row(app_state, cx)
-                .map(|row| div().w_full().flex_shrink_0().px_2().pt(px(2.0)).child(row)),
-        )
         .child(div().h(px(14.0)).flex_shrink_0())
-        .child(groups)
         .child(roster)
         .child(footer(app_state, cx))
         .into_any_element()
@@ -269,7 +251,7 @@ fn settings_header(window: &Window) -> AnyElement {
         .into_any_element()
 }
 
-/// All pages keep their outline icon when selected. Home also carries the chat dot.
+/// All pages keep their outline icon when selected.
 fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
@@ -278,19 +260,6 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .file_page
         .as_ref()
         .filter(|_| !state.plugins.view_enabled("space"));
-    let chat_dot = state.conversation_state.as_ref().and_then(|conv| {
-        if !conv.pending_input_requests.is_empty() {
-            Some(DotTone::Attention)
-        } else if conv
-            .active_run
-            .as_ref()
-            .is_some_and(ConversationRun::is_active)
-        {
-            Some(DotTone::Live)
-        } else {
-            None
-        }
-    });
     v_flex()
         .w_full()
         .flex_shrink_0()
@@ -304,21 +273,12 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                     let selected = state.active_section == item.section;
                     let section = item.section;
                     let app_state = app_state.clone();
-                    // On Home the open bot or group further down holds the selection fill, so the sidebar
-                    // marks one place at a time; Home itself keeps a strong label.
-                    let is_home = section == NavSection::Chat;
-                    let dot = is_home.then_some(chat_dot).flatten();
-                    crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
-                        .when(selected && is_home, |row| {
-                            row.text_color(rush.text)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                        })
+                    crate::theme::sidebar_row(item.id, selected, &rush)
                         .on_click(move |_, _, cx| {
                             app_state.update(cx, |s, cx| s.navigate(section, cx));
                         })
                         .child(sidebar_icon(Icon::new(item.icon), &rush))
                         .child(div().flex_1().min_w_0().truncate().child(section.label()))
-                        .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
                         .into_any_element()
                 }),
         )

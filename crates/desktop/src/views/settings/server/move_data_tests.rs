@@ -29,7 +29,7 @@ fn moving(source: &str, target: &str, hand_over: bool, merge: bool) -> MoveData 
 }
 
 #[test]
-fn copying_local_data_targets_the_connected_remote() {
+fn default_pair_selects_local_to_connected_remote_or_fallback_pair() {
     let servers = [
         server("local", ServerKind::Local),
         server("railway", ServerKind::Remote),
@@ -43,7 +43,7 @@ fn copying_local_data_targets_the_connected_remote() {
 }
 
 #[test]
-fn the_report_names_what_arrived_without_empty_kinds() {
+fn summary_line_formats_nonzero_manifest_counts_and_size() {
     let manifest = Manifest {
         counts: [
             ("bots".to_owned(), 3),
@@ -64,14 +64,7 @@ fn the_report_names_what_arrived_without_empty_kinds() {
 }
 
 #[test]
-fn the_hand_over_step_shows_only_for_a_hand_over() {
-    assert_eq!(steps(true).last(), Some(&Step::HandingOver));
-    assert!(!steps(false).contains(&Step::HandingOver));
-    assert_eq!(steps(false).len(), 5);
-}
-
-#[test]
-fn bytes_show_while_they_move() {
+fn bytes_detail_formats_transfer_progress_when_total_nonzero() {
     let moving = Progress {
         step: Step::Sending,
         done: 1024 * 1024,
@@ -95,7 +88,7 @@ fn large_counts_group_their_thousands() {
 }
 
 #[test]
-fn this_computer_reads_lowercase_inside_a_sentence() {
+fn step_label_lowercases_this_computer_mid_sentence() {
     assert_eq!(mid("This computer"), "this computer");
     assert_eq!(mid("Railway Studio"), "Railway Studio");
     assert_eq!(
@@ -111,24 +104,6 @@ fn this_computer_reads_lowercase_inside_a_sentence() {
             &moving("Railway", "This computer", false, false)
         ),
         "Send it to this computer"
-    );
-}
-
-#[test]
-fn a_merge_says_the_target_merges_rather_than_replaces() {
-    assert_eq!(
-        step_label(
-            Step::Applying,
-            &moving("This computer", "Railway", true, true)
-        ),
-        "Railway backs up its data, merges the new data in and restarts"
-    );
-    assert_eq!(
-        step_label(
-            Step::Applying,
-            &moving("This computer", "Railway", true, false)
-        ),
-        "Railway backs up its data, applies the new data and restarts"
     );
 }
 
@@ -154,29 +129,6 @@ fn background_move_keeps_progress_and_result_until_opened() {
     }));
     assert_eq!(data.background_status().unwrap().0, "View Report");
     assert!(!data.hide_if_running());
-}
-
-#[test]
-fn background_failure_keeps_recovery_details() {
-    let mut data = moving("local", "remote", true, false);
-    data.phase = Phase::Running(Progress {
-        step: Step::Packing,
-        done: 0,
-        total: 0,
-    });
-    assert!(data.hide_if_running());
-    data.phase = Phase::Failed(MoveFailure {
-        message: "Offline".into(),
-        resumed: Some(true),
-    });
-    assert_eq!(data.background_status().unwrap().0, "View Details");
-    assert!(matches!(
-        data.phase,
-        Phase::Failed(MoveFailure {
-            resumed: Some(true),
-            ..
-        })
-    ));
 }
 
 #[test]

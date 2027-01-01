@@ -1,10 +1,10 @@
 pub mod app_sidebar;
-pub mod needs_you;
 pub mod notch;
 pub mod quota;
 pub mod root;
 pub mod sidebar_state;
 pub mod status;
+pub mod tray;
 pub mod updates;
 
 use gpui::{
@@ -112,7 +112,7 @@ pub fn window_titlebar(
                     .gap_2()
                     .min_w_0()
                     .child(
-                        img(crate::assets::APP_ICON)
+                        img(crate::theme::assets::APP_ICON)
                             .size(ICON_LG)
                             .rounded(RADIUS_SM)
                             .flex_shrink_0(),

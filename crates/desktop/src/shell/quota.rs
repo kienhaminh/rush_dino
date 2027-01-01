@@ -18,10 +18,10 @@ use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-use crate::brand_logos::render_provider_logo;
 use crate::models::{AgentSummary, QuotaWindow, SubscriptionMetrics};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
+use crate::theme::logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
     floating_surface,
@@ -280,14 +280,8 @@ fn render_subscription_ring(
     rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    let using_credits = sub.is_using_credits();
     let look = ring_look(sub, &rush);
-
-    let rest_bg = if using_credits {
-        rush.attention_surface.opacity(0.8)
-    } else {
-        gpui::transparent_black()
-    };
+    let rest_bg = gpui::transparent_black();
 
     let state = app_state.clone();
     let btn_id = SharedString::from(format!("footer-quota-{}", sub.profile_id));
@@ -326,7 +320,7 @@ fn render_subscription_ring(
                 state.update(cx, |s, cx| {
                     s.navigate_settings(SettingsSectionKind::Providers, cx);
                 });
-                crate::menu_bar::show_app(cx);
+                crate::shell::tray::show_app(cx);
             })
             .child(
                 div()

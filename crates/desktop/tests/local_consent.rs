@@ -4,9 +4,9 @@
 mod native {
     use gpui::{AppContext as _, VisualTestAppContext};
     use rushdino_desktop::{
-        assets::RushAssets,
         client::{BackendProcess, ServerKind},
         state::{AppState, ServerStatus},
+        theme::assets::RushAssets,
     };
     use std::{
         io::{Read, Write},

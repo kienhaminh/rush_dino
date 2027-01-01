@@ -8,7 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{McpOAuthClient, McpOAuthGrant, ProfileSecrets};
-use crate::{error::Result, init, AppError};
+use crate::{AppError, error::Result, init};
 
 static CREDENTIALS_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -138,12 +138,11 @@ impl CredentialsConfig {
     /// key, or `OPENAI_API_KEY` only when `OPENAI_BASE_URL` names the default official endpoint.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
-            if field.as_deref().unwrap_or_default().is_empty() {
-                if let Ok(val) = std::env::var(var) {
-                    if !val.is_empty() {
-                        *field = Some(val);
-                    }
-                }
+            if field.as_deref().unwrap_or_default().is_empty()
+                && let Ok(val) = std::env::var(var)
+                && !val.is_empty()
+            {
+                *field = Some(val);
             }
         };
         env_fallback(&mut self.tinyfish_api_key, "TINYFISH_API_KEY");
@@ -156,10 +155,10 @@ impl CredentialsConfig {
                 std::env::var("OPENAI_BASE_URL").ok(),
             );
         }
-        if let Ok(secret) = std::env::var(API_SECRET_ENV) {
-            if !secret.is_empty() {
-                self.api_secret = Some(secret);
-            }
+        if let Ok(secret) = std::env::var(API_SECRET_ENV)
+            && !secret.is_empty()
+        {
+            self.api_secret = Some(secret);
         }
         self
     }
@@ -298,27 +297,26 @@ impl CredentialsConfig {
 
         if let serde_json::Value::Object(ref mut map) = value {
             for field in &top_level_secret_fields {
-                if let Some(entry) = map.get_mut(*field) {
-                    if !entry.is_null() {
-                        *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
-                    }
+                if let Some(entry) = map.get_mut(*field)
+                    && !entry.is_null()
+                {
+                    *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
                 }
             }
-            if let Some(serde_json::Value::Object(ref mut profiles_map)) = map.get_mut("profiles") {
+            if let Some(serde_json::Value::Object(profiles_map)) = map.get_mut("profiles") {
                 for profile_entry in profiles_map.values_mut() {
-                    if let serde_json::Value::Object(ref mut profile) = profile_entry {
+                    if let serde_json::Value::Object(profile) = profile_entry {
                         for field in &profile_secret_fields {
-                            if let Some(entry) = profile.get_mut(*field) {
-                                if !entry.is_null() {
-                                    *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
-                                }
+                            if let Some(entry) = profile.get_mut(*field)
+                                && !entry.is_null()
+                            {
+                                *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
                             }
                         }
                     }
                 }
             }
-            if let Some(serde_json::Value::Object(ref mut tokens_map)) =
-                map.get_mut("telegram_bot_tokens")
+            if let Some(serde_json::Value::Object(tokens_map)) = map.get_mut("telegram_bot_tokens")
             {
                 for entry in tokens_map.values_mut() {
                     if !entry.is_null() {
@@ -341,10 +339,10 @@ impl CredentialsConfig {
                         continue;
                     };
                     for field in fields {
-                        if let Some(value) = entry.get_mut(*field) {
-                            if !value.is_null() {
-                                *value = serde_json::Value::String(REDACTED_SECRET.to_owned());
-                            }
+                        if let Some(value) = entry.get_mut(*field)
+                            && !value.is_null()
+                        {
+                            *value = serde_json::Value::String(REDACTED_SECRET.to_owned());
                         }
                     }
                 }
@@ -353,7 +351,3 @@ impl CredentialsConfig {
         value
     }
 }
-
-#[cfg(test)]
-#[path = "credentials_tests.rs"]
-mod tests;

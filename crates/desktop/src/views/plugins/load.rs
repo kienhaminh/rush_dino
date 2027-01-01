@@ -45,7 +45,7 @@ impl AppState {
                                 );
                             });
                         }
-                        cx.set_menus(crate::app_menu::app_menus(&s.plugins));
+                        cx.set_menus(crate::platform::menu::app_menus(&s.plugins));
                         if !s.plugins.section_enabled(s.active_section) && !s.file_host_active() {
                             s.navigate(crate::state::NavSection::Chat, cx);
                         }

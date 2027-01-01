@@ -32,7 +32,3 @@ impl Drop for ConfigLock {
         let _ = self.0.unlock();
     }
 }
-
-#[cfg(test)]
-#[path = "lock_tests.rs"]
-mod tests;

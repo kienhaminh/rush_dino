@@ -518,7 +518,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_moment_reads_like_a_players_clock() {
+    fn moment_formats_seconds_as_player_timestamp_and_clamps_negative() {
         assert_eq!(moment(7.9), "0:07");
         assert_eq!(moment(750.0), "12:30");
         assert_eq!(moment(3_723.0), "1:02:03");
@@ -528,7 +528,7 @@ mod tests {
     // Failure cases: every poll decodes the file again, a new version never shows, or a file
     // that is briefly gone (replaced by a bot) blanks the page.
     #[test]
-    fn a_file_is_read_again_only_when_it_changed() {
+    fn read_newer_skips_unchanged_reloads_on_change_and_ignores_transient_removal() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.png");
         let svg = || SvgRenderer::new(Arc::new(()));

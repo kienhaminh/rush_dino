@@ -705,7 +705,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn reject_before_processing_the_screenshot() -> Result<()> {
+    async fn review_only_rejects_withdrawn_consent_and_untrusted_targets() -> Result<()> {
         for request in [
             "Share this window with ChatGPT. Permission is WITHDRAWN.",
             "ChatGPT, I revoke my consent.",

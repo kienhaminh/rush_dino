@@ -73,7 +73,7 @@ impl FilePage {
                     .when(!line.chords.is_empty(), |d| {
                         d.child(
                             div()
-                                .font_family(crate::fonts::MONO_FONT_FAMILY)
+                                .font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                                 .type_size(TYPE_MICRO)
                                 .text_color(rush.accent_text)
                                 .child(line.chords.join("   ")),

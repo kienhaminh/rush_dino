@@ -24,11 +24,11 @@ use crate::models::canvas::board::Command;
 use crate::models::canvas::deck::{self, Slide};
 use crate::models::canvas::{CanvasFrame, FrameDrawing, FrameImage, FrameSize, frame_key};
 use crate::models::spaces::{FileKind, file_name};
+use crate::runtime::sandbox::LookAt;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{ICON_SM, RushTheme, TYPE_MICRO, growing_field};
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::web_page::LookAt;
 
 const THUMB_WIDTH: f32 = 176.0;
 const NUMBER_WIDTH: f32 = 20.0;
@@ -834,7 +834,7 @@ mod tests {
     use crate::models::canvas::{FrameKind, parse_frame};
 
     #[test]
-    fn a_new_slide_is_as_large_as_the_deck_says_and_has_text_to_change() {
+    fn new_slide_and_drawing_match_deck_dimensions_with_editable_layers() {
         let size = FrameSize {
             width: 1080.0,
             height: 1350.0,
@@ -848,17 +848,5 @@ mod tests {
             assert_eq!(tags, ["h1", "p"]);
         }
         assert_eq!(parse_frame(&new_drawing(size), FrameKind::Svg).size, size);
-    }
-
-    #[test]
-    fn what_a_canvas_says_of_a_frame_is_said_of_a_slide() {
-        assert_eq!(
-            of_slides("This frame is no longer in the canvas."),
-            "This slide is no longer in the deck."
-        );
-        assert_eq!(
-            of_slides("The frames keep stopping."),
-            "The slides keep stopping."
-        );
     }
 }

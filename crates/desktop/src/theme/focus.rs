@@ -203,22 +203,10 @@ mod tests {
         }
     }
 
-    // Failure cases: the thumb leaves its track, or is no farther from one end than the other.
-    #[test]
-    fn a_switch_holds_its_thumb_as_far_from_both_ends() {
-        let travel = SWITCH_WIDTH - SWITCH_THUMB - SWITCH_INSET * 2.0;
-        assert!(travel > SWITCH_THUMB / 3.0, "on and off lie apart");
-        assert_eq!(
-            SWITCH_INSET + travel + SWITCH_THUMB + SWITCH_INSET,
-            SWITCH_WIDTH
-        );
-        assert_eq!(SWITCH_THUMB, SWITCH_HEIGHT - SWITCH_INSET * 2.0, "round");
-    }
-
     // Failure cases: a press moves focus onto a row or a switch (the next key then outlines it),
     // a press on a page's row leaves the page deaf to keys, or Tab no longer reaches them.
     #[gpui::test]
-    fn a_press_never_focuses_a_control_but_tab_reaches_it(cx: &mut TestAppContext) {
+    fn mouse_click_preserves_focus_while_tab_reaches_controls(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);

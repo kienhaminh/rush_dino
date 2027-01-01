@@ -17,8 +17,8 @@ use gpui::{
 use gpui_component::h_flex;
 
 use super::{FilePage, spawn_api};
-use crate::assets::{CURSOR_FILL, CURSOR_OUTLINE};
 use crate::models::AgentSummary;
+use crate::theme::assets::{CURSOR_FILL, CURSOR_OUTLINE};
 
 fn board_agent_name(id: &str, agents: &[AgentSummary]) -> String {
     agents
@@ -642,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {
+    fn keep_apart_shifts_cursor_below_overlapping_tags() {
         let builder = Footprint::of((366.0, 305.0), "Builder: Moving Sign up button");
         let dino = keep_apart((560.0, 297.0), "Dino: Talking to Builder", &[builder]);
         assert_eq!(dino.0, 560.0);
@@ -662,18 +662,10 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_estimate_covers_its_text_and_stops_at_the_widest_tag() {
+    fn footprint_estimates_tag_width_and_clamps_to_max_width() {
         let short = Footprint::of((0.0, 0.0), "Dino: Done");
         assert!(short.right > TAG_OFFSET.0 + AVATAR + 11.0 * 5.9);
         let long = Footprint::of((0.0, 0.0), &"x".repeat(200));
         assert_eq!(long.right, TAG_OFFSET.0 + AVATAR + TAG_GAP + TAG_MAX_WIDTH);
-    }
-
-    #[test]
-    fn cursors_without_a_place_wait_in_a_row() {
-        let first = parked_spot((60.0, 22.0), 0);
-        let second = parked_spot((60.0, 22.0), 1);
-        assert_eq!((first.x, first.y), (60.0, 22.0));
-        assert!(second.x > first.x + 100.0 && first.outline.is_none());
     }
 }

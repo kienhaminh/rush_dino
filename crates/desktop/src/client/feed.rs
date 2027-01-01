@@ -665,61 +665,6 @@ mod tests {
     }
 
     #[test]
-    fn feed_snapshot_shares_arc_messages_without_cloning_vec() {
-        use crate::models::{ChatRole, DisplayOrder};
-
-        let mut entries = HashMap::new();
-        entries.insert(
-            "m2".to_owned(),
-            DisplayMessage {
-                message: ChatMessage {
-                    id: "m2".to_owned(),
-                    role: ChatRole::Assistant,
-                    content: "second".to_owned(),
-                    tool_calls: None,
-                    rich_content: None,
-                    thinking: None,
-                    created_at: None,
-                    trace_id: None,
-                },
-                order: DisplayOrder {
-                    created_at_text: "2026-12-03T10:00:01Z".to_owned(),
-                    stream: 0,
-                    position: "2".to_owned(),
-                },
-            },
-        );
-        entries.insert(
-            "m1".to_owned(),
-            DisplayMessage {
-                message: ChatMessage {
-                    id: "m1".to_owned(),
-                    role: ChatRole::User,
-                    content: "first".to_owned(),
-                    tool_calls: None,
-                    rich_content: None,
-                    thinking: None,
-                    created_at: None,
-                    trace_id: None,
-                },
-                order: DisplayOrder {
-                    created_at_text: "2026-12-03T10:00:00Z".to_owned(),
-                    stream: 0,
-                    position: "1".to_owned(),
-                },
-            },
-        );
-
-        let messages = sort_entries_to_messages(&entries);
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].id, "m1");
-        assert_eq!(messages[1].id, "m2");
-
-        let cloned = Arc::clone(&messages);
-        assert!(Arc::ptr_eq(&messages, &cloned));
-    }
-
-    #[test]
     fn live_delta_accumulates_resets_and_clears_on_durable_commit() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

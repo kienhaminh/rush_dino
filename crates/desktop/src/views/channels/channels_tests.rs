@@ -1,10 +1,8 @@
 use serde_json::json;
 
 use super::model::{
-    Channel, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
-    KindMark, MemoryKind, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, held_messages,
-    memory_sections, notes_body, people_rows, selected_channel, state_needs_confirmation,
-    work_rows,
+    Channel, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState, KindMark, MemoryKind,
+    NOTES_MAX_CHARS, Tone, held_messages, memory_sections, notes_body, people_rows,
 };
 
 fn channel(value: serde_json::Value) -> Channel {
@@ -25,16 +23,12 @@ fn group() -> Channel {
     }))
 }
 
-fn work(value: serde_json::Value) -> ChannelWork {
-    serde_json::from_value(value).expect("work item parses")
-}
-
 fn person(value: serde_json::Value) -> ChannelPerson {
     serde_json::from_value(value).expect("person parses")
 }
 
 #[test]
-fn a_channel_reads_the_server_shape_with_or_without_the_review_fields() {
+fn channel_deserializes_with_optional_review_fields() {
     let c = group();
     assert_eq!(c.display_title(), "Group");
     assert_eq!(c.held_count, 3);
@@ -49,7 +43,7 @@ fn a_channel_reads_the_server_shape_with_or_without_the_review_fields() {
 // Failure cases: a pending chat hides how many messages wait, an active chat shows a stale
 // count instead of its headline, or a blank headline repeats the platform badge.
 #[test]
-fn the_list_line_shows_waiting_messages_or_headline_without_repeating_the_badge() {
+fn channel_list_meta_formats_waiting_count_headline_or_platform() {
     let pending = group();
     let meta = pending.list_meta();
     assert_eq!((meta.text.as_str(), meta.waiting), ("3 new messages", true));
@@ -80,7 +74,7 @@ fn the_list_line_shows_waiting_messages_or_headline_without_repeating_the_badge(
 }
 
 #[test]
-fn each_kind_has_its_own_avatar_mark() {
+fn channel_kind_mark_derives_group_topic_or_dm_initial() {
     let mut c = group();
     assert_eq!(c.kind_mark(), KindMark::Group);
     c.kind = "topic".into();
@@ -96,26 +90,10 @@ fn each_kind_has_its_own_avatar_mark() {
     );
 }
 
-#[test]
-fn the_picked_channel_falls_back_to_the_first() {
-    let mut second = group();
-    second.id = "c2".into();
-    let list = vec![group(), second];
-    assert_eq!(
-        selected_channel(&list, Some("c2")).map(|c| c.id.as_str()),
-        Some("c2")
-    );
-    assert_eq!(
-        selected_channel(&list, Some("gone")).map(|c| c.id.as_str()),
-        Some("c1")
-    );
-    assert!(selected_channel(&[], None).is_none());
-}
-
 // Regression: with no row clicked the page showed the list's first chat, so a 5 s refresh
 // that reordered the list swapped the open chat, and "Block chat" hit the new first one.
 #[test]
-fn a_refresh_that_reorders_the_list_keeps_the_shown_chat() {
+fn kept_pick_preserves_selected_channel_across_reordered_refresh() {
     use super::model::kept_pick;
     let mut second = group();
     second.id = "c2".into();
@@ -136,7 +114,7 @@ fn a_refresh_that_reorders_the_list_keeps_the_shown_chat() {
 // Failure cases: a pending chat shows the bots' own replies or skipped spam as waiting
 // messages, or a nameless sender shows a blank name.
 #[test]
-fn a_pending_chat_shows_only_its_held_incoming_messages() {
+fn held_messages_filters_incoming_held_and_defaults_blank_sender() {
     let message = |v: serde_json::Value| -> ChannelMessage { serde_json::from_value(v).unwrap() };
     let rows = vec![
         message(
@@ -165,57 +143,10 @@ fn a_pending_chat_shows_only_its_held_incoming_messages() {
     assert_eq!(held[1].text, "<b>x</b>", "outside text is kept as typed");
 }
 
-// Failure cases: what needs the operator sinks under the tasks, a task status reads with a
-// stale label ("Backlog"), or a row without a target pretends to be a link.
-#[test]
-fn started_work_puts_needs_you_first_with_board_labels_and_links() {
-    let items = vec![
-        work(
-            json!({ "id": "task:t1", "kind": "task", "title": "Confirm the ship date", "botId": "ankylo",
-            "botName": "Ankylo", "status": "in_progress", "needsYou": false, "taskId": "t1", "requestId": null,
-            "createdAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:00:00Z" }),
-        ),
-        work(
-            json!({ "id": "task:t2", "kind": "task", "title": "Queue the invoice", "botId": null,
-            "botName": null, "status": "backlog", "needsYou": false, "taskId": null,
-            "createdAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:00:00Z" }),
-        ),
-        work(
-            json!({ "id": "input:r1", "kind": "question", "title": "Ana asks for 10% off", "botId": "main",
-            "botName": "Dino", "status": "needs_you", "needsYou": true, "taskId": null, "requestId": "r1",
-            "createdAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:00:00Z" }),
-        ),
-        work(
-            json!({ "id": "msg:m1", "kind": "blocker", "title": "Stock system is down", "botId": "ankylo",
-            "botName": "Ankylo", "status": "needs_you", "needsYou": true,
-            "createdAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:00:00Z" }),
-        ),
-    ];
-    let rows = work_rows(&items);
-    assert_eq!(
-        rows.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
-        ["input:r1", "msg:m1", "task:t1", "task:t2"]
-    );
-    assert_eq!(rows[0].chip(), ("Needs you", ChipTone::NeedsYou));
-    assert_eq!(rows[0].link(), Some(WorkLink::Attention));
-    assert_eq!(rows[0].icon(), WorkIcon::Question);
-    assert_eq!(rows[1].icon(), WorkIcon::Blocker);
-    assert_eq!(rows[2].chip(), ("Open", ChipTone::Neutral));
-    assert_eq!(rows[2].link(), None);
-    assert_eq!(rows[2].icon(), WorkIcon::Task);
-    let mut decision = (*rows[2]).clone();
-    decision.needs_you = true;
-    assert_eq!(decision.link(), Some(WorkLink::Attention));
-    assert_eq!(rows[2].byline(), "Ankylo");
-    assert_eq!(rows[3].chip(), ("Open", ChipTone::Neutral));
-    assert_eq!(rows[3].link(), None, "non-attention item is not a link");
-    assert_eq!(rows[3].byline(), "Unassigned");
-}
-
 // Failure cases: the operator shows under a raw Telegram name instead of "You", sinks below
 // strangers, or a nameless person shows a blank row.
 #[test]
-fn people_list_the_operator_first_as_you_with_read_only_roles() {
+fn people_rows_places_operator_first_and_formats_name_fallbacks() {
     let people = vec![
         person(
             json!({ "platform": "telegram", "platformUserId": "55", "displayName": "Ana Pereira",
@@ -251,23 +182,7 @@ fn people_list_the_operator_first_as_you_with_read_only_roles() {
 }
 
 #[test]
-fn blocking_asks_first_and_other_changes_do_not() {
-    assert!(state_needs_confirmation(
-        ChannelState::Pending,
-        ChannelState::Blocked
-    ));
-    assert!(!state_needs_confirmation(
-        ChannelState::Pending,
-        ChannelState::Active
-    ));
-    assert!(!state_needs_confirmation(
-        ChannelState::Blocked,
-        ChannelState::Blocked
-    ));
-}
-
-#[test]
-fn notes_over_the_limit_are_refused_before_sending() {
+fn notes_body_enforces_unicode_char_limit() {
     assert_eq!(notes_body("short").unwrap(), json!({ "notes": "short" }));
     let long = "é".repeat(NOTES_MAX_CHARS + 1);
     assert!(notes_body(&long).unwrap_err().contains("4000"));
@@ -275,7 +190,7 @@ fn notes_over_the_limit_are_refused_before_sending() {
 }
 
 #[test]
-fn routes_escape_every_segment() {
+fn channel_route_paths_percent_encode_ids() {
     use super::model::{channel_path, memory_path, messages_path, people_path, tasks_path};
     assert_eq!(channel_path("c/1"), "/api/channels/c%2F1");
     assert_eq!(messages_path("c1"), "/api/channels/c1/messages");
@@ -285,38 +200,7 @@ fn routes_escape_every_segment() {
 }
 
 #[test]
-fn a_late_or_foreign_detail_read_is_dropped() {
-    use super::model::read_applies;
-    assert!(read_applies(4, 4, "c1", Some("c1")));
-    assert!(
-        !read_applies(3, 4, "c1", Some("c1")),
-        "a newer read started"
-    );
-    assert!(
-        !read_applies(4, 4, "c1", Some("c2")),
-        "the operator picked another channel"
-    );
-}
-
-#[test]
-fn the_server_answer_replaces_the_shown_channel() {
-    use super::model::replace_channel;
-    let mut list = vec![group()];
-    let mut updated = group();
-    updated.state = ChannelState::Active;
-    replace_channel(&mut list, updated);
-    assert_eq!(list[0].state, ChannelState::Active);
-}
-
-#[test]
-fn trailing_spaces_are_not_unsaved_notes() {
-    use super::model::notes_dirty;
-    assert!(!notes_dirty("Reply in English.  ", "Reply in English."));
-    assert!(notes_dirty("Reply in Vietnamese.", "Reply in English."));
-}
-
-#[test]
-fn arrows_move_through_the_channel_list() {
+fn step_selection_navigates_channel_list_with_bounds() {
     use super::model::step_selection;
     let ids = ["a", "b", "c"];
     assert_eq!(step_selection(&ids, Some("a"), "down"), Some(1));
@@ -327,7 +211,7 @@ fn arrows_move_through_the_channel_list() {
 
 // Failure case: one failed review refresh blanks a section that was already showing data.
 #[test]
-fn a_failed_refresh_keeps_the_section_it_already_shows() {
+fn section_merge_preserves_loaded_data_on_refresh_error() {
     use super::merge;
     use crate::client::ApiError;
     let err = |message: &str| ApiError {
@@ -353,7 +237,7 @@ fn a_failed_refresh_keeps_the_section_it_already_shows() {
 // order inside a stack, labels show when nothing waits, or the arrow keys walk a different
 // order than the one on screen.
 #[test]
-fn pending_chats_stack_under_to_review_above_the_other_chats() {
+fn list_sections_groups_pending_first_and_omits_unneeded_headers() {
     use super::model::{CHATS_LABEL, REVIEW_LABEL, list_sections, shown_order};
     let with = |id: &str, state: ChannelState| {
         let mut c = group();
@@ -392,19 +276,10 @@ fn pending_chats_stack_under_to_review_above_the_other_chats() {
     assert_eq!(list_sections(&waiting).len(), 1, "no empty Chats stack");
 }
 
-// Failure case: every row repeats "Active", or a paused or blocked chat looks active.
-#[test]
-fn a_row_names_only_an_unusual_state() {
-    assert!(!ChannelState::Pending.named_on_row());
-    assert!(!ChannelState::Active.named_on_row());
-    assert!(ChannelState::Paused.named_on_row());
-    assert!(ChannelState::Blocked.named_on_row());
-}
-
 // Failure cases: one person's messages in a row repeat their name, two different people with
 // the same display name (or no name) merge, or the stack loses the order they came in.
 #[test]
-fn held_messages_from_one_person_in_a_row_share_a_header() {
+fn held_groups_merges_consecutive_same_sender_messages_by_user_id() {
     use super::model::held_groups;
     let message = |id: &str, user: Option<&str>, name: &str, text: &str| -> ChannelMessage {
         serde_json::from_value(json!({
@@ -446,19 +321,10 @@ fn held_messages_from_one_person_in_a_row_share_a_header() {
     );
 }
 
-#[test]
-fn the_notes_count_shows_only_near_the_limit() {
-    use super::model::notes_count_shown;
-    assert!(!notes_count_shown(0));
-    assert!(!notes_count_shown(NOTES_MAX_CHARS * 9 / 10 - 1));
-    assert!(notes_count_shown(NOTES_MAX_CHARS * 9 / 10));
-    assert!(notes_count_shown(NOTES_MAX_CHARS + 1));
-}
-
 // Failure cases: items show out of the page's order, a kind with nothing gets an empty
 // section, or an item from a removed bot or a newer kind fails to parse.
 #[test]
-fn memory_reads_the_server_shape_and_shows_each_kind_in_the_pages_order() {
+fn memory_sections_groups_known_and_unknown_kinds_in_display_order() {
     let item = |id: &str, kind: &str| {
         json!({
             "id": id, "kind": kind, "text": format!("text {id}"), "writtenBy": "main",

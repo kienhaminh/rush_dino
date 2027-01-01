@@ -434,10 +434,10 @@ impl FilePage {
         let scale = canvas.zoom() * self.board.raster_density.max(1.0);
         let drawn = match kind {
             FrameKind::Html => {
-                crate::frame_render::render_html_at_scale(&content, size.width, size.height, scale)
+                crate::render::frame::render_html_at_scale(&content, size.width, size.height, scale)
             }
             FrameKind::Svg => {
-                crate::frame_render::render_svg_at_scale(&content, size.width, size.height, scale)
+                crate::render::frame::render_svg_at_scale(&content, size.width, size.height, scale)
             }
         };
         let path_epoch = self.path_epoch;

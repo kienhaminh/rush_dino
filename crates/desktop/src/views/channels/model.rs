@@ -410,24 +410,8 @@ pub struct ChannelWork {
     pub title: String,
     #[serde(default)]
     pub bot_name: Option<String>,
-    /// Status string, e.g. `needs_you`.
     #[serde(default)]
     pub status: String,
-    #[serde(default)]
-    pub needs_you: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChipTone {
-    NeedsYou,
-    Neutral,
-}
-
-/// Where a row opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkLink {
-    /// Where the Attention List sends what waits on the operator.
-    Attention,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -439,19 +423,6 @@ pub enum WorkIcon {
 }
 
 impl ChannelWork {
-    /// The status chip: "Needs you", or a plain status label.
-    pub fn chip(&self) -> (&'static str, ChipTone) {
-        if self.needs_you {
-            ("Needs you", ChipTone::NeedsYou)
-        } else {
-            ("Open", ChipTone::Neutral)
-        }
-    }
-
-    pub fn link(&self) -> Option<WorkLink> {
-        self.needs_you.then_some(WorkLink::Attention)
-    }
-
     pub fn icon(&self) -> WorkIcon {
         match self.kind.as_str() {
             "question" => WorkIcon::Question,
@@ -461,25 +432,19 @@ impl ChannelWork {
         }
     }
 
-    /// The assignee, or the bot asking.
+    /// The assignee, or `"Unassigned"`.
     pub fn byline(&self) -> &str {
         self.bot_name
             .as_deref()
             .map(str::trim)
             .filter(|n| !n.is_empty())
-            .unwrap_or(if self.needs_you {
-                "A bot"
-            } else {
-                "Unassigned"
-            })
+            .unwrap_or("Unassigned")
     }
 }
 
-/// What needs the operator first, then the tasks, each in the server's order.
+/// Items in the server's order.
 pub fn work_rows(items: &[ChannelWork]) -> Vec<&ChannelWork> {
-    let mut rows: Vec<&ChannelWork> = items.iter().collect();
-    rows.sort_by_key(|w| !w.needs_you);
-    rows
+    items.iter().collect()
 }
 
 // ---- People

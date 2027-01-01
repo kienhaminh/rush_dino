@@ -1,7 +1,7 @@
 use super::ApiError;
 
 #[test]
-fn server_sentence_replaces_the_bare_status() {
+fn parse_error_message_extracts_sentence_and_strips_category_prefix() {
     let body = br#"{"error":"validation error: Telegram rejected the token"}"#;
     assert_eq!(
         ApiError::parse_error_message(body).as_deref(),
@@ -15,7 +15,7 @@ fn server_sentence_replaces_the_bare_status() {
 }
 
 #[test]
-fn the_code_in_front_of_the_sentence_is_left_out() {
+fn parse_error_message_strips_leading_error_code_prefix() {
     let body = br#"{"error":"connect_code_invalid: This connect code is wrong, used or expired.","code":"connect_code_invalid","retryable":false}"#;
     assert_eq!(
         ApiError::parse_error_message(body).as_deref(),
@@ -35,7 +35,7 @@ fn the_code_in_front_of_the_sentence_is_left_out() {
 }
 
 #[test]
-fn bare_codes_and_odd_bodies_keep_the_status_fallback() {
+fn parse_error_message_returns_none_for_bare_codes_and_invalid_bodies() {
     assert_eq!(
         ApiError::parse_error_message(br#"{"error":"conversation_resync_required"}"#),
         None
@@ -49,7 +49,7 @@ fn bare_codes_and_odd_bodies_keep_the_status_fallback() {
 }
 
 #[test]
-fn a_message_field_is_used_and_long_sentences_are_cut() {
+fn parse_error_message_reads_message_field_and_truncates_long_text() {
     assert_eq!(
         ApiError::parse_error_message(br#"{"message":"Server is busy"}"#).as_deref(),
         Some("Server is busy")

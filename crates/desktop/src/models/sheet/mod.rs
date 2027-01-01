@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn what_stands_between_cells_is_told_by_the_rows() {
+    fn separator_of_detects_delimiter_from_consistent_row_widths() {
         for (text, separator) in [
             ("a,b,c\n1,2,3", ','),
             ("a;b\n1,5;2,5\n3,5;4,5", ';'),
@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn what_changed_is_told_by_its_corners() {
+    fn sheet_changed_returns_bounding_area_of_modified_cells() {
         let old = Sheet::read("a,b,c\n1,2,3\n4,5,6");
         let changed = |text| old.changed(&Sheet::read(text)).map(|area| area.name());
         assert_eq!(changed("a,b,c\n1,2,3\n4,5,6\n"), None);

@@ -5,11 +5,14 @@
 
 use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
-use rushdino_desktop::assets::RushAssets;
+use rushdino_desktop::theme::assets::RushAssets;
 
 use rushdino_desktop::{
-    app_menu, dev_state, fonts, macos_app, menu_bar, shell::RootShell, state::AppState, theme,
-    views,
+    platform::{fonts, macos, menu, vibrancy},
+    runtime::browser,
+    shell::{RootShell, tray},
+    state::{AppState, dev as dev_state},
+    theme, views,
 };
 
 struct StderrLogger;
@@ -50,12 +53,13 @@ fn init_logger() {
 
 fn main() {
     init_logger();
-    if let Err(err) = rushdino_desktop::browser::init_runtime() {
+    rushdino_desktop::client::tls::init_crypto();
+    if let Err(err) = browser::init_runtime() {
         log::warn!("Built-in Chromium runtime unavailable: {err}");
     }
     let app = gpui_platform::application().with_assets(RushAssets);
     // A click on the Dock icon brings a closed window back.
-    app.on_reopen(menu_bar::show_app);
+    app.on_reopen(tray::show_app);
     app.run(move |cx| {
         if let Err(err) = fonts::register_fonts(cx) {
             eprintln!("warning: failed to register RushDino fonts: {err}");
@@ -64,9 +68,9 @@ fn main() {
         markdown_editor::init(cx);
         theme::init_theme(cx);
         theme::menu::use_system_menus(cx);
-        macos_app::apply_app_icon();
-        macos_app::stay_responsive();
-        app_menu::init(cx);
+        macos::apply_app_icon();
+        macos::stay_responsive();
+        menu::init(cx);
 
         let saved_dev = dev_state::load();
         if let Some(ref dev) = saved_dev {
@@ -77,9 +81,9 @@ fn main() {
         views::links::init(app_state.downgrade(), cx);
         let quit_state = app_state.downgrade();
         cx.on_app_quit(move |cx| {
-            rushdino_desktop::client::staging::finish_before_quit();
+            rushdino_desktop::client::cache::staging::finish_before_quit();
             let _ = quit_state.update(cx, |state, _| state.shutdown());
-            rushdino_desktop::browser::shutdown();
+            browser::shutdown();
             async {}
         })
         .detach();
@@ -91,9 +95,9 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(960.0), px(600.0))),
-            app_id: Some(macos_app::APP_BUNDLE_ID.to_owned()),
+            app_id: Some(macos::APP_BUNDLE_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(macos_app::APP_NAME.into()),
+                title: Some(macos::APP_NAME.into()),
                 traffic_light_position: Some(rushdino_desktop::shell::TRAFFIC_LIGHTS_ORIGIN),
                 ..TitleBar::title_bar_options()
             }),
@@ -103,7 +107,7 @@ fn main() {
         let bar_state = app_state.clone();
         let window = cx
             .open_window(options, move |window, cx| {
-                rushdino_desktop::vibrancy::enable(window, cx);
+                vibrancy::enable(window, cx);
                 let shell = cx.new(|cx| RootShell::new(app_state.clone(), window, cx));
                 // `Root` paints the theme background; the shell paints every pixel itself.
                 cx.new(|cx| {
@@ -114,6 +118,6 @@ fn main() {
                 })
             })
             .expect("failed to open RushDino desktop window");
-        menu_bar::init(bar_state, window.into(), cx);
+        tray::init(bar_state, window.into(), cx);
     });
 }

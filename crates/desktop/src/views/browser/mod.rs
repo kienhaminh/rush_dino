@@ -20,8 +20,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::browser::pins::{BrowserPin, PinStatus, PinStore, PinTarget};
-use crate::browser::{
+use crate::runtime::browser::pins::{BrowserPin, PinStatus, PinStore, PinTarget};
+use crate::runtime::browser::{
     BrowserEvent, PickedPoint, annotate_screenshot, canonical_page_key, normalize_url,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
@@ -36,8 +36,6 @@ use crate::theme::{
 
 mod dispatch;
 mod popover;
-
-use dispatch::GroupSummary;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_TAB_ERRORS: usize = 20;
@@ -82,7 +80,7 @@ struct TabEntry {
     errors: Vec<String>,
     selection: String,
     #[cfg(target_os = "macos")]
-    tab: Option<crate::browser::BrowserTab>,
+    tab: Option<crate::runtime::browser::BrowserTab>,
     #[cfg(target_os = "macos")]
     view: Option<NativeView>,
     starting: bool,
@@ -153,7 +151,6 @@ pub struct BrowserPane {
     comment_mode: bool,
     pins: PinStore,
     open_pin: Option<OpenPinState>,
-    groups: Vec<GroupSummary>,
     last_target: Option<PinTarget>,
     reloaded_pins: HashSet<String>,
     attach_fresh_shot: bool,
@@ -242,7 +239,7 @@ impl BrowserPane {
             }
         });
 
-        let mut pane = Self {
+        Self {
             app_state,
             tabs: vec![TabEntry::empty(false)],
             active_tab: 0,
@@ -253,7 +250,6 @@ impl BrowserPane {
             comment_mode: false,
             pins,
             open_pin: None,
-            groups: Vec::new(),
             last_target: None,
             reloaded_pins: HashSet::new(),
             attach_fresh_shot: false,
@@ -263,9 +259,7 @@ impl BrowserPane {
             viewport_bounds: (960.0, 640.0),
             _poll_task: poll_task,
             _subscriptions: vec![url_sub, draft_sub, reply_sub],
-        };
-        pane.refresh_groups(cx);
-        pane
+        }
     }
 
     /// Opens `url` in the active tab (if empty) or a new tab.
@@ -415,7 +409,7 @@ impl BrowserPane {
 
     fn delete_pin(&mut self, pin_id: &str, cx: &mut Context<Self>) {
         if let Some(removed) = self.pins.remove(pin_id) {
-            crate::browser::pins::remove_screenshot(removed.screenshot_path.as_deref());
+            crate::runtime::browser::pins::remove_screenshot(removed.screenshot_path.as_deref());
         }
         if self.open_pin.as_ref().is_some_and(|o| o.pin_id == pin_id) {
             self.open_pin = None;
@@ -639,14 +633,14 @@ impl BrowserPane {
             let private = entry.private;
             let url = entry.url.clone();
             let api_url = self.app_state.read(cx).active_server_api_url();
-            let blocked_port = crate::browser::loopback_api_port(api_url.as_deref());
+            let blocked_port = crate::runtime::browser::loopback_api_port(api_url.as_deref());
             let dark = cx.rush_theme().is_dark;
             let size = (
                 f64::from(self.viewport_bounds.0.max(320.0)),
                 f64::from(self.viewport_bounds.1.max(240.0)),
             );
             let (tell, mut told) = mpsc::unbounded();
-            let (tab, view) = match crate::browser::BrowserTab::new_attached(
+            let (tab, view) = match crate::runtime::browser::BrowserTab::new_attached(
                 size,
                 &url,
                 private,
@@ -1158,13 +1152,13 @@ impl BrowserPane {
                 div()
                     .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
-                    .child(if crate::browser::AVAILABLE {
+                    .child(if crate::runtime::browser::AVAILABLE {
                         "Enter a URL above to browse and leave pinned feedback for your bots."
                     } else {
                         "Built-in Browser runs on macOS. Use External Browser to open links."
                     }),
             )
-            .when(crate::browser::AVAILABLE, |col| {
+            .when(crate::runtime::browser::AVAILABLE, |col| {
                 col.child(h_flex().gap_2().children(quick.into_iter().enumerate().map(
                     |(i, url)| {
                         ghost_button(("browser-quick", i))
@@ -1175,19 +1169,22 @@ impl BrowserPane {
                     },
                 )))
             })
-            .when(!recent.is_empty() && crate::browser::AVAILABLE, |col| {
-                col.child(v_flex().pt_2().gap_1().items_center().children(
-                    recent.into_iter().enumerate().map(|(i, (url, title))| {
-                        let open_url = url.clone();
-                        let label = if title.is_empty() { url } else { title };
-                        ghost_button(("browser-recent", i))
-                            .label(label)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.navigate_active(open_url.clone(), window, cx);
-                            }))
-                    }),
-                ))
-            })
+            .when(
+                !recent.is_empty() && crate::runtime::browser::AVAILABLE,
+                |col| {
+                    col.child(v_flex().pt_2().gap_1().items_center().children(
+                        recent.into_iter().enumerate().map(|(i, (url, title))| {
+                            let open_url = url.clone();
+                            let label = if title.is_empty() { url } else { title };
+                            ghost_button(("browser-recent", i))
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.navigate_active(open_url.clone(), window, cx);
+                                }))
+                        }),
+                    ))
+                },
+            )
             .into_any_element()
     }
 
@@ -1516,7 +1513,7 @@ impl Render for BrowserPane {
 
 #[cfg(target_os = "macos")]
 fn keep_browser_keys(view: &NativeView) {
-    use crate::app_menu::{CloseWindow, Hide, Minimize, Quit, ToggleBrowser};
+    use crate::platform::menu::{CloseWindow, Hide, Minimize, Quit, ToggleBrowser};
     view.reserve_action::<CloseWindow>();
     view.reserve_action::<Quit>();
     view.reserve_action::<Hide>();
@@ -1538,14 +1535,6 @@ impl BrowserPane {
 
     pub fn snapshot_error_count(&self) -> usize {
         self.tabs.get(self.active_tab).map_or(0, |t| t.errors.len())
-    }
-
-    pub fn snapshot_set_groups(&mut self, groups: Vec<(String, String)>, cx: &mut Context<Self>) {
-        self.groups = groups
-            .into_iter()
-            .map(|(id, title)| GroupSummary { id, title })
-            .collect();
-        cx.notify();
     }
 
     pub fn snapshot_pick_point(
@@ -1598,7 +1587,7 @@ impl BrowserPane {
             });
             pin.status = PinStatus::Replied;
             pin.unread = false;
-            pin.replies = vec![crate::browser::pins::PinReply {
+            pin.replies = vec![crate::runtime::browser::pins::PinReply {
                 id: "reply-demo-1".to_owned(),
                 author_id: author_id.to_owned(),
                 author_name: author_name.to_owned(),

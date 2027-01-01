@@ -159,7 +159,7 @@ pub fn command_field(
             div()
                 .flex_1()
                 .min_w_0()
-                .font_family(crate::fonts::MONO_FONT_FAMILY)
+                .font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text)
                 .child(command.into()),

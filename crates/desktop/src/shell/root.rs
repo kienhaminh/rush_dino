@@ -5,13 +5,13 @@ use gpui::{
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 
-use crate::app_menu::{
-    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces,
+use crate::platform::menu::{
+    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces, GoTasks,
     Minimize, NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
 };
-use crate::dev_state::{self, SavedWindowBounds};
+use crate::state::dev::{self, SavedWindowBounds};
 
-use crate::fonts::{UI_BODY_WEIGHT, UI_FONT_FAMILY};
+use crate::platform::fonts::{UI_BODY_WEIGHT, UI_FONT_FAMILY};
 use crate::shell::{
     TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, window_drag_tracker,
 };
@@ -21,8 +21,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::file_page::Leave;
 use crate::views::{
-    BrainView, BrowserPane, ChannelsView, ChatView, GroupsView, PluginsView, ServerConnectView,
-    SettingsView, SpacesView,
+    BrainView, BrowserPane, ChannelsView, ChatView, PluginsView, ServerConnectView, SettingsView,
+    SpacesView,
 };
 
 /// Root GPUI window shell: the `chrome` frame holding the app sidebar, which runs to
@@ -35,8 +35,6 @@ pub struct RootShell {
     chat_view: Option<Entity<ChatView>>,
     brain_view: Option<Entity<BrainView>>,
     plugins_view: Option<Entity<PluginsView>>,
-    groups_view: Option<Entity<GroupsView>>,
-    groups_sub: Option<Subscription>,
     channels_view: Option<Entity<ChannelsView>>,
     spaces_view: Option<Entity<SpacesView>>,
     settings_view: Option<Entity<SettingsView>>,
@@ -60,17 +58,17 @@ impl RootShell {
         // Reduce transparency and Reduce Motion have no change event GPUI forwards; re-read
         // them on activation.
         let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
-            crate::vibrancy::refresh(window, cx);
-            crate::menu_bar::main_window_active(window.is_window_active(), cx);
+            crate::platform::vibrancy::refresh(window, cx);
+            crate::shell::tray::main_window_active(window.is_window_active(), cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             // Full screen comes and goes with the bounds.
-            crate::vibrancy::refresh(window, cx);
+            crate::platform::vibrancy::refresh(window, cx);
             let width = window.viewport_size().width;
             this.app_state
                 .update(cx, |state, cx| state.set_window_width(width, cx));
             if let WindowBounds::Windowed(bounds) = window.window_bounds() {
-                dev_state::update(|saved| {
+                dev::update(|saved| {
                     saved.window_bounds = Some(SavedWindowBounds {
                         x: f32::from(bounds.origin.x),
                         y: f32::from(bounds.origin.y),
@@ -86,8 +84,8 @@ impl RootShell {
             let leaves = weak
                 .update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
                 .unwrap_or(true);
-            if leaves && crate::menu_bar::keeps_running(cx) {
-                crate::menu_bar::close_window(window, cx);
+            if leaves && crate::shell::tray::keeps_running(cx) {
+                crate::shell::tray::close_window(window, cx);
                 return false;
             }
             leaves
@@ -105,8 +103,6 @@ impl RootShell {
             chat_view: None,
             brain_view: None,
             plugins_view: None,
-            groups_view: None,
-            groups_sub: None,
             channels_view: None,
             spaces_view: None,
             settings_view: None,
@@ -144,7 +140,6 @@ impl RootShell {
     fn ensure_sidebar_view(
         &mut self,
         chat_view: &Entity<ChatView>,
-        groups_view: &Entity<GroupsView>,
         settings_view: Option<Entity<SettingsView>>,
         cx: &mut Context<Self>,
     ) -> Entity<app_sidebar::AppSidebarView> {
@@ -153,27 +148,12 @@ impl RootShell {
             .get_or_insert_with(|| {
                 let app_state = self.app_state.clone();
                 let chat_view = chat_view.clone();
-                let groups_view = groups_view.clone();
-                cx.new(|cx| app_sidebar::AppSidebarView::new(app_state, chat_view, groups_view, cx))
+                cx.new(|cx| app_sidebar::AppSidebarView::new(app_state, chat_view, cx))
             })
             .clone();
         view.update(cx, |sidebar, cx| {
             sidebar.set_settings_view(settings_view, cx);
         });
-        view
-    }
-
-    fn ensure_groups_view(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<GroupsView> {
-        if let Some(view) = &self.groups_view {
-            return view.clone();
-        }
-        let view = cx.new(|cx| GroupsView::new(self.app_state.clone(), window, cx));
-        self.groups_sub = Some(cx.observe(&view, |_, _, cx| cx.notify()));
-        self.groups_view = Some(view.clone());
         view
     }
 
@@ -240,7 +220,7 @@ impl RootShell {
         if on_file && let Some(spaces) = &self.spaces_view {
             spaces.update(cx, |spaces, cx| spaces.leave_file(Leave::Back, window, cx));
         } else if self.may_leave(Leave::Window, window, cx) {
-            crate::menu_bar::close_window(window, cx);
+            crate::shell::tray::close_window(window, cx);
         }
     }
 
@@ -258,7 +238,7 @@ impl RootShell {
             .update(cx, |s, cx| s.show_section(NavSection::Spaces, cx));
         spaces.update(cx, |spaces, cx| spaces.leave_file(to, window, cx));
         // Quit can come from the menu bar, with this window closed or behind other apps.
-        crate::menu_bar::show_app(cx);
+        crate::shell::tray::show_app(cx);
         false
     }
 
@@ -270,14 +250,8 @@ impl RootShell {
     ) -> AnyElement {
         let app_state = self.app_state.clone();
         match section {
-            NavSection::Chat => crate::views::tasks::chat_with_review(
-                self.ensure_chat_view(window, cx).into_any_element(),
-                &app_state,
-                window,
-                cx,
-            ),
-            NavSection::Groups => self.ensure_groups_view(window, cx).into_any_element(),
-            NavSection::Board => crate::views::tasks::render_board(&app_state, window, cx),
+            NavSection::Chat => self.ensure_chat_view(window, cx).into_any_element(),
+            NavSection::Tasks => crate::views::tasks::render_board(&app_state, window, cx),
             NavSection::Brain => self
                 .brain_view
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
@@ -346,7 +320,8 @@ impl Render for RootShell {
             window.request_animation_frame();
         }
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
-        let window_title = crate::macos_app::window_title(active_section, open_in_space.as_deref());
+        let window_title =
+            crate::platform::macos::window_title(active_section, open_in_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();
             window.set_window_title(&window_title);
@@ -359,7 +334,6 @@ impl Render for RootShell {
         };
         // The chat view always exists: the app sidebar's roster is rendered through it.
         let chat_view = self.ensure_chat_view(window, cx);
-        let groups_view = self.ensure_groups_view(window, cx);
         // Settings lists its own pages in the sidebar, in place of the app's.
         let settings_view = (active_section == NavSection::Settings
             && !(show_connect && is_unconfigured))
@@ -367,8 +341,7 @@ impl Render for RootShell {
         // While it slides, the sidebar keeps its full layout and the edge clips it, so its
         // header row (lights, Hide sidebar) stays put as the page follows the edge.
         let sidebar_el = (!is_unconfigured && !gated && shown > 0.0).then(|| {
-            let sidebar_view =
-                self.ensure_sidebar_view(&chat_view, &groups_view, settings_view, cx);
+            let sidebar_view = self.ensure_sidebar_view(&chat_view, settings_view, cx);
             div()
                 .relative()
                 .flex_none()
@@ -548,7 +521,7 @@ impl Render for RootShell {
                 .on_action(
                     cx.listener(|this, _: &GoPlugins, _, cx| this.go(NavSection::Plugins, cx)),
                 )
-                .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
+                .on_action(cx.listener(|this, _: &GoTasks, _, cx| this.go(NavSection::Tasks, cx)))
                 .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
                     this.app_state.update(cx, |s, cx| s.toggle_browser(cx));
                 }))
@@ -564,7 +537,7 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .font_weight(UI_BODY_WEIGHT)
-            .font_features(crate::fonts::ui_font_features())
+            .font_features(crate::platform::fonts::ui_font_features())
             .type_size(TYPE_BODY)
             .children(super::window_titlebar(window_title, cx))
             // On macOS there is no window header row: pages run to the top and their own header
@@ -593,10 +566,6 @@ impl Render for RootShell {
             // The status card floats over the bottom-left of the work area.
             .relative()
             .children(status_banner)
-            // Needs you floats at the right, over every page.
-            .when(!gated, |root| {
-                root.children(super::needs_you::render_sheet(&self.app_state, cx))
-            })
             .when_some(
                 cx.try_global::<TrafficLightsGuide>()
                     .filter(|_| !window.is_fullscreen()),

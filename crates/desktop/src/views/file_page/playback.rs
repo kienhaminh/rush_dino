@@ -434,6 +434,7 @@ impl Player {
     }
 
     /// The last picture decoded, once the player rests on it.
+    #[cfg(test)]
     pub(super) fn settled(&self) -> Option<Arc<RenderImage>> {
         if self.needs_tick() {
             return None;
@@ -1205,7 +1206,7 @@ mod tests {
     }
 
     #[test]
-    fn a_late_tick_presents_only_the_latest_due_picture() {
+    fn late_tick_skips_stale_frames_and_presents_latest_due_frame() {
         let (send, pictures) = mpsc::sync_channel(20);
         let mut player = Player {
             frames: 120,
@@ -1238,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_picture_outlasts_a_cleared_player() {
+    fn held_frame_persists_across_clear_and_transfers_cleanly() {
         let picture = |shade| shown((2, 2), vec![shade; 16]);
         let mut player = Player::default();
         player.replace(picture(10));
@@ -1460,7 +1461,7 @@ mod tests {
     // Failure cases: a phone's portrait video is squeezed into a landscape box, a small one is
     // blown up, or an odd side breaks the encoder's rules.
     #[test]
-    fn footage_keeps_its_shape_within_the_decoded_size() {
+    fn within_bounds_preserves_aspect_ratio_and_even_dimensions() {
         assert_eq!(within(1920, 1080), (960, 540));
         assert_eq!(within(1080, 1920), (540, 960));
         assert_eq!(within(321, 181), (322, 182));

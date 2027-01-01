@@ -3,7 +3,6 @@
 //! Source paths are staged by the caller. No project text is passed to a shell.
 pub(crate) mod excerpt;
 mod priority;
-pub(crate) mod retouch;
 pub(crate) mod review;
 pub mod strip;
 mod window;
@@ -299,15 +298,14 @@ fn audio_from(clip: &Clip, input: Option<usize>, skipped: f64) -> String {
     filters
 }
 
-/// Compose a project to a new MP4. The caller supplies already-staged local inputs. Returns the
-/// ids of the clips that should be retouched and show no face.
+/// Compose a project to a new MP4. The caller supplies already-staged local inputs.
 pub fn render(
     project: &Project,
     sources: &HashMap<String, PathBuf>,
     output: &Path,
     preview: bool,
     cancel: &AtomicBool,
-) -> Result<Vec<String>, String> {
+) -> Result<(), String> {
     render_with_pressure(
         project,
         sources,
@@ -326,7 +324,7 @@ pub(crate) fn render_with_pressure(
     preview: bool,
     cancel: &AtomicBool,
     pressure: &PlaybackPressure,
-) -> Result<Vec<String>, String> {
+) -> Result<(), String> {
     let target = Target::Movie {
         output,
         preview,
@@ -339,11 +337,10 @@ pub(crate) fn render_with_pressure(
         cancel,
         preview.then_some(pressure),
     )
-    .map(|result| result.faceless)
+    .map(|_| ())
 }
 
-/// Pick the same frame on the 30 fps timeline for stills, face detection
-/// and retouch. The decoder must keep the preceding pictures on input.
+/// Pick the same frame on the 30 fps timeline for stills. The decoder must keep the preceding pictures on input.
 fn sample_frame(speed: f64) -> String {
     format!("setpts=PTS/{speed:.9},fps=30:start_time=0,trim=end_frame=1")
 }
@@ -391,7 +388,6 @@ enum Target<'a> {
 }
 
 struct Composition {
-    faceless: Vec<String>,
     pixels: Vec<u8>,
 }
 
@@ -524,27 +520,6 @@ fn compose_with_pressure(
             ])
             .arg(fs::canonicalize(path).map_err(|e| format!("Could not open overlay: {e}"))?);
     }
-    // Retouched pictures come after the other inputs, each in place of its clip's own.
-    let mut faceless = Vec::new();
-    let mut retouched = HashMap::new();
-    for (i, clip) in project.clips.iter().enumerate() {
-        if clip.retouch.is_off() {
-            continue;
-        }
-        let path = &sources[&clip.path];
-        let info = &cached[path];
-        let shot = retouch::Shot::new(project, clip, path, info, (width, height))?;
-        let picture = work.join(format!("retouched-{i}.mp4"));
-        if shot.retouch(&picture, &work, cancel)? {
-            let input = project.clips.len() + project.overlays.len() + retouched.len();
-            retouched.insert(i, format!("[{input}:v]{}", retouch::colors(info)));
-            command
-                .args(["-threads", "2", "-format_whitelist", MEDIA_FORMATS, "-i"])
-                .arg(picture);
-        } else {
-            faceless.push(clip.id.clone());
-        }
-    }
     let mut graph = Vec::new();
     let mut concat = String::new();
     let framing = framing(project.fill_frame, width, height);
@@ -552,15 +527,16 @@ fn compose_with_pressure(
         let start = 0.0;
         let duration = seconds(clip.frames);
         let end = start + duration * clip.speed;
-        let picture = retouched.get(&i).cloned().unwrap_or_else(|| {
-            if !movie {
-                return format!("[{i}:v]{},{framing}", sample_frame(clip.speed));
-            }
-            if let Some(window) = window {
-                return format!("[{i}:v]{},{framing}", window.parts[i].picture());
-            }
-            format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}", clip.speed)
-        });
+        let picture = if !movie {
+            format!("[{i}:v]{},{framing}", sample_frame(clip.speed))
+        } else if let Some(window) = window {
+            format!("[{i}:v]{},{framing}", window.parts[i].picture())
+        } else {
+            format!(
+                "[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}",
+                clip.speed
+            )
+        };
         let picture = if let Some(zoom) = clip.zoom.filter(|z| *z > 1.0) {
             let w = (width as f64 / zoom) as u32 & !1;
             let h = (height as f64 / zoom) as u32 & !1;
@@ -790,7 +766,7 @@ fn compose_with_pressure(
             Vec::new()
         }
     };
-    Ok(Composition { faceless, pixels })
+    Ok(Composition { pixels })
 }
 
 fn read_pixels(path: &Path, expected: u32) -> Result<Vec<u8>, String> {

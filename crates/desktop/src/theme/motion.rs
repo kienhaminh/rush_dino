@@ -1167,7 +1167,7 @@ mod tests {
     // Failure cases: closing drops to no height for a frame before it shrinks, opening shows
     // the whole part at once, or either ends somewhere else than its state.
     #[gpui::test]
-    fn a_revealed_part_grows_and_shrinks_without_a_jump(cx: &mut TestAppContext) {
+    fn reveal_animates_height_monotonically_without_jumps(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);

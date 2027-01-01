@@ -161,7 +161,7 @@ mod tests {
     // Failure cases: a small picture is blown up soft, a large one is cut, or it sits under
     // the tools.
     #[test]
-    fn a_fitted_picture_shows_whole_above_the_tools() {
+    fn framing_fit_respects_toolbar_inset_and_sharpness_limit() {
         assert_eq!(PHOTO.fit(), 0.25);
         let (x, y, w, h) = Framing::default().place(&PHOTO);
         assert_eq!((x, w, h), (32.0, 1000.0, 500.0));
@@ -180,7 +180,7 @@ mod tests {
 
     // Failure case: the picture slides away from the pointer while zooming.
     #[test]
-    fn what_is_under_the_pointer_stays_there() {
+    fn framing_zoom_preserves_point_under_cursor() {
         let mut framing = Framing::default();
         let at = (400.0, 300.0);
         let under = |framing: &Framing| {
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_never_leaves_its_stage() {
+    fn framing_pan_clamps_image_within_stage_edges() {
         let mut framing = Framing::default();
         framing.pan((500.0, 500.0), &PHOTO);
         assert_eq!(framing.place(&PHOTO), Framing::default().place(&PHOTO));
@@ -209,7 +209,7 @@ mod tests {
 
     // Failure case: stepping jumps over 100%, so nobody can land on the picture's own size.
     #[test]
-    fn stepping_stops_at_the_pictures_own_size() {
+    fn framing_zoom_steps_include_actual_size_and_toggle_switches_fit() {
         let mut framing = Framing::default();
         let mut stops = Vec::new();
         for _ in 0..12 {

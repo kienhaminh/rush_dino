@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn texts_go_by_the_letter_whatever_is_on_it() {
+    fn sort_orders_accented_text_diacritic_insensitively() {
         assert_eq!(
             sorted("t\nhuế\nĐà Nẵng\nẤn\nem\nan\nDao\n", 0, false),
             "t an Ấn Đà Nẵng Dao em huế "

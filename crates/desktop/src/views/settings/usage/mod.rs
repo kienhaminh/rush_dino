@@ -103,7 +103,7 @@ impl UsagePanel {
         &mut self,
         identity: Option<&crate::state::ServerIdentity>,
     ) -> bool {
-        let Some(entry) = identity.and_then(crate::client::settings_cache::load_entry) else {
+        let Some(entry) = identity.and_then(crate::client::cache::settings::load_entry) else {
             return false;
         };
         let Some(raw) = entry.usage_overviews.get(self.range.as_str()) else {
@@ -302,7 +302,7 @@ impl UsagePanel {
                         && panel.last_server_identity.as_ref() == Some(&identity)
                     {
                         let rt = panel.app_state.read(cx).runtime().clone();
-                        crate::client::settings_cache::update_entry(
+                        crate::client::cache::settings::update_entry(
                             &identity,
                             rt.handle(),
                             |entry| {

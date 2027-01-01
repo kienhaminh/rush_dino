@@ -30,7 +30,7 @@ pub mod snapshot {
 use std::time::Duration;
 
 use crate::client::{ApiClient, ApiError};
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
@@ -126,7 +126,7 @@ pub fn open_telegram_dialog(
                 .items_center()
                 .gap_2()
                 .when_some(
-                    crate::brand_logos::render_provider_logo("telegram", 20.0, cx),
+                    crate::theme::logos::render_provider_logo("telegram", 20.0, cx),
                     |row, logo| row.child(logo),
                 )
                 .child(dialog_title(title)),

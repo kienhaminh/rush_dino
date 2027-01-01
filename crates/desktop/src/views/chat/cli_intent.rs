@@ -77,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_direct_tasks_or_explicit_checks() {
+    fn cli_intent_grants_only_direct_directives_and_rejects_prose_or_flags() {
         for text in [
             "Dùng Codex CLI để review",
             "Hãy chạy Codex: review",

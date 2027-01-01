@@ -314,7 +314,7 @@ mod tests {
     // Failure cases: a page is stretched to its neighbour's width, pages overlap, or the
     // number in the dock is off by one at the ends.
     #[test]
-    fn pages_keep_their_shapes_and_the_number_follows_the_scroll() {
+    fn pages_layout_preserves_aspect_ratios_and_tracks_scroll_position() {
         let sheets = lay_out(
             &[(600.0, 800.0), (300.0, 800.0), (600.0, 400.0)],
             300.0,

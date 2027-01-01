@@ -44,9 +44,8 @@ pub(super) fn avatar_picker(
         BotPresence::of_main(app, agent)
     } else if let Some(agent) = agent {
         let processing = app
-            .team_activity
+            .direct_bot_messages
             .iter()
-            .chain(app.direct_bot_messages.iter())
             .any(|m| m.to_agent == bot_id && matches!(m.state.as_str(), "pending" | "processing"));
         BotPresence::of_peer(agent, processing)
     } else {

@@ -1,1 +1,0 @@
-For operation clicks, review every label in order, including repeats. Reject the entire sequence if any step requires an intermediate choice, opens a dialog or has external effects. Only the final observation is returned on success. Reply exactly ALLOW for approval.

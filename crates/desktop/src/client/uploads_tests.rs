@@ -22,7 +22,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn a_folder_sends_its_files_below_its_own_name() {
+fn manifest_collects_folder_files_empty_dirs_and_skips_git_and_symlinks() {
     let base = Scratch::new();
     let folder = base.path().join("Project");
     std::fs::create_dir_all(folder.join("src")).unwrap();
@@ -55,7 +55,7 @@ fn a_folder_sends_its_files_below_its_own_name() {
 }
 
 #[test]
-fn nothing_to_send_is_an_error() {
+fn manifest_rejects_empty_and_symlink_only_inputs() {
     let base = Scratch::new();
     let link = base.path().join("link");
     #[cfg(unix)]

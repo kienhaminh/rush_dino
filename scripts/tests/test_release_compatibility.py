@@ -20,7 +20,7 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         (self.root / "dist").mkdir()
         (self.root / "dist/binary").write_bytes(b"fixture")
         for path, content in [
-            ("crates/server/src/devices.rs", "pub const API_VERSION: u32 = 4;\n"
+            ("crates/common/src/constants.rs", "pub const API_VERSION: u32 = 4;\n"
              "pub const MIN_CLIENT_API_VERSION: u32 = 2;\npub const API_LEVEL: u32 = 31;\n"),
             ("crates/desktop/src/client/backend.rs", "pub const DESKTOP_API_VERSION: u32 = 3;\n"
              "pub const DESKTOP_API_LEVEL: u32 = 22;\n"),
@@ -54,7 +54,7 @@ esac
         self.assertEqual(result.returncode == 0, state != "conflict", result.stderr)
         return log.read_text()
 
-    def test_stable_and_prerelease(self):
+    def test_publish_generates_compatibility_metadata_for_stable_and_prerelease_tags(self):
         for kind, fields in [
             ("server", {"apiVersion": 4, "apiLevel": 31, "minClientApiVersion": 2}),
             ("desktop", {"apiVersion": 3, "apiLevel": 22}),
@@ -71,7 +71,7 @@ esac
                         "schema": 1, "kind": kind, "version": "0.2.0" + suffix, **fields,
                     })
 
-    def test_existing_release(self):
+    def test_publish_skips_matching_metadata_and_aborts_on_conflicting_existing_release(self):
         for kind in ("desktop", "server"):
             for state in ("missing", "same", "conflict"):
                 with self.subTest(kind=kind, state=state):

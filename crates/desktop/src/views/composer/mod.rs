@@ -8,8 +8,10 @@
 //! there is nothing to send, indigo once there is. While the team works and the box is empty,
 //! Stop takes Send's place. Dictation keeps the same box: its wave and timer take the toolbar.
 
+mod clipboard;
 mod dictation;
 pub mod mention;
+mod skill_picker;
 
 use std::{
     collections::HashMap,
@@ -34,11 +36,12 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::composer_drafts::{ComposerDraft, ComposerDraftStore, ComposerToken};
-use crate::client::dictation::{
+use crate::client::cache::composer::{ComposerDraft, ComposerDraftStore, ComposerToken};
+use crate::models::brain::{BrainLoad, SkillRecord};
+use crate::models::spaces::FileKind;
+use crate::runtime::dictation::{
     DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge,
 };
-use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -49,16 +52,22 @@ use crate::theme::{
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
 };
+use skill_picker::{MAX_SELECTED_SKILLS, matching_skills, skill_query};
 
 /// Every button in the toolbar (attach, @, mic, send, stop): one round size.
 const ROUND: f32 = 28.0;
 /// Rows of text before the box scrolls.
 const MAX_LINES: usize = 8;
 
+pub(crate) enum DictationSession {
+    Realtime(DictationWsSession),
+    Record,
+}
+
 pub(crate) struct ActiveDictation {
     anchor: DictationDraftAnchor,
     bridge: WebRtcBridge,
-    ws: DictationWsSession,
+    session: DictationSession,
 }
 
 /// Semantic file category used for composer previews, drop overlays, and sent cards.
@@ -315,6 +324,7 @@ impl Attachment {
 pub struct ComposerMessage {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    pub skill_names: Vec<String>,
     pub request_id: String,
     pub draft: Option<(String, Arc<ComposerDraft>)>,
 }
@@ -390,6 +400,13 @@ pub enum ComposerEvent {
 struct Mention {
     at: usize,
     list: MentionList,
+    highlighted: usize,
+}
+
+/// The `/` skill picker while it is open on the Main chat composer.
+struct SkillPicker {
+    slash: usize,
+    items: Vec<SkillRecord>,
     highlighted: usize,
 }
 
@@ -582,6 +599,10 @@ pub struct Composer {
     working: bool,
     mention: Option<Mention>,
     group_members: Vec<String>,
+    skills_enabled: bool,
+    selected_skills: Vec<String>,
+    skill_picker: Option<SkillPicker>,
+    skill_picker_loaded: bool,
     /// The host clears the box itself once the server took the message (`finish_send_for`), so a
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
@@ -598,7 +619,6 @@ pub struct Composer {
     restoring_draft: bool,
     draft_error: Option<String>,
     legacy_note_draft: bool,
-    question: Option<(String, String)>,
     draft_load_failed: bool,
     drag_over: bool,
     drag_icon: KitIcon,
@@ -665,6 +685,8 @@ impl Composer {
                 InputEvent::PressEnter { shift: false, .. } => {
                     if this.mention.is_some() {
                         this.pick_highlighted(window, cx);
+                    } else if this.skill_picker.is_some() {
+                        this.pick_highlighted_skill(window, cx);
                     } else {
                         this.send(window, cx);
                     }
@@ -673,8 +695,17 @@ impl Composer {
             },
         );
         let spaces_sub = cx.observe(&app_state, |this: &mut Self, state, cx| {
+            let mut changed = false;
             if this.mention.is_some() && mention_spaces_key(state.read(cx)) != this.mention_spaces {
                 this.refresh_mention(cx);
+                changed = true;
+            }
+            let skills_ready = matches!(state.read(cx).brain.skills, BrainLoad::Ready(_));
+            if this.skill_picker.is_some() && skills_ready != this.skill_picker_loaded {
+                this.refresh_skill_picker(cx);
+                changed = true;
+            }
+            if changed {
                 cx.notify();
             }
         });
@@ -687,6 +718,10 @@ impl Composer {
             working: false,
             mention: None,
             group_members: Vec::new(),
+            skills_enabled: false,
+            selected_skills: Vec::new(),
+            skill_picker: None,
+            skill_picker_loaded: false,
             hold_until_sent: false,
             optimistic_text: false,
             pending_text: HashMap::new(),
@@ -698,7 +733,6 @@ impl Composer {
             restoring_draft: false,
             draft_error: None,
             legacy_note_draft: false,
-            question: None,
             draft_load_failed: false,
             drag_over: false,
             drag_icon: KitIcon::Upload,
@@ -717,12 +751,26 @@ impl Composer {
         }
     }
 
-    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group…";
-
     pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.group_members != ids {
             self.group_members = ids;
             self.mention = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn with_skills(mut self) -> Self {
+        self.skills_enabled = true;
+        self
+    }
+
+    pub fn set_skills_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.skills_enabled != enabled {
+            self.skills_enabled = enabled;
+            if !enabled {
+                self.skill_picker = None;
+                self.selected_skills.clear();
+            }
             cx.notify();
         }
     }
@@ -833,7 +881,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.legacy_note_draft = draft.group_note;
-        self.question = draft.question.clone();
         let mut content = InputContent::new(draft.text.clone());
         for token in &draft.tokens {
             match content.clone().with_token(
@@ -856,28 +903,13 @@ impl Composer {
                 .map(|path| Attachment::from_path(path))
                 .collect()
         });
+        self.selected_skills = if self.skills_enabled {
+            draft.skill_names.clone()
+        } else {
+            Vec::new()
+        };
         self.mention = None;
-        cx.notify();
-    }
-
-    pub(crate) fn question(&self) -> Option<&(String, String)> {
-        self.question.as_ref()
-    }
-
-    pub(crate) fn set_question(
-        &mut self,
-        scope: &str,
-        question: Option<(String, String)>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.draft_scope.as_deref() != Some(scope)
-            || self.in_flight.is_some()
-            || self.draft_load_failed
-        {
-            return;
-        }
-        self.question = question;
-        self.persist_draft_sync(cx);
+        self.skill_picker = None;
         cx.notify();
     }
 
@@ -888,7 +920,7 @@ impl Composer {
             tokens: Vec::new(),
             request_id: uuid::Uuid::new_v4().to_string(),
             group_note: false,
-            question: None,
+            skill_names: Vec::new(),
         }
     }
 
@@ -925,13 +957,17 @@ impl Composer {
                 .collect(),
             request_id: old.request_id.clone(),
             group_note: self.legacy_note_draft,
-            question: self.question.clone(),
+            skill_names: if self.skills_enabled {
+                self.selected_skills.clone()
+            } else {
+                Vec::new()
+            },
         };
         if draft_payload_text(&draft)
             .zip(draft_payload_text(&old))
             .is_none_or(|(new, old)| new != old)
             || draft.attachments != old.attachments
-            || draft.question != old.question
+            || draft.skill_names != old.skill_names
             || old.request_id.is_empty()
             || self.pending_text.contains_key(&old.request_id)
         {
@@ -997,7 +1033,7 @@ impl Composer {
         }
         let state = self.draft_state.clone();
         let io_lock = self.draft_io_lock.clone();
-        let guard = crate::client::staging::begin();
+        let guard = crate::client::cache::staging::begin();
         let task = cx.background_executor().spawn(async move {
             loop {
                 while save_one_dirty_draft(&state, &io_lock).is_some() {}
@@ -1180,13 +1216,14 @@ impl Composer {
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.legacy_note_draft = false;
-        self.question = None;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
+        self.selected_skills.clear();
         self.retry_draft = None;
         self.has_text = false;
         self.mention = None;
+        self.skill_picker = None;
         if let Some(scope) = &self.draft_scope {
             self.draft_state
                 .lock()
@@ -1196,6 +1233,43 @@ impl Composer {
         }
         self.persist_draft_sync(cx);
         cx.notify();
+    }
+
+    pub fn add_pasted_bytes(&mut self, filename: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.draft_load_failed || bytes.is_empty() {
+            return;
+        }
+        let origin_scope = self.draft_scope.clone();
+        let guard = crate::client::cache::staging::begin();
+        let task = cx.background_executor().spawn(async move {
+            let result = ComposerDraftStore::default().snapshot_bytes(&filename, &bytes);
+            drop(guard);
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.draft_scope != origin_scope {
+                    return;
+                }
+                match result {
+                    Ok(snapshot) => {
+                        let attachment = Attachment::from_path(&snapshot);
+                        if !this.attachments.contains(&attachment) {
+                            this.attachments.push(attachment);
+                            this.persist_draft(cx);
+                        }
+                    }
+                    Err(err) => {
+                        log::error!("Could not save pasted attachment: {err:#}");
+                        this.draft_error =
+                            Some("Could not save the pasted attachment. Try again.".into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn add_attachments(
@@ -1227,7 +1301,7 @@ impl Composer {
             self.persist_draft(cx);
             let state = self.draft_state.clone();
             let io_lock = self.draft_io_lock.clone();
-            let guard = crate::client::staging::begin();
+            let guard = crate::client::cache::staging::begin();
             let task = cx.background_executor().spawn(async move {
                 let mut result = ComposerDraftStore::default().snapshot(&path);
                 let _io = io_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1361,6 +1435,7 @@ impl Composer {
     fn on_change(&mut self, cx: &mut Context<Self>) {
         let prev_has_text = self.has_text;
         let prev_had_mention = self.mention.is_some();
+        let prev_had_skill = self.skill_picker.is_some();
         let prev_error = self.draft_error.is_some();
         let (text, cursor) = {
             let input = self.input.read(cx);
@@ -1369,13 +1444,106 @@ impl Composer {
         self.has_text = !text.trim().is_empty();
         self.persist_draft_with_text(&text, cx);
         self.refresh_mention_with_text(&text, cursor, cx);
+        self.refresh_skill_picker_with_text(&text, cursor, cx);
         if self.has_text != prev_has_text
             || prev_had_mention
             || self.mention.is_some()
+            || prev_had_skill
+            || self.skill_picker.is_some()
             || self.draft_error.is_some() != prev_error
         {
             cx.notify();
         }
+    }
+
+    fn refresh_skill_picker(&mut self, cx: &mut Context<Self>) {
+        let (text, cursor) = {
+            let input = self.input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        self.refresh_skill_picker_with_text(&text, cursor, cx);
+    }
+
+    fn refresh_skill_picker_with_text(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.skills_enabled
+            || self.layout != ComposerLayout::Standard
+            || self.mention.is_some()
+            || self.selected_skills.len() >= MAX_SELECTED_SKILLS
+        {
+            self.skill_picker = None;
+            return;
+        }
+        let no_slash = self.skill_picker.is_none()
+            && !text
+                .get(..cursor)
+                .is_some_and(|before| before.contains('/'));
+        let query = if no_slash {
+            None
+        } else {
+            skill_query(text, cursor)
+        };
+        let Some((slash, query)) = query else {
+            self.skill_picker = None;
+            return;
+        };
+        self.app_state
+            .update(cx, |state, cx| state.ensure_skills(cx));
+        let (loaded, items) = match &self.app_state.read(cx).brain.skills {
+            BrainLoad::Ready(skills) => {
+                (true, matching_skills(skills, &self.selected_skills, query))
+            }
+            _ => (false, Vec::new()),
+        };
+        self.skill_picker_loaded = loaded;
+        let highlighted = self
+            .skill_picker
+            .as_ref()
+            .filter(|p| p.slash == slash)
+            .map_or(0, |p| p.highlighted)
+            .min(items.len().saturating_sub(1));
+        self.skill_picker = Some(SkillPicker {
+            slash,
+            items,
+            highlighted,
+        });
+    }
+
+    fn pick_highlighted_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(skill) = self
+            .skill_picker
+            .as_ref()
+            .and_then(|p| p.items.get(p.highlighted).cloned())
+        else {
+            self.skill_picker = None;
+            cx.notify();
+            return;
+        };
+        self.pick_skill(skill.name, window, cx);
+    }
+
+    fn pick_skill(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slash) = self.skill_picker.as_ref().map(|p| p.slash) else {
+            return;
+        };
+        let cursor = self.input.read(cx).cursor();
+        self.input.update(cx, |input, cx| {
+            input.set_selected_range(slash..cursor, cx);
+            input.replace("", window, cx);
+        });
+        if self.selected_skills.len() < MAX_SELECTED_SKILLS
+            && !self.selected_skills.iter().any(|s| s == &name)
+        {
+            self.selected_skills.push(name);
+        }
+        self.skill_picker = None;
+        self.has_text = !self.input.read(cx).value().trim().is_empty();
+        self.persist_draft(cx);
+        cx.notify();
     }
 
     /// Builds the @ menu for the text at the cursor; the first @ asks for Spaces.
@@ -1428,13 +1596,19 @@ impl Composer {
     }
 
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let Some(mention) = self.mention.as_mut().filter(|m| !m.list.items.is_empty()) else {
-            return false;
-        };
-        let len = mention.list.items.len() as isize;
-        mention.highlighted = (mention.highlighted as isize + delta).rem_euclid(len) as usize;
-        cx.notify();
-        true
+        if let Some(mention) = self.mention.as_mut().filter(|m| !m.list.items.is_empty()) {
+            let len = mention.list.items.len() as isize;
+            mention.highlighted = (mention.highlighted as isize + delta).rem_euclid(len) as usize;
+            cx.notify();
+            return true;
+        }
+        if let Some(picker) = self.skill_picker.as_mut().filter(|p| !p.items.is_empty()) {
+            let len = picker.items.len() as isize;
+            picker.highlighted = (picker.highlighted as isize + delta).rem_euclid(len) as usize;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1567,6 +1741,11 @@ impl Composer {
         let message = ComposerMessage {
             text: text.clone(),
             attachments: self.attachments.clone(),
+            skill_names: if self.skills_enabled {
+                self.selected_skills.clone()
+            } else {
+                Vec::new()
+            },
             request_id,
             draft,
         };
@@ -1585,9 +1764,10 @@ impl Composer {
             // or a new edit, and never clear the next edit on acknowledgement.
             self.input
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            self.selected_skills.clear();
             self.has_text = false;
             self.mention = None;
-            self.question = None;
+            self.skill_picker = None;
             self.legacy_note_draft = false;
             self.retry_draft = None;
             cx.emit(ComposerEvent::Send(message));
@@ -1783,7 +1963,8 @@ impl Composer {
     }
 
     /// The text, inset so its first letter lines up with the toolbar icons below.
-    fn render_textarea(&self, rush: RushTheme) -> gpui::Div {
+    fn render_textarea(&self, rush: RushTheme, cx: &Context<Self>) -> gpui::Div {
+        let this = cx.weak_entity();
         div()
             .w_full()
             .min_w_0()
@@ -1797,6 +1978,26 @@ impl Composer {
                     .type_size(TYPE_BODY)
                     .appearance(false)
                     .bordered(false)
+                    .on_paste(move |clipboard, _window, cx| {
+                        let Some(payload) = clipboard::extract_paste_payload(clipboard) else {
+                            return false;
+                        };
+                        let _ = this.update(cx, |composer, cx| match payload {
+                            clipboard::PastePayload::Files(paths) => {
+                                composer.add_attachments(paths, cx);
+                            }
+                            clipboard::PastePayload::Image {
+                                filename,
+                                png_bytes,
+                            } => {
+                                composer.add_pasted_bytes(filename, png_bytes, cx);
+                            }
+                            clipboard::PastePayload::LongText { filename, bytes } => {
+                                composer.add_pasted_bytes(filename, bytes, cx);
+                            }
+                        });
+                        true
+                    })
                     .token(move |context, _, _| {
                         let kind_icon = token_icon(context.token().id());
                         InputToken::new(context)
@@ -1844,7 +2045,8 @@ impl Composer {
                 .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM));
 
             if a.is_image() {
-                let preview_name = a.name.clone();
+                let preview_tip = format!("{}, click to preview", a.name);
+                let open_path = PathBuf::from(&a.path);
                 let thumb = gpui::img(std::path::PathBuf::from(&a.path))
                     .size_full()
                     .rounded(crate::theme::RADIUS_LG)
@@ -1872,9 +2074,12 @@ impl Composer {
                     .border_1()
                     .border_color(rush.hair)
                     .overflow_hidden()
+                    .cursor_pointer()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(preview_name.clone())
-                            .build(window, cx)
+                        gpui_component::tooltip::Tooltip::new(preview_tip.clone()).build(window, cx)
+                    })
+                    .on_click(move |_, _, _| {
+                        let _ = open::that(&open_path);
                     })
                     .child(thumb)
                     .child(
@@ -1898,7 +2103,8 @@ impl Composer {
             } else {
                 a.name.clone()
             };
-            let tooltip_name = display_name.clone();
+            let tooltip_name = format!("{display_name}, click to open");
+            let open_path = PathBuf::from(&a.path);
             let subtitle = a.subtitle();
             h_flex()
                 .id(SharedString::from(format!("{}-file-{ix}", self.id)))
@@ -1912,8 +2118,12 @@ impl Composer {
                 .bg(rush.item)
                 .border_1()
                 .border_color(rush.hair)
+                .cursor_pointer()
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip_name.clone()).build(window, cx)
+                })
+                .on_click(move |_, _, _| {
+                    let _ = open::that(&open_path);
                 })
                 .child(
                     div()
@@ -1961,6 +2171,136 @@ impl Composer {
             .items_end()
             .children(chips)
             .into_any_element()
+    }
+
+    fn render_selected_skills(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let pills = self.selected_skills.iter().enumerate().map(|(ix, name)| {
+            let label = format!("/{name}");
+            let remove_id = SharedString::from(format!("{}-skill-rm-{ix}", self.id));
+            h_flex()
+                .h(px(22.0))
+                .pl_2()
+                .pr_0p5()
+                .gap_1()
+                .items_center()
+                .rounded(RADIUS_PILL)
+                .bg(rush.accent_surface)
+                .type_size(TYPE_MICRO)
+                .text_color(rush.accent_text)
+                .child(Icon::new(KitIcon::Sparkles).size(crate::theme::ICON_SM))
+                .child(label)
+                .child(
+                    crate::theme::corner_icon(remove_id, KitIcon::X, "Remove skill").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if ix < this.selected_skills.len() {
+                                this.selected_skills.remove(ix);
+                                this.persist_draft(cx);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                )
+        });
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .px_0p5()
+            .children(pills)
+            .into_any_element()
+    }
+
+    fn render_skill_picker(&self, rush: RushTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.skill_picker.as_ref()?;
+        let mut rows: Vec<AnyElement> = vec![
+            div()
+                .px_3()
+                .pt_2()
+                .pb_1()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
+                .child("Skills")
+                .into_any_element(),
+        ];
+        for (ix, skill) in picker.items.iter().enumerate() {
+            let selected = ix == picker.highlighted;
+            let name = skill.name.clone();
+            let desc = skill.description.trim().to_owned();
+            rows.push(
+                h_flex()
+                    .id(SharedString::from(format!("{}-skill-{ix}", self.id)))
+                    .rounded(crate::theme::RADIUS_SM)
+                    .mx_1()
+                    .h(px(30.0))
+                    .px_2()
+                    .gap_2()
+                    .items_center()
+                    .cursor_pointer()
+                    .bg(if selected {
+                        rush.fill
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .smooth()
+                    .transition_bg()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_skill(name.clone(), window, cx)
+                    }))
+                    .child(
+                        Icon::new(KitIcon::Sparkles)
+                            .size(crate::theme::ICON_MD)
+                            .text_color(rush.icon),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .type_size(TYPE_SECONDARY)
+                            .text_color(rush.text)
+                            .child(format!("/{}", skill.name)),
+                    )
+                    .when(!desc.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child(desc),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        if picker.items.is_empty() {
+            let empty_text = if self.skill_picker_loaded {
+                "No matching skills"
+            } else {
+                "Loading skills…"
+            };
+            rows.push(
+                div()
+                    .px_3()
+                    .py_2()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_subtle)
+                    .child(empty_text)
+                    .into_any_element(),
+            );
+        }
+        Some(
+            floating_surface(v_flex(), &rush)
+                .absolute()
+                .bottom_full()
+                .left_0()
+                .right_0()
+                .mb_1()
+                .pb_1()
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn render_mention(&self, rush: RushTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2115,13 +2455,18 @@ impl Composer {
     }
 
     fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
-        let timer = format!("{}:{:02}", elapsed / 60, elapsed % 60);
+        let listening = self.dictation_phase == DictationPhase::Listening;
         let finishing = self.dictation_phase == DictationPhase::Finalizing;
+        let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
+        let timer = if listening {
+            format!("{}:{:02}", elapsed / 60, elapsed % 60)
+        } else {
+            self.dictation_phase.label().to_owned()
+        };
         // The wave runs the toolbar's whole width, from the text's inset to the timer. It is drawn
         // bar by bar so it fills any width; under Reduce Motion it holds still.
         let started = self.dictation_started;
-        let moving = crate::theme::motion_allowed(cx);
+        let moving = listening && crate::theme::motion_allowed(cx);
         let color = rush.accent;
         let wave = canvas(
             |_, _, _| (),
@@ -2167,14 +2512,16 @@ impl Composer {
             .items_center()
             .justify_center()
             .rounded(RADIUS_PILL)
-            .cursor_pointer()
             .bg(rush.primary)
             .text_color(rush.on_primary)
-            .when(finishing, |s| s.opacity(0.45))
+            .when(!listening || finishing, |s| s.opacity(DISABLED_OPACITY))
+            .when(listening && !finishing, |s| {
+                s.cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
+            })
             .tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx)
             })
-            .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
             .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
         let timer = div()
             .flex_shrink_0()
@@ -2187,7 +2534,7 @@ impl Composer {
             .gap_0p5()
             .when(
                 self.layout != ComposerLayout::OneRow || self.has_text,
-                |rows| rows.child(self.render_textarea(rush)),
+                |rows| rows.child(self.render_textarea(rush, cx)),
             )
             .child(
                 h_flex()
@@ -2318,7 +2665,7 @@ impl Render for Composer {
                             )
                         })
                         .child(
-                            self.render_textarea(rush)
+                            self.render_textarea(rush, cx)
                                 .flex_1()
                                 .pb_1()
                                 .when(self.layout == ComposerLayout::OneRow, |field| field.pl_2()),
@@ -2343,7 +2690,10 @@ impl Render for Composer {
                 .when(!self.attachments.is_empty(), |this| {
                     this.child(self.render_chips(rush, cx))
                 })
-                .child(self.render_textarea(rush))
+                .when(!self.selected_skills.is_empty(), |this| {
+                    this.child(self.render_selected_skills(rush, cx))
+                })
+                .child(self.render_textarea(rush, cx))
                 .child(
                     h_flex()
                         .h(px(ROUND))
@@ -2435,7 +2785,7 @@ impl Render for Composer {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                if this.mention.take().is_some() {
+                if this.mention.take().is_some() || this.skill_picker.take().is_some() {
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.dictation_phase.is_active() {
@@ -2446,6 +2796,9 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Enter, window, cx| {
                 if this.mention.is_some() {
                     this.pick_highlighted(window, cx);
+                    cx.stop_propagation();
+                } else if this.skill_picker.is_some() {
+                    this.pick_highlighted_skill(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -2486,7 +2839,8 @@ impl Render for Composer {
                 )
             })
             // The list floats over the page, on a face of its own.
-            .children(self.render_mention(if self.on_glass { rush } else { page }, cx));
+            .children(self.render_mention(if self.on_glass { rush } else { page }, cx))
+            .children(self.render_skill_picker(if self.on_glass { rush } else { page }, cx));
 
         v_flex()
             .w_full()

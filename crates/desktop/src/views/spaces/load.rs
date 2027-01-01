@@ -108,7 +108,7 @@ impl AppState {
                                 return false;
                             }
                             state.handle_space_event(
-                                crate::client::local_coordinator::SpaceEvent::CatalogChanged {
+                                crate::client::local::coordinator::SpaceEvent::CatalogChanged {
                                     space_id: FolderSpace::PERSONAL_ID.to_owned(),
                                 },
                                 cx,
@@ -141,10 +141,10 @@ impl AppState {
 
     pub(crate) fn handle_space_event(
         &mut self,
-        event: crate::client::local_coordinator::SpaceEvent,
+        event: crate::client::local::coordinator::SpaceEvent,
         cx: &mut Context<Self>,
     ) {
-        use crate::client::local_coordinator::SpaceEvent;
+        use crate::client::local::coordinator::SpaceEvent;
         match event {
             SpaceEvent::SyncStatusChanged { space_id, status } => {
                 if space_id == FolderSpace::PERSONAL_ID && self.spaces.sync_status != status {
@@ -254,7 +254,7 @@ impl AppState {
                         if let Some(identity) = state.server_identity() {
                             let cached = list.clone();
                             let rt = state.runtime().clone();
-                            crate::client::app_cache::update_spaces(
+                            crate::client::cache::app::update_spaces(
                                 &identity,
                                 rt.handle(),
                                 |cache| {
@@ -320,7 +320,7 @@ impl AppState {
                     let cached_id = id.clone();
                     let cached_tree = tree.clone();
                     let rt = state.runtime().clone();
-                    crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+                    crate::client::cache::app::update_spaces(&identity, rt.handle(), |cache| {
                         cache.trees.insert(cached_id, cached_tree);
                     });
                 }
@@ -360,7 +360,7 @@ impl AppState {
                         let cached_id = id.clone();
                         let cached_items = items.clone();
                         let rt = state.runtime().clone();
-                        crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+                        crate::client::cache::app::update_spaces(&identity, rt.handle(), |cache| {
                             cache.presence.insert(cached_id, cached_items);
                         });
                     }
@@ -629,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_replaces_the_cached_tree_until_a_read_succeeds() {
+    fn finish_tree_read_replaces_cached_tree_on_missing_folder_and_recovers_on_success() {
         let mut load = Load::Ready(SpaceTree::default());
         let offline = ApiError::new("Connection failed", None, None).with_retryable(true);
         finish_tree_read(&mut load, Err(offline.clone()));

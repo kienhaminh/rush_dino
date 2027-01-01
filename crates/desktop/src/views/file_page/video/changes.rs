@@ -150,7 +150,7 @@ mod tests {
     // Failure cases: a bot that captions while another cuts gets the other's place, or a
     // project that was only saved again moves a cursor.
     #[test]
-    fn each_part_that_changed_is_pointed_at() {
+    fn video_changes_identifies_modified_clips_and_captions() {
         let old = project();
         assert!(changes(&old, &old).is_empty());
         let mut new = old.clone();
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_keep_the_movie_but_visible_or_audible_edits_do_not() {
+    fn same_movie_ignores_metadata_and_detects_audio_or_caption_edits() {
         let old = project();
         let mut next = old.clone();
         next.title = "Another title".into();
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pick_follows_the_footage_even_if_the_team_reorders_or_splits_it() {
+    fn follow_playhead_tracks_source_frame_across_reorder_speed_and_split() {
         let old = project();
         let mut next = old.clone();
         next.clips.swap(0, 1);

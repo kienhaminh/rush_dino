@@ -12,6 +12,7 @@ use std::time::Duration;
 fn shared_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
+        crate::client::tls::init_crypto();
         reqwest::Client::builder()
             .build()
             .expect("failed to build shared backend HTTP client")
@@ -26,13 +27,11 @@ use crate::client::pairing;
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
+/// The level of server data this desktop reads (checked against `/api/health`).
+pub const DESKTOP_API_LEVEL: u32 = 25;
 /// The API generation this desktop speaks: 2 signs remote requests with its own device key; 3
 /// signs the query string too and pins a server's own certificate.
 pub const DESKTOP_API_VERSION: u32 = 3;
-/// The level of server data this desktop reads: the highest level in `api-contract.txt`. A
-/// server below it lacks some of the routes and fields the app shows, so the app shows none of
-/// its data until it updates. The repo rules keep it equal to the server's `API_LEVEL`.
-pub const DESKTOP_API_LEVEL: u32 = 24;
 
 #[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;
@@ -714,6 +713,7 @@ fn normalize_local_hint(hint: &str) -> Option<String> {
 
 #[cfg(any(target_os = "macos", test))]
 fn local_http_client() -> Result<reqwest::Client> {
+    crate::client::tls::init_crypto();
     Ok(reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

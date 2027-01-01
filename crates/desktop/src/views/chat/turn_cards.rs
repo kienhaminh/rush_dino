@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use gpui::{
     AnyElement, Context, HighlightStyle, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
@@ -10,8 +8,7 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::UiWidgetData;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::ContextMenu as _;
 use crate::theme::{
@@ -323,11 +320,9 @@ pub fn render_direct_operator_message(
 
     if parsed.attachments.is_empty() {
         return column
-            .child(
-                crate::content_render::markdown::render_selectable_operator_text(
-                    element_id, &plain, rush,
-                ),
-            )
+            .child(crate::render::markdown::render_selectable_operator_text(
+                element_id, &plain, rush,
+            ))
             .into_any_element();
     }
 
@@ -372,19 +367,15 @@ pub fn render_direct_operator_message(
     }
 
     if !parsed.text.is_empty() {
-        column = column.child(
-            crate::content_render::markdown::render_selectable_operator_text(
-                SharedString::from(format!("{element_id}-text")),
-                &parsed.text,
-                rush,
-            ),
-        );
+        column = column.child(crate::render::markdown::render_selectable_operator_text(
+            SharedString::from(format!("{element_id}-text")),
+            &parsed.text,
+            rush,
+        ));
     }
 
     column.into_any_element()
 }
-
-type ActionHandler = crate::native_ui::renderer::ActionHandler;
 
 pub(super) fn render_assistant_markdown_bubble(
     element_id: SharedString,
@@ -392,7 +383,6 @@ pub(super) fn render_assistant_markdown_bubble(
     markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     crate::views::chat::bubbles::render_segmented_message_bubbles(
         element_id,
@@ -400,7 +390,7 @@ pub(super) fn render_assistant_markdown_bubble(
         markdown,
         rush,
         md_style,
-        on_send,
+        None,
     )
 }
 
@@ -410,7 +400,6 @@ pub fn render_direct_bot_reply(
     content: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
-    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     v_flex()
         .w_full()
@@ -422,44 +411,25 @@ pub fn render_direct_bot_reply(
             content,
             rush,
             md_style,
-            on_send,
         ))
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_peer_bot_reply(
     element_id: SharedString,
     copy_prefix: SharedString,
     bubbles: &[crate::views::chat::bubbles::MessageBubble],
-    ui_widgets: &[UiWidgetData],
-    widget_code_views: &HashSet<String>,
     rush: RushTheme,
     md_style: TextViewStyle,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let has_text = !bubbles.is_empty();
     let on_send = super::bubbles::chat_send_handler(cx);
-    let widgets: Vec<AnyElement> = ui_widgets
-        .iter()
-        .enumerate()
-        .map(|(ix, widget)| {
-            super::bubbles::render_ui_widget_bubble(
-                SharedString::from(format!("{element_id}-ui-{ix}")),
-                widget,
-                widget_code_views.contains(&widget.id),
-                rush,
-                md_style.clone(),
-                cx,
-            )
-        })
-        .collect();
     v_flex()
         .w_full()
         .min_w_0()
         .items_start()
         .gap_1p5()
-        .when(has_text, |this| {
+        .when(!bubbles.is_empty(), |this| {
             this.child(
                 crate::views::chat::bubbles::render_presegmented_message_bubbles(
                     element_id,
@@ -471,14 +441,12 @@ pub(crate) fn render_peer_bot_reply(
                 ),
             )
         })
-        .children(widgets)
         .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_agent_turn(
     replies: &[RenderedReply],
-    widget_code_views: &HashSet<String>,
     allow_retry: bool,
     retry_element_id: SharedString,
     last_user_prompt: Option<&SharedString>,
@@ -490,8 +458,8 @@ pub(crate) fn render_agent_turn(
         return div().into_any_element();
     }
 
-    let mut reply_elements: Vec<AnyElement> = Vec::new();
     let on_send = super::bubbles::chat_send_handler(cx);
+    let mut reply_elements: Vec<AnyElement> = Vec::new();
     for reply in replies {
         if !reply.bubbles.is_empty() {
             reply_elements.push(
@@ -504,16 +472,6 @@ pub(crate) fn render_agent_turn(
                     Some(on_send.clone()),
                 ),
             );
-        }
-        for (ix, widget) in reply.ui_widgets.iter().enumerate() {
-            reply_elements.push(super::bubbles::render_ui_widget_bubble(
-                SharedString::from(format!("{}-ui-{ix}", reply.element_id)),
-                widget,
-                widget_code_views.contains(&widget.id),
-                rush,
-                md_style.clone(),
-                cx,
-            ));
         }
     }
 
@@ -538,18 +496,6 @@ pub(crate) fn render_agent_turn(
             }
         })
         .into_any_element()
-}
-
-/// A bot's avatar record and its plain name (no role, no Main suffix) for notes and team lines.
-pub(crate) fn note_bot_identity<'a>(
-    id: &'a str,
-    agents: &'a [crate::models::AgentSummary],
-) -> (Option<&'a crate::models::AgentSummary>, String) {
-    let agent = agents.iter().find(|a| a.matches_id(id));
-    (
-        agent,
-        crate::models::agent_display_name(id, agents).to_owned(),
-    )
 }
 
 /// Developer mode: opens the message's trace (web `MessageTraceButton`).
@@ -718,69 +664,5 @@ mod tests {
         let plain = parse_operator_message("Just plain text");
         assert_eq!(plain.text, "Just plain text");
         assert!(plain.attachments.is_empty());
-    }
-
-    #[test]
-    fn parse_operator_message_preserves_rich_document_types() {
-        let hex = "b".repeat(64);
-        let msg = format!(
-            "Attached docs\n\nAttached:\nreport.pdf\nrushdino://source/{hex}\nnotes.txt\nrushdino://source/{hex}\nbudget.csv\nrushdino://source/{hex}"
-        );
-        let parsed = parse_operator_message(&msg);
-        assert_eq!(parsed.text, "Attached docs");
-        assert_eq!(parsed.attachments.len(), 3);
-        assert!(parsed.attachments.iter().all(|a| !a.is_image()));
-        assert_eq!(
-            crate::views::composer::attachment_category(parsed.attachments[0].name(), false)
-                .kind_description(parsed.attachments[0].name()),
-            "PDF Document"
-        );
-        assert_eq!(
-            crate::views::composer::attachment_category(parsed.attachments[1].name(), false)
-                .kind_description(parsed.attachments[1].name()),
-            "Text Document"
-        );
-        assert_eq!(
-            crate::views::composer::attachment_category(parsed.attachments[2].name(), false)
-                .kind_description(parsed.attachments[2].name()),
-            "Spreadsheet"
-        );
-    }
-
-    #[test]
-    fn note_bot_identity_shows_only_name_without_role_or_main_suffix() {
-        let zulius: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
-            "id": "main-uuid",
-            "slug": "main",
-            "name": "Zulius",
-            "isMain": true,
-            "teamRole": "Chief of Staff"
-        }))
-        .unwrap();
-        let owen: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
-            "id": "owen",
-            "slug": "owen",
-            "name": "Owen",
-            "isMain": false,
-            "teamRole": "Backend & Platform Engineer"
-        }))
-        .unwrap();
-        // A legacy label the server could not safely migrate must remain visible.
-        let legacy: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
-            "id": "legacy-owen",
-            "slug": "legacy-owen",
-            "name": "Owen · Backend & Platform Engineer",
-            "teamRole": "Editor",
-            "isMain": false
-        }))
-        .unwrap();
-        let agents = vec![zulius, owen, legacy];
-
-        assert_eq!(note_bot_identity("main-uuid", &agents).1, "Zulius");
-        assert_eq!(note_bot_identity("owen", &agents).1, "Owen");
-        assert_eq!(
-            note_bot_identity("legacy-owen", &agents).1,
-            "Owen · Backend & Platform Engineer"
-        );
     }
 }

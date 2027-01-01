@@ -897,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn many_cells_are_summed_up() {
+    fn sheet_summary_computes_count_sum_and_average_with_mixed_kind_rules() {
         let sheet = Sheet::read("n,v,d\na,$1.50,2026-01-02\nb,=B2*2,2026-01-03\nc,,\n");
         let results = sheet.calculate(now(), LIMIT).unwrap();
         let summary = |from, to| {

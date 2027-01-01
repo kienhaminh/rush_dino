@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live cargo-watch dev runner for RushDino Server and GPUI Desktop (`crates/desktop`).
 #
-#   scripts/run.sh [--server | --desktop] [--reset] [--desktop-only] [--once] [--pair] [cargo-run-args...]
+#   scripts/run.sh [--server | --desktop] [--reset] [--clean-db] [--desktop-only] [--once] [--fast] [--pair] [cargo-run-args...]
 #
 # Runs independent `cargo-watch` loops (root `target/` for backend crates,
 # and `crates/desktop/target/` for the GPUI UI and its assets) with fixed
@@ -9,12 +9,55 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+stop_pid_file() {
+  local pid_file="${1:-}"
+  [[ -n "$pid_file" && -f "$pid_file" ]] || return 0
+  local pid
+  pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+  rm -f "$pid_file"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  if ! kill -0 "$pid" >/dev/null 2>&1; then
+    return 0
+  fi
+  kill -TERM -- "-$pid" >/dev/null 2>&1 || kill -TERM "$pid" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do
+    if ! kill -0 "$pid" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  kill -KILL -- "-$pid" >/dev/null 2>&1 || kill -KILL "$pid" >/dev/null 2>&1 || true
+}
+
 # Cargo invokes this runner only after a successful Desktop build, with
 # the resolved executable and original app arguments. Release the cleanup
 # lease before starting the long-lived app.
 if [[ "${1:-}" == --launch-built-desktop ]]; then
   shift
-  RUSHDINO_PRUNE_WORKSPACE=desktop "$ROOT/scripts/prune-target.sh" auto || true
+  if [[ -n "${RUSHDINO_DESKTOP_PID_FILE:-}" ]]; then
+    stop_pid_file "$RUSHDINO_DESKTOP_PID_FILE"
+    desktop_log="${RUSHDINO_DESKTOP_LOG:-${TMPDIR:-/tmp}/rushdino-dev-desktop.log}"
+    python3 - "$RUSHDINO_DESKTOP_PID_FILE" "$desktop_log" "$@" <<'PY'
+import os, subprocess, sys
+
+pid_file, log_path, *cmd = sys.argv[1:]
+with open(log_path, "ab") as log_fh:
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        close_fds=True,
+        start_new_session=True,
+    )
+tmp = f"{pid_file}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as fh:
+    fh.write(f"{proc.pid}\n")
+os.replace(tmp, pid_file)
+PY
+    exit 0
+  fi
   exec "$@"
 fi
 
@@ -22,8 +65,10 @@ MODE="both"
 SET_SERVER=0
 SET_DESKTOP=0
 RESET_STATE=0
+CLEAN_DB=0
 DESKTOP_ONLY=0
 RUN_ONCE=0
+FAST_MODE=0
 PAIR_MODE=0
 EXTRA_ARGS=()
 
@@ -42,8 +87,10 @@ Modes (default runs both together):
 Options:
   --reset         Clear saved dev UI state ($RUSHDINO_DESKTOP_DEV_STATE) before launch;
                   in --server mode, also regenerate RUSH_DINO_API_SECRET
+  --clean-db      Wipe SQLite sessions.db upfront and auto-reset/re-migrate on migration conflicts
   --desktop-only  Combined mode only: run server statically without watching backend crates
   --once          Run without cargo-watch (in combined mode, also runs server statically)
+  --fast          Enable Cargo incremental compilation; disables sccache for faster rebuilds at extra disk cost
   --pair          Launch in local pairing mode with an isolated home
   -h, --help      Show this help
 
@@ -68,11 +115,17 @@ EOF
     --reset)
       RESET_STATE=1
       ;;
+    --clean-db)
+      CLEAN_DB=1
+      ;;
     --desktop-only)
       DESKTOP_ONLY=1
       ;;
     --once)
       RUN_ONCE=1
+      ;;
+    --fast)
+      FAST_MODE=1
       ;;
     --pair)
       PAIR_MODE=1
@@ -93,6 +146,11 @@ if [[ "$DESKTOP_ONLY" == "1" && "$MODE" != "both" ]]; then
   exit 2
 fi
 
+if [[ "$CLEAN_DB" == "1" && "$MODE" == "desktop" ]]; then
+  echo "[run] Error: --clean-db cannot be used with --desktop (no server is started)." >&2
+  exit 2
+fi
+
 if [[ "$MODE" == "both" && "$RUN_ONCE" == "1" ]]; then
   DESKTOP_ONLY=1
 fi
@@ -104,22 +162,30 @@ fi
 
 # Best effort, throttled per target. Never restart an existing shared daemon.
 export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
-export RUSHDINO_PRUNE_SCRIPT="$ROOT/scripts/prune-target.sh"
-# Only inspect the workspace just built. Checking both here would throttle
-# Desktop before its first build when running in combined mode.
-SERVER_CMD='cargo build -p rushdino-cli --bin rushdino && { RUSHDINO_PRUNE_WORKSPACE=root "$RUSHDINO_PRUNE_SCRIPT" auto || true; } && cd "$HOME" && exec "$RUSHDINO_SERVER_BIN_PATH" start --foreground'
+SERVER_SUBCMD="start --foreground"
+if [[ "$CLEAN_DB" == "1" ]]; then
+  SERVER_SUBCMD="dev"
+fi
+SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"\$HOME\" && exec \"\$RUSHDINO_SERVER_BIN_PATH\" $SERVER_SUBCMD"
 export RUSHDINO_SERVER_BIN_PATH="$ROOT/target/debug/rushdino"
 
-prune_server() {
-  if [[ -x "$RUSHDINO_PRUNE_SCRIPT" ]]; then
-    (cd "$ROOT" && RUSHDINO_PRUNE_WORKSPACE=root "$RUSHDINO_PRUNE_SCRIPT" auto) || true
+clean_dev_db() {
+  local db_home="${RUSHDINO_HOME:-$HOME/.rushdino}"
+  if [[ "$PAIR_MODE" == "1" ]]; then
+    db_home="$PAIR_HOME"
   fi
+  rm -f "$db_home/sessions.db" "$db_home/sessions.db-wal" "$db_home/sessions.db-shm"
+  echo "[run] Cleaned dev database in $db_home"
 }
 
 # Cargo can persist a failed rustc target query across watcher restarts.
 export CARGO_CACHE_RUSTC_INFO="${CARGO_CACHE_RUSTC_INFO:-0}"
 
-if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null 2>&1; then
+if [[ "$FAST_MODE" == "1" ]]; then
+  export RUSTC_WRAPPER=""
+  export CARGO_INCREMENTAL=1
+  echo "[run] Fast mode: CARGO_INCREMENTAL=1 (sccache disabled)"
+elif [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null 2>&1; then
   export RUSTC_WRAPPER=""
 fi
 
@@ -175,18 +241,30 @@ write_dev_env() {
 run_desktop() {
   cd "$ROOT/crates/desktop"
   local args=(run)
-  if [[ -x "$RUSHDINO_PRUNE_SCRIPT" ]]; then
-    args+=(--config 'target."cfg(all())".runner = ["bash", "../../scripts/run.sh", "--launch-built-desktop"]')
-  fi
-  if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
-    args+=("${EXTRA_ARGS[@]}")
-  fi
   if [[ "$RUN_ONCE" == "1" ]]; then
+    unset RUSHDINO_DESKTOP_PID_FILE
+    if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
+      args+=("${EXTRA_ARGS[@]}")
+    fi
     echo "[run] Desktop:   single run (--once)"
     cargo "${args[@]}"
     return 0
   fi
 
+  args+=(--config 'target."cfg(all())".runner = ["bash", "../../scripts/run.sh", "--launch-built-desktop"]')
+  if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
+    args+=("${EXTRA_ARGS[@]}")
+  fi
+  export RUSHDINO_DESKTOP_PID_FILE="${TMPDIR:-/tmp}/rushdino-dev-desktop-$$.pid"
+  export RUSHDINO_DESKTOP_LOG="${RUSHDINO_DESKTOP_LOG:-${TMPDIR:-/tmp}/rushdino-dev-desktop.log}"
+  if [[ "$MODE" == "desktop" ]]; then
+    trap 'rm -f "$RUSHDINO_DESKTOP_PID_FILE"' EXIT
+    trap 'stop_pid_file "$RUSHDINO_DESKTOP_PID_FILE"; exit 130' INT
+    trap 'stop_pid_file "$RUSHDINO_DESKTOP_PID_FILE"; exit 143' TERM
+    trap 'stop_pid_file "$RUSHDINO_DESKTOP_PID_FILE"; exit 129' HUP
+  fi
+  echo "[run] Desktop:   build-then-swap (keeps current app open while rebuilding)"
+  echo "[run] Desktop log: $RUSHDINO_DESKTOP_LOG"
   echo "[run] Desktop watch: crates/desktop/{src,native,dino,assets,build.rs,Cargo.toml} and shared landing assets"
   local run_cmd='exec cargo' arg quoted
   for arg in "${args[@]}"; do
@@ -242,13 +320,19 @@ if [[ "$MODE" == "server" ]]; then
       echo "[run] Building rushdino-cli…"
       (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     fi
-    prune_server
     if [[ "$PAIR_MODE" == "1" ]]; then
       RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
       export RUSHDINO_HOME="$PAIR_HOME"
     fi
     echo "[run] Starting server (--once) on ${SERVER_URL}…"
     cd "$HOME"
+    if [[ "$CLEAN_DB" == "1" ]]; then
+      RUSHDINO_HOST=127.0.0.1 \
+      RUSHDINO_PORT="$API_PORT" \
+      RUSH_DINO_API_SECRET="$SECRET" \
+      RUST_LOG="${RUST_LOG:-info}" \
+        exec "$SERVER_BIN" dev --fresh
+    fi
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT="$API_PORT" \
     RUSH_DINO_API_SECRET="$SECRET" \
@@ -262,8 +346,11 @@ if [[ "$MODE" == "server" ]]; then
     RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     export RUSHDINO_HOME="$PAIR_HOME"
   fi
+  if [[ "$CLEAN_DB" == "1" ]]; then
+    clean_dev_db
+  fi
 
-  echo "[run] Server watch: crates/{agent,auth,catalog,cli,common,providers,security,server}, Cargo.toml"
+  echo "[run] Server watch: crates/{agent,auth,cli,common,plugins,providers,security,server}, Cargo.toml"
   cd "$ROOT"
   RUSHDINO_HOST=127.0.0.1 \
   RUSHDINO_PORT="$API_PORT" \
@@ -273,12 +360,8 @@ if [[ "$MODE" == "server" ]]; then
       -d 0.3 \
       --why \
       -w crates/agent \
-      -w crates/auth \
-      -w crates/catalog \
       -w crates/cli \
       -w crates/common \
-      -w crates/providers \
-      -w crates/security \
       -w crates/server \
       -w Cargo.toml \
       -s "$SERVER_CMD"
@@ -326,6 +409,7 @@ TAIL_PID=""
 SERVER_LOG="${TMPDIR:-/tmp}/rushdino-dev-server.log"
 
 cleanup() {
+  stop_pid_file "${RUSHDINO_DESKTOP_PID_FILE:-}"
   if [[ -n "$TAIL_PID" ]] && kill -0 "$TAIL_PID" >/dev/null 2>&1; then
     kill -TERM "$TAIL_PID" >/dev/null 2>&1 || true
   fi
@@ -375,7 +459,6 @@ s.close()
       echo "[run] Building rushdino-cli…"
       (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     fi
-    prune_server
     if [[ "$PAIR_MODE" == "1" ]]; then
       env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
     fi
@@ -385,6 +468,13 @@ s.close()
       unset RUSHDINO_URL RUSHDINO_SERVER
       if [[ "$PAIR_MODE" == "1" ]]; then
         export RUSHDINO_HOME="$PAIR_HOME"
+      fi
+      if [[ "$CLEAN_DB" == "1" ]]; then
+        RUSHDINO_HOST=127.0.0.1 \
+        RUSHDINO_PORT="$API_PORT" \
+        RUSH_DINO_API_SECRET="$SECRET" \
+        RUST_LOG="${RUST_LOG:-info}" \
+          exec "$SERVER_BIN" dev --fresh
       fi
       RUSHDINO_HOST=127.0.0.1 \
       RUSHDINO_PORT="$API_PORT" \
@@ -398,6 +488,9 @@ s.close()
     (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     if [[ "$PAIR_MODE" == "1" ]]; then
       env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
+    fi
+    if [[ "$CLEAN_DB" == "1" ]]; then
+      clean_dev_db
     fi
     echo "[run] Starting watched server on ${RUSHDINO_URL}…"
     (
@@ -414,12 +507,8 @@ s.close()
           -d 0.3 \
           --why \
           -w crates/agent \
-          -w crates/auth \
-          -w crates/catalog \
           -w crates/cli \
           -w crates/common \
-          -w crates/providers \
-          -w crates/security \
           -w crates/server \
           -w Cargo.toml \
           -s "$SERVER_CMD"
@@ -473,7 +562,7 @@ echo "[run] Dev state: $RUSHDINO_DESKTOP_DEV_STATE"
 if [[ "$DESKTOP_ONLY" == "1" ]]; then
   echo "[run] Server:    static"
 else
-  echo "[run] Server watch: crates/{agent,auth,catalog,cli,common,providers,security,server}, Cargo.toml"
+  echo "[run] Server watch: crates/{agent,auth,cli,common,plugins,providers,security,server}, Cargo.toml"
 fi
 
 run_desktop

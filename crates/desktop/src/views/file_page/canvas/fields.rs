@@ -751,14 +751,14 @@ mod tests {
     use crate::models::canvas::board::Info;
 
     #[test]
-    fn a_frames_own_colors_come_most_used_first() {
+    fn own_colors_extracts_valid_hex_colors_sorted_by_frequency() {
         let source = "<p style='color:#FFF;background:#112233'>#1 #abcd</p><b style='color:#fff'>";
         let colors: Vec<_> = own_colors(source).into_iter().map(color_text).collect();
         assert_eq!(colors, ["#ffffff", "#112233"]);
     }
 
     #[test]
-    fn a_color_keeps_its_digits_from_the_field_to_the_file() {
+    fn parsed_color_round_trips_exact_hex_and_handles_empty_fill() {
         for text in ["#0a1b2c", "#ff001080", "#777777", "#5b5bd6", "#ffffff"] {
             let color = parsed_color(text).unwrap();
             assert_eq!(color_text(color), text);

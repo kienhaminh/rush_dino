@@ -141,7 +141,7 @@ fn of_the_system() -> Option<Accent> {
                 seen.set(color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()));
             }
         });
-        crate::web_page::appearance(dark)?.performAsCurrentDrawingAppearance(&see);
+        crate::runtime::sandbox::appearance(dark)?.performAsCurrentDrawingAppearance(&see);
         let color = seen.take()?;
         let part = |part: f64| part as f32;
         Some(Hsla::from(gpui::Rgba {
@@ -189,7 +189,7 @@ pub(super) mod tests {
     // Failure cases: white words on a yellow button, a tick or a link nobody can see, an accent
     // so far from what was picked that it is another colour.
     #[test]
-    fn every_accent_the_mac_offers_is_read_and_still_itself() {
+    fn accent_palette_preserves_hue_and_wcag_contrast_for_all_macos_accents() {
         for (name, light, dark) in OFFERED {
             let accent = offered(light, dark);
             for plain in [RushTheme::light(), RushTheme::dark()] {
@@ -224,7 +224,7 @@ pub(super) mod tests {
 
     // Failure case: with an orange or a red accent, a bot at work looks as if it waits or failed.
     #[test]
-    fn an_accent_leaves_the_colors_that_mean_something() {
+    fn custom_accent_preserves_semantic_dot_series_and_text_colors() {
         for plain in [RushTheme::light(), RushTheme::dark()] {
             let rush = plain.with_accent(offered(0xF7821B, 0xF7821B));
             for tone in [DotTone::Live, DotTone::Attention, DotTone::Ok, DotTone::Bad] {
@@ -239,7 +239,7 @@ pub(super) mod tests {
     // going back to Multicolor.
     #[cfg(feature = "visual-snapshot")]
     #[gpui::test]
-    fn the_theme_follows_what_was_picked_and_goes_back(cx: &mut gpui::TestAppContext) {
+    fn theme_applies_and_reverts_custom_accent_selection(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);

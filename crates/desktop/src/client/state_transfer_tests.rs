@@ -100,18 +100,7 @@ fn cli_differences_are_informational_and_do_not_require_installation() {
 }
 
 #[test]
-fn names_join_like_a_sentence() {
-    let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(join_names(&names(&["codex"])), "codex");
-    assert_eq!(join_names(&names(&["codex", "claude"])), "codex and claude");
-    assert_eq!(
-        join_names(&names(&["codex", "claude", "agy"])),
-        "codex, claude and agy"
-    );
-}
-
-#[test]
-fn the_server_status_reads_as_the_server_writes_it() {
+fn transfer_status_deserializes_server_json_payload() {
     let status: TransferStatus = serde_json::from_value(json!({
         "format": 1,
         "schemaVersion": 20261210,

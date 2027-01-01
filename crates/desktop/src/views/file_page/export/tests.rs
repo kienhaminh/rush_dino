@@ -113,7 +113,7 @@ fn part(file: &[u8], name: &str) -> String {
 // Failure cases: what is typed and not saved yet is not in the file, or a table past what the page
 // holds ends in the middle.
 #[gpui::test]
-fn a_table_leaves_as_it_is_on_the_screen(cx: &mut TestAppContext) {
+fn table_export_includes_unsaved_edits_and_evaluated_formulas(cx: &mut TestAppContext) {
     let shop = "Item,Price\nDesk,120\nAll,=B2*2\n";
     let (opened, cx) = Opened::open(cx, "export-table", &[("Shop.csv", shop)]);
     let formats = ["Excel (.xlsx)", "Results Without Formulas (.csv)"];
@@ -134,7 +134,7 @@ fn a_table_leaves_as_it_is_on_the_screen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_table_the_page_holds_in_part_leaves_whole(cx: &mut TestAppContext) {
+fn partial_table_export_writes_complete_file(cx: &mut TestAppContext) {
     let mut long = "Item,Price\n".to_owned();
     while long.len() < 9 * 1024 * 1024 {
         long.push_str(&"A desk for the room at the end of the hall,1\n".repeat(1_000));
@@ -152,7 +152,9 @@ fn a_table_the_page_holds_in_part_leaves_whole(cx: &mut TestAppContext) {
 // Failure cases: the picture beside the document is not found, the front matter stands in the
 // text, or a picture is lost without a word.
 #[gpui::test]
-fn a_document_leaves_with_its_pictures(cx: &mut TestAppContext) {
+fn document_word_export_embeds_images_strips_frontmatter_and_warns_missing(
+    cx: &mut TestAppContext,
+) {
     let text = "---\ntitle: Kế hoạch\n---\nChào\n\n![Hình](img/b.svg) ![Thiếu](img/no.png)\n";
     let drawing = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"/>";
     let files = [("Plan.md", text), ("img/b.svg", drawing)];
@@ -171,7 +173,7 @@ fn a_document_leaves_with_its_pictures(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_page_leaves_with_its_files_and_what_it_keeps(cx: &mut TestAppContext) {
+fn html_page_export_inlines_stylesheet_and_sidecar_data(cx: &mut TestAppContext) {
     let files = [
         (
             "Plan.html",
@@ -193,7 +195,7 @@ fn a_page_leaves_with_its_files_and_what_it_keeps(cx: &mut TestAppContext) {
 // Failure cases: the menu stays locked after the choice of a file is given up, or a file that
 // cannot be written is lost without a word.
 #[gpui::test]
-fn an_export_that_does_not_happen_leaves_the_menu_as_it_was(cx: &mut TestAppContext) {
+fn export_handles_cancel_write_error_and_subsequent_retry(cx: &mut TestAppContext) {
     let (opened, cx) = Opened::open(cx, "export-none", &[("A.csv", "a\n1\n")]);
     assert_eq!(opened.export(cx, Format::Excel, None), None);
     assert_eq!(opened.said(cx), None);
@@ -209,7 +211,7 @@ fn an_export_that_does_not_happen_leaves_the_menu_as_it_was(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn plain_text_has_no_other_type(cx: &mut TestAppContext) {
+fn plain_text_file_offers_no_export_formats(cx: &mut TestAppContext) {
     let (opened, cx) = Opened::open(cx, "export-text", &[("a.txt", "a")]);
     assert!(opened.formats(cx).is_empty());
 }

@@ -4,11 +4,28 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Team & Tasks: Delegate granular `<resource>:<action>` permissions across bots (`bots:create/update/delete/grant`, `tasks:create/assign/cancel`), coordinate parallel peers via self-picked tasks with `depends_on` ordering and `resources` locks, and remove legacy bot-to-bot mailbox/group chat overhead across server and Desktop.
+* Desktop: Replace legacy Groups/Board/bot-to-bot mailbox UI with the `/api/tasks` view (dependencies, resource locks, create/cancel/delete) and unify peer chat on `bot:{id}` conversations.
+* Intelligent UI: Replace the custom YAML widget DSL with a 100% pure-Rust JSX engine (`crates/desktop/jsx`) supporting streaming auto-close, `useState` hook reconciliation, and native GPUI rendering for ` ```ui ` blocks.
+* Compaction: Cap effective context windows at 500k tokens, scale compaction thresholds to 80% of each model's window, and automatically compact mid-loop before background or multi-step runs overflow.
+* Chat: Keep messaging bots naturally while they work—bots steer mid-task or stop cleanly on request without breaking tool history.
+* Routines: Schedule recurring or one-shot background checks per bot that report natural updates directly in chat.
+* Tracing: Record per-bot execution traces, token usage, and prompt-cache hit metrics via `/api/traces` and `/api/metrics`.
 * Memory: All bots share one memory instead of separate notes per bot, Space and chat.
 
 * Brain: Memory, History and Skills share one plain layout, items under short headings.
 
 * Memory: Older memories and guidance still in use become ordinary notes; the rest is removed.
+* Desktop: Prioritize local server setup and mark remote servers as Coming soon.
+* Composer: Paste clipboard images, Finder files, and long text blocks; click attachments to preview.
+* Composer: Pick enabled skills with `/` in Main chat and stop active runs directly.
+* Dictation: Improve macOS microphone reliability and add record-and-transcribe fallback.
+* Chat: Keep bot status in the transcript instead of pinning over messages and let bots answer waiting tasks directly.
+* My Space: Keep local sync linked across local server port changes.
+* Brain: Group Memory and Skills lists into sheets with clearer row hierarchy.
+* Desktop: Remove Home and Needs You from the sidebar; bots confirm directly in chat.
+
+## v0.2.1 (2026-12-30)
 
 * Groups: See active bots together in one row above the message box.
 

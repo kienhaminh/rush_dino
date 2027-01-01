@@ -152,7 +152,7 @@ You can edit files of up to 8 MB, about 100,000 rows. Larger ones show their sta
 
 ## Per-file team chat
 
-Every file in a Space has its own group chat. Click the chat button in the page header to show it beside the file. Say what you want done, and the bots whose role it touches take a part each, work on the file and report back in one message. [Groups](groups.md) describes how they split the work.
+Every file in a Space has its own side chat. Click the chat button in the page header to show it beside the file. Say what you want done, and coordinate parallel follow-up work via [Tasks & Permissions](tasks.md).
 
 - What you select in a song, a video, a canvas or a slide goes with your message, so the bots know what *"make this louder"* is about. The chat box shows it as **Selected**. Click its **×** to leave it out.
 - Each bot at work has a named cursor on the page. It rests on the place the bot took on, such as *Drums* or a heading, and moves to what the bot just changed.

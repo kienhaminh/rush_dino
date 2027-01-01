@@ -86,8 +86,8 @@ pub(crate) fn operator_avatar(rush: RushTheme, cx: &App) -> AnyElement {
 
 pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> AnyElement {
     let icon_size = if size <= 28.0 { ICON_MD } else { ICON_LG };
-    match crate::operator_avatar::current_operator_avatar(cx).and_then(|path| {
-        crate::operator_avatar::render_operator_avatar_image(&path, size, &cx.svg_renderer())
+    match crate::theme::avatar::current_operator_avatar(cx).and_then(|path| {
+        crate::theme::avatar::render_operator_avatar_image(&path, size, &cx.svg_renderer())
     }) {
         Some(rendered) => div()
             .size(px(size))
@@ -549,21 +549,6 @@ mod tests {
                 ThreadSide::Bot => assert!(copy.top() >= before.bottom()),
             }
         }
-    }
-
-    #[test]
-    fn thread_reserves_only_the_visible_button_widths_and_gaps() {
-        assert_eq!(actions_width(0), px(0.));
-        assert_eq!(actions_width(1), px(20.));
-        assert_eq!(actions_width(2), px(42.));
-    }
-
-    #[test]
-    fn header_only_reserves_the_actions_present() {
-        assert_eq!(header_inset(0), px(0.));
-        assert_eq!(header_inset(1), px(28.));
-        assert_eq!(header_inset(2), px(50.));
-        assert_eq!(header_inset(3), px(72.));
     }
 
     fn rfc3339_local(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> String {

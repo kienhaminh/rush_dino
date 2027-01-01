@@ -1,5 +1,0 @@
-name: tool_search
-description: >-
-  Load tools for this turn. Retry candidates by exact name. Deferred:
-fields:
-  query: Up to 3 comma-separated names, tool.action, English keywords or * to list.

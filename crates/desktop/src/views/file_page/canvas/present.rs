@@ -21,14 +21,14 @@ use serde_json::{Value, json};
 use super::FilePage;
 use super::deck::turn_by;
 use super::running::Web;
-use crate::app_menu::{CloseWindow, EndShow, SHOW};
 use crate::client::PageFiles;
 use crate::models::canvas::board::{Command, Said};
 use crate::models::canvas::markup;
 use crate::models::spaces::file_name;
+use crate::platform::menu::{CloseWindow, EndShow, SHOW};
+use crate::runtime::sandbox::{PageEvent, encoded};
 use crate::theme::TypeScale as _;
 use crate::theme::{TYPE_BODY, toolbar_button};
-use crate::web_page::{PageEvent, encoded};
 
 /// How often the slide is asked whether it is there, and how often it may leave that open. Out of
 /// sight it may take its time.
@@ -155,7 +155,7 @@ impl FilePage {
                 .as_ref()
                 .map(|display| WindowBounds::Windowed(display.bounds())),
             display_id: there.map(|display| display.id()),
-            app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
+            app_id: Some(crate::platform::macos::APP_BUNDLE_ID.to_owned()),
             titlebar: None,
             is_movable: false,
             ..WindowOptions::default()

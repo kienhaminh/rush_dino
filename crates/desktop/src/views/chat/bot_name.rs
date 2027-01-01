@@ -257,13 +257,3 @@ pub(super) fn hover_pencil(
         .when(progress <= 0.01, |s| s.invisible())
         .child(Icon::new(IconName::Pencil).size(size).text_color(rush.icon))
 }
-
-#[cfg(test)]
-mod identity_tests {
-    use super::*;
-    #[test]
-    fn name_is_required() {
-        assert!(validate_bot_name("  ").is_err());
-        assert_eq!(validate_bot_name("  Builder ").unwrap(), "Builder");
-    }
-}

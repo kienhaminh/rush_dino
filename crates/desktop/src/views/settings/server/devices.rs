@@ -18,8 +18,8 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::client::{ApiClient, ServerKind, connect_code::ConnectCode};
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::client::{ApiClient, ServerKind, connect::ConnectCode};
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, NavSection};
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
@@ -94,10 +94,11 @@ impl DevicesState {
 
 /// Whether Settings lists Devices: only a remote server has other computers to manage.
 pub fn devices_visible(state: &AppState) -> bool {
-    state
-        .active_server
-        .as_ref()
-        .is_some_and(|server| server.kind == ServerKind::Remote)
+    crate::state::REMOTE_SERVERS_ENABLED
+        && state
+            .active_server
+            .as_ref()
+            .is_some_and(|server| server.kind == ServerKind::Remote)
 }
 
 pub fn parse_devices(value: &Value) -> Result<Vec<DeviceEntry>, String> {
@@ -803,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn says_when_a_device_was_last_used() {
+    fn device_detail_formats_last_used_relative_time() {
         let device = |last_seen_at| DeviceEntry {
             id: "dev_a".to_owned(),
             name: "Mac".to_owned(),

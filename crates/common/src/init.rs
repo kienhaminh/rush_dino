@@ -4,7 +4,9 @@ use std::{
 };
 
 use crate::error::Result;
-use crate::templates;
+
+const CONFIG_TOML: &str = include_str!("../templates/config.toml");
+const CREDENTIALS_TOML: &str = include_str!("../templates/credentials.toml");
 
 /// Returns the RushDino data directory. Default is always `~/.rushdino`.
 /// Use `RUSHDINO_HOME` to override.
@@ -55,14 +57,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         fs::create_dir_all(home.join(dir))?;
     }
 
-    #[cfg(not(any(test, feature = "test-support")))]
-    crate::asset_sync::ensure_bundled_core_skills(home)?;
-    #[cfg(any(test, feature = "test-support"))]
-    crate::asset_sync::sync_skills_from_dir(
-        home,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/skills"),
-    )?;
-
     write_if_missing(
         &home.join("config.toml"),
         default_config_template(home).as_bytes(),
@@ -108,7 +102,7 @@ fn write_if_missing(path: &Path, content: &[u8]) -> Result<()> {
 }
 
 fn default_config_template(home: &Path) -> String {
-    templates::CONFIG_TOML
+    CONFIG_TOML
         .replace(
             "\"{home_path}\"",
             &toml::Value::String(home.display().to_string()).to_string(),
@@ -120,7 +114,7 @@ fn default_config_template(home: &Path) -> String {
 }
 
 fn default_credentials_template() -> &'static str {
-    templates::CREDENTIALS_TOML
+    CREDENTIALS_TOML
 }
 
 /// Only the owner may enter the runtime home, whatever the umask: it holds the database, logs
@@ -150,7 +144,3 @@ fn secure_if_unix(path: &Path) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "init_tests.rs"]
-mod tests;

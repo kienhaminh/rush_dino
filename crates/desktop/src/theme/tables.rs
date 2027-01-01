@@ -726,7 +726,7 @@ mod tests {
     // Failure cases: a cut-off table gives no sign that it goes on, the sign stays on a side
     // with nothing more, or the table grows past the chat instead of scrolling.
     #[gpui::test]
-    fn a_table_wider_than_the_chat_scrolls_and_says_so(cx: &mut TestAppContext) {
+    fn data_table_scrolls_horizontally_and_toggles_edge_indicators(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);
@@ -767,7 +767,7 @@ mod tests {
     // Failure cases: a table that fits still offers to open, a button does nothing or covers
     // another, or the whole table opens past the window with no way to reach the rest of it.
     #[gpui::test]
-    fn only_a_cut_off_table_opens_whole_and_within_the_window(cx: &mut TestAppContext) {
+    fn data_table_shows_expand_dialog_only_when_clipped(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);

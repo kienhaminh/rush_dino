@@ -11,8 +11,8 @@ use objc2_web_kit::WKContentRuleList;
 
 use super::super::super::keep_app_keys;
 use super::{FilePage, Said, Shown, Zoom};
+use crate::runtime::sandbox::{self, PageEvent, WebPage, css};
 use crate::theme::RushTheme;
-use crate::web_page::{self, PageEvent, WebPage, css};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -84,7 +84,7 @@ impl FilePage {
             return;
         }
         let (ready, rules) = oneshot::channel();
-        web_page::with_rules(mtm, move |result| {
+        sandbox::with_rules(mtm, move |result| {
             let _ = ready.send(result);
         });
         let path_epoch = self.path_epoch;

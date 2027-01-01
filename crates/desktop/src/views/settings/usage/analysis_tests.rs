@@ -2,8 +2,8 @@ use serde_json::json;
 
 use super::analysis::{
     BottlenecksResponse, Change, CohortFilter, CompareResponse, Dimension, GroupBy,
-    PromptCacheReport, UsageTab, bottlenecks_path, cache_path, compare_path, compare_ready,
-    compare_rows, group_label, groups_path, has_breakdown, prompt_totals, short_id, visible_tab,
+    PromptCacheReport, bottlenecks_path, cache_path, compare_path, compare_ready, compare_rows,
+    group_label, groups_path, has_breakdown, prompt_totals, short_id,
 };
 use super::model::MetricsRange;
 use super::tools::{
@@ -11,16 +11,6 @@ use super::tools::{
     bucket_covered, cell_available, error_rate, filter_tools, heatmap_cell, heatmap_dates,
     intensity, no_calls_line, quality, rate_tone, tool_options, zone_label,
 };
-
-#[test]
-fn hidden_tabs_fall_back_to_overview() {
-    assert_eq!(visible_tab(UsageTab::Compare, true), UsageTab::Compare);
-    assert_eq!(
-        visible_tab(UsageTab::Compare, false),
-        UsageTab::Overview,
-        "Developer mode off"
-    );
-}
 
 #[test]
 fn analysis_routes_escape_their_values() {
@@ -47,7 +37,7 @@ fn analysis_routes_escape_their_values() {
 }
 
 #[test]
-fn compare_waits_for_a_filter_and_marks_changes() {
+fn compare_rows_computes_deltas_polarity_and_missing_values() {
     let mut a = CohortFilter::default();
     assert!(!compare_ready(&a, &CohortFilter::default()));
     a.set(Dimension::Agent, "main".into());
@@ -116,7 +106,7 @@ fn breakdown_totals_multiply_means_by_calls() {
 }
 
 #[test]
-fn bottlenecks_read_like_the_web() {
+fn bottlenecks_response_formats_sections_and_trace_links() {
     let r: BottlenecksResponse = serde_json::from_value(json!({
         "promptParts": [{ "part": "toolResults", "tokens": 12000, "share": 0.25, "within": "history", "traceIds": ["p1", "p2"] }],
         "tools": [{ "name": "bash", "calls": 3, "resultTokens": 9000, "meanResultTokens": 3000, "carriedTokens": 18000 }],
@@ -156,7 +146,7 @@ fn bottlenecks_read_like_the_web() {
 }
 
 #[test]
-fn cache_lines_say_what_was_reported() {
+fn prompt_cache_report_formats_last_call_and_summary_lines() {
     let r: PromptCacheReport = serde_json::from_value(json!({
         "points": [{ "callIndex": 12, "model": "m", "promptTokens": 41000, "cacheReadTokens": null }],
         "summary": { "calls": 20, "reportedCalls": 18, "cacheReadTokens": 300000, "hitRate": 0.6 }

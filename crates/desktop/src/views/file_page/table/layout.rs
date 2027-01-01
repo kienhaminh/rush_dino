@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pointer_finds_what_is_under_it() {
+    fn layout_spot_hit_tests_headers_edges_scrolled_cells_and_bounds() {
         let mut layout = layout(None);
         assert_eq!(layout.spot(at(10.0, 10.0)), Spot::Corner);
         assert_eq!(layout.spot(at(90.0, 10.0)), Spot::Letter(0));
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_is_brought_into_view_and_one_in_view_moves_nothing() {
+    fn layout_scrolled_to_reveals_offscreen_cell_and_preserves_visible_cell() {
         let mut layout = layout(None);
         assert_eq!(layout.scrolled_to(Place::new(2, 0), 0.0), (0.0, 0.0));
         assert_eq!(layout.scrolled_to(Place::new(9, 2), 0.0), (40.0, 104.0));

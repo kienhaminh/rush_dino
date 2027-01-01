@@ -11,9 +11,9 @@ use super::super::{FilePage, spawn_api};
 use crate::models::spaces::{
     PageVersion, SavedBy, ago, has_versions, is_page, join_path, parent_path,
 };
+use crate::runtime::sandbox::RUNS;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{RushTheme, action_icon, ghost_button};
-use crate::web_page::RUNS;
 
 #[cfg(target_os = "macos")]
 use super::running::Running;
@@ -486,7 +486,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_link_of_the_page_opens_the_file_beside_it(cx: &mut gpui::TestAppContext) {
+    fn open_beside_reports_missing_link_and_opens_existing_relative_file(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let space = runtime.block_on(async {
@@ -529,7 +531,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_earlier_version_is_looked_at_and_put_back(cx: &mut gpui::TestAppContext) {
+    fn document_version_preview_and_restore_round_trip(cx: &mut gpui::TestAppContext) {
         // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();

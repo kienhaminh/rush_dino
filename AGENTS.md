@@ -1,27 +1,34 @@
 # Working style
 
-- Choose an approach that fits the task and preserve unrelated edits. When delegating, verify each subagent’s findings against the source and validate the integrated result yourself.
-- When I push back, judge the feedback on its merits: defend your reasoning if it holds, investigate if unsure, or name the exact mistake and fix it if wrong.
-- If your approach hits an obstacle, pivot within the task scope and keep going. Stop only for my instructions, a policy, or a real technical dependency.
-- Before you start, tell me in a sentence or two what you plan to do. While you work, give me a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
+- Fit the approach to the task and preserve unrelated edits; verify delegated findings against source and validate the integrated result.
+- Judge pushback on its merits: defend sound reasoning, investigate uncertainty, or name and fix mistakes directly.
+- Pivot within task scope around obstacles; stop only for user instructions, policy, or a real technical dependency.
+- State a 1–2 sentence plan before starting, and post a short update alongside tool calls when starting a major phase, pivoting, or launching slow work.
 
-## Boundaries
+## Design & structure
 
-- Files in `crates/catalog/skills/` ship to product bots. They do not instruct contributors.
+- Understand the codebase layout, boundaries, and end-to-end flow before editing, then design a cohesive change that fits the whole architecture.
+- Write focused tests in `<crate>/tests/` first to lock down observable behavior, invariants, and real failure/recovery paths—never test trivial wiring, defaults, or private implementation details.
+- Keep one independent test per distinct behavior; prefer real local state (temporary SQLite/files) over mocks, mocking only at external boundaries (network, LLM, clock).
+- Keep edits minimal and surgical—consolidate shared logic into one canonical abstraction and retain only active code paths.
+- Encapsulate each domain and integration behind one boundary interface; extend existing abstractions when adding variants, introduce a new interface only when the existing contract cannot express it, and keep callers free of variant branching.
+- Default symbols to private or `pub(crate)`—expose `pub` only for real external callers (never solely for tests), and avoid pass-through wrappers or speculative indirection.
+- Before naming new files, types, schemas, or routes, consult [GLOSSARY.md](GLOSSARY.md) and sibling modules (never copy retired legacy names): use 1-word file, module-scoped, and REST resource segment names (no hyphenated compounds or verb suffixes), 2-word unambiguous public types and re-exports, canonical suffixes (`New<X>`, `<X>Update`, `<X>Store`, `*Query`, `*Request`), and methods on owning structs over `build_*` free functions.
+- Give each file one clear responsibility, group cohesive modules into domain folders, put pure shared utilities in helper modules, and keep `mod.rs` to declarations and re-exports only.
+- Centralize each crate's tunable constants in `src/constants.rs`, and keep shared cross-crate protocol constants in one shared crate.
+- Back state with minimal single-source schemas; return recoverable tool errors so bots can adapt or ask the user.
 
 ## Project conventions
 
-- For product changes, consult the [user documentation](https://docs.rushdino.app) and update [landing/content/docs/](landing/content/docs/) when user-facing behavior changes.
-- UI: before writing or changing any UI surface, follow [DESIGN_RULES.md](DESIGN_RULES.md) and reuse the surface's shared components/tokens first. For `crates/desktop/`, missing components go into `crates/desktop/src/theme/` first and Cargo commands run from `crates/desktop/`.
-- For model changes, keep provider settings out of shared prompts and preserve operator instructions, tool contracts and required output formats.
-- When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [context.rs](crates/agent/src/engine/context.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
-- After a task's branch is merged into `dev`, remove that task's worktree and delete its branch locally and on the remote. Leave other worktrees and branches alone.
-- Changelog: for each user-facing change, add one short bullet (under ~15 words) under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) formatted as `* <Area>: <what changed for the user>` (append `(#PR)` when known; combine follow-up commits for one change into one bullet, describe visible behavior rather than code internals, and skip internal-only refactors or test-only edits). `scripts/release.sh` promotes `## Unreleased` and publishes it to CLI (`v*`) and Desktop (`desktop-v*`) GitHub Releases.
+- Treat `crates/agent/skills/` as product-bot skills only.
+- Docs: consult [user docs](https://docs.rushdino.app) and update [landing/content/docs/](landing/content/docs/) when user-facing behavior changes.
+- UI: follow [DESIGN_RULES.md](DESIGN_RULES.md) and reuse shared components/tokens first; in `crates/desktop/`, place shared components under `src/theme/` and run Cargo from `crates/desktop/`.
+- Prompts: keep prompts in Markdown separate from code, shared rules separate from editable bot instructions, provider settings out of prompts, operator instructions and tool contracts intact, each rule in one place, and the prompt cache prefix stable across turns.
+- Git: after merging a task branch into `dev`, remove its worktree and delete its local and remote branch.
+- Changelog: add one short user-facing bullet (`* <Area>: <visible change>`) under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md), combining follow-ups into one bullet.
 
 ## Verification
 
-While iterating, run relevant tests as needed. Before finishing a task, scope formatting, Clippy and tests to the affected code and its dependents. For focused checks, use `scripts/check.sh focus <crate-directory> [--lib] [test-substring]` or `scripts/check.sh focus scripts [test_module]`.
-
-Run the default `scripts/check.sh` gate only before merging into `dev`. Reserve `scripts/check.sh full` for nightly checks. On macOS, `scripts/check.sh --worktree <branch>` checks a committed branch in a disposable worktree.
-
-Before committing, run `cargo fmt --all` at the root and `cargo fmt` in `crates/desktop/`. Report what you verified and any remaining limits.
+- Iterate with targeted tests; before finishing, audit newly added symbol names and `pub` visibility against [GLOSSARY.md](GLOSSARY.md) and sibling modules, and scope fmt, Clippy, and tests to affected crates (`scripts/check.sh focus <crate-dir> [--lib] [test-substring]` or `scripts/check.sh focus scripts [test_module]`).
+- Run `scripts/check.sh` only before merging into `dev`; reserve `scripts/check.sh full` for nightly checks.
+- Before committing, run `cargo fmt --all` at root and `cargo fmt` in `crates/desktop/`; report what was verified and any limits.

@@ -1,54 +1,35 @@
 [workspace]
 members = [
-  "crates/client-rpc",
-  "crates/local-client",
   "crates/common",
-  "crates/widgets",
-  "crates/catalog",
-  "crates/video",
-  "crates/documents",
-  "crates/providers",
-  "crates/context",
   "crates/agent",
-  "crates/dreaming",
-  "crates/security",
   "crates/server",
   "crates/cli",
-  "crates/auth",
-  "crates/workspace-hack",
 ]
-exclude = ["crates/desktop"]
+exclude = [
+  "crates/desktop",
+]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
-edition = "2021"
+version = "0.2.1"
+edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-anyhow = "1"
-arc-swap = "1.7"
 base64 = "0.22"
 async-trait = "0.1"
 axum = { version = "0.7", features = ["ws", "macros"] }
 chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10"
 clap = { version = "4.5", features = ["derive"] }
-colored = "2"
-dialoguer = "0.11"
 dirs = "5"
 figment = { version = "0.10", features = ["env", "toml"] }
 futures = "0.3"
 hex = "0.4"
-ipnet = "2"
 pulldown-cmark = "0.13.0"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "blocking", "http2", "gzip", "brotli"] }
-schemars = "1"
-self-replace = "1.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-semver = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio-rustls", "migrate", "chrono"] }
 thiserror = "1"
@@ -61,7 +42,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-walkdir = "2"
 
 [profile.dev.package."*"]
 # Compile all external crates (crates.io deps) without debug info.

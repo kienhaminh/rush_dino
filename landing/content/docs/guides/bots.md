@@ -10,14 +10,14 @@ RushDino starts with **Dino** (Main), your primary assistant. Whenever a workflo
 ```mermaid
 flowchart LR
   Operator["You (Operator)"] --> Dino["Dino (Main)"]
-  Dino <-->|Direct message| Peer["Peer Teammate"]
-  Peer <-->|Group chat| Other["Another Peer"]
+  Dino -->|Create / Assign| Tasks["Shared Task Queue"]
+  Tasks -->|Self-pick with resource locks| Peer["Peer Teammate"]
   Operator -. Direct chat .-> Peer
 ```
 
-- **Main conversation:** Talk to Dino in one continuous thread. Dino is an equal peer bot except it cannot be deleted, and serves as the default landing chat.
+- **Main conversation:** Talk to Dino in one continuous thread. Dino is an equal peer bot except it cannot be deleted, starts with full permissions, and serves as the default landing chat.
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
-- **Group chats:** Bots can create or use a shared thread when several teammates need to coordinate — see [Groups](groups.md).
+- **Shared tasks & permissions:** Coordinate parallel specialists with full scope, dependencies, and resource locks — see [Tasks & Permissions](tasks.md).
 
 Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table.
 
@@ -33,36 +33,11 @@ In a direct Desktop chat, Dino and teammates normally send a note separately, fo
 
 Bots use `send_user` for these messages. Intelligent UI also works in Markdown with a fenced `ui` block. Telegram uses text replies and its own channel tools for media.
 
-## Board
+## Tasks
 
-To remember a personal task without starting work, say “Put review the budget in my backlog. I’ll handle it.” The **Backlog** column appears when you have open personal items. A due date on a tracked item does not start a bot.
+Ask Dino or any permitted bot to create background work in the shared **Tasks** queue (`Cmd+6`). Each task carries a self-contained `scope`, `acceptance_criteria`, optional `depends_on` prerequisites, and `resources` locks so parallel peers never overwrite the same files or targets.
 
-In the same conversation, ask to see your list, mark the item done or assign it to a bot. Assigning the item starts work on the existing card. Bots list only tasks visible in that conversation. You can keep tracking work in chat with Board turned off.
-
-Ask any bot in its direct chat or a group to work in the background. For example, “Draft two independent versions of the product announcement and bring each back here.” A bot can work on two tasks at a time while you keep chatting. Quick questions can stay in chat.
-
-Bots can find available specialists by role and ask them to check a proposal or take on part of the work. In a group, they can only assign work to members. A bot working on an assignment can check its own progress and its direct assignments. The bot handling your request weighs conflicting recommendations and explains significant trade-offs.
-
-Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Assigned cards show the bot handling the work. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
-
-Select a card to open **Task Details** in a drawer over the right side of the board. The columns keep their width and position. Review the result, waiting reason and related assignments without leaving the board. Select another visible card to switch tasks, or close the panel to see the full board. Use the original chat to change the brief, reassign work or cancel it. Revising instructions keeps the task title unless you rename it. If multiple questions are pending, use the question controls or specify which task you mean. A group’s Stop button only stops the discussion.
-
-### Review a submission
-
-When a bot submits a final result, you receive the draft in the original chat. Open the card in **In review** on the desktop Board.
-
-- Compare the result and any saved files with **Completion Criteria**. If the task has no separate criteria, use its brief. Check each item, then choose **Accept** to move that version to **Done**.
-- To return the work, choose **Request Changes**, describe what needs fixing and select **Send Feedback**. The same card returns to the queue. Open **Review History** to compare earlier submissions and feedback. Each new version needs a fresh decision.
-
-When one bot assigns work to another, the assigning bot reviews the submission before dependent work can proceed. If that review needs file inspection or human judgment, or the bot cannot reach a decision after two rounds of changes, review the assignment yourself on the Board. Internal steps a bot assigns to itself can complete automatically. Existing tasks keep their previous completion behavior.
-
-### Working together
-
-Grouping tasks keeps related work together. A prerequisite determines when work can start. Independent tasks can run together, even for the same bot. A blocked task releases its slot. Check the reason on the Board and answer in the original conversation.
-
-Each task gets its own working conversation. Include necessary facts in the brief. A task does not inherit the full chat history or desktop permissions. A bot can divide work into child tasks and combine their results. When your bot assigns parts of the same request to teammates, it collects their findings and replies in the original chat. If someone needs your input, it can gather the blockers into a single question.
-
-In a direct desktop chat, a bot can give a reviewer read-only access to specific My Space files you named or it already checked in that chat. Reviewers can inspect a saved MP4. They cannot browse the rest of the folder, edit the original or pass along additional files. A changed file needs a fresh assignment. If delivery is blocked or uncertain, check the destination before requesting another copy.
+Idle bots match and pick eligible tasks automatically, or you can target a specific bot with `assigned_to`. Each task runs in an isolated session, compacts mid-loop automatically if context grows large (effective window capped at 500k tokens), and reports the finished result back to the originating chat. See [Tasks & Permissions](tasks.md) for permission delegation details.
 
 ## Bot details
 
@@ -167,13 +142,11 @@ Connected tools are available to every bot. Use the menu beside a connection to 
 
 ## Peer coordination & live awareness
 
-All bots (including **Dino**) can receive work directly. They coordinate through the Board and chat.
+All bots (including **Dino**) are equal peers and coordinate through the shared **Tasks** queue and shared **Memory**:
 
-- **Direct teammate messages (`message_bot`):** Ask a teammate a quick question or share information. Use `tasks` to assign a separate deliverable.
-- **Optional group chats:** Bots decide on their own when multiple teammates need a shared room — see [Groups](groups.md).
-- **Team lookup:** Bots can look up teammates and linked work when they need help or context.
-- **Mid-turn teammate updates:** A group turn can use updates from the same discussion. Private messages stay outside the group. These updates are strictly separate from your own operator instructions.
-- **Soft file/directory overlap guard:** Before editing or writing a file another active bot recently modified in the same file or folder, the first attempt pauses with a heads-up naming that teammate so the bots can check in with each other first; retrying proceeds normally.
+- **Shared tasks (`tasks`):** Create scoped deliverables with `acceptance_criteria`, `depends_on`, and `resources` locks so idle teammates self-pick eligible work without conflicts — see [Tasks & Permissions](tasks.md).
+- **Delegated permissions:** `main` holds all `<resource>:<action>` permissions by default and can delegate subsets (including `bots:grant`) to specialist bots such as a PM.
+- **Shared memory:** All bots read and update the same shared knowledge base so context stays aligned without noisy bot-to-bot chats.
 
 You can ask any bot to coordinate with teammates:
 
@@ -213,8 +186,6 @@ A bot can work on several tasks at once and keep chatting with you. It can also 
 
 If an open choice would change the plan, the bot can recommend an option and ask you before assigning work that depends on your answer.
 
-A bot usually handles a single deliverable itself. It can ask for an independent specialist check when the answer could change a decision. When a request needs several substantial independent contributions, the bot you asked coordinates them and returns one combined answer in the original chat. In a direct Desktop chat, the coordinating bot keeps recent messages leading up to approval, its working draft and web references from the handoff. Teammates receive their own assignments without this private history. Open a Board card to review the task and return to the original chat to answer questions or stop work. A quick exchange between bots stays in messages.
+Each assigned task runs on its own and delivers its result directly to the original conversation when it finishes, without replacing your bot’s reply with a Board placeholder. A quick exchange between bots stays in messages.
 
-In direct desktop chat, ask for a reply in chat or a new Markdown document. If you leave the format open, the bot can decide when it combines the results. The bot that delivers the document can create one new file without giving the other bots access to your folders. Missing folders are created as needed. The Board verifies the saved version before sending its link. If the bot omitted a promised file, it gets one more attempt without repeating finished assignments. If a write is still pending, the Board pauses for review. Check the linked computer and the destination before resuming.
-
-Each new assignment gets a title. If a bot omits it, the Board uses the first meaningful line of the request. The coordinating bot starts with short previews of long reports and can read more from its completed assignments. Open a task to see its full result.
+Each new assignment gets a title. If a bot omits it, the Board uses the first meaningful line of the request. Open a task to see its full result.

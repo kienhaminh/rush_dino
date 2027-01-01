@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refusal_is_passed_on_and_cancelling_stops_waiting() {
+    async fn callback_error_redirect_returns_url_and_cancel_stops_waiting() {
         let listener = LoopbackRedirect::bind().await.unwrap();
         let port = listener.port;
         let (_cancel_tx, cancel) = oneshot::channel();

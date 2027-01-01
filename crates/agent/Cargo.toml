@@ -4,45 +4,23 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-test-support = ["rushdino-documents/test-support"]
-
 [dependencies]
 async-trait.workspace = true
-axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
-chrono-tz.workspace = true
 futures.workspace = true
-iana-time-zone = "0.1"
-libc = "0.2"
-pulldown-cmark.workspace = true
-rand.workspace = true
-regex = "1"
 reqwest.workspace = true
-schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-tracing.workspace = true
 uuid.workspace = true
-walkdir.workspace = true
-rushdino-catalog = { path = "../catalog" }
-rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-common = { path = "../common" }
-rushdino-documents = { path = "../documents" }
-rushdino-widgets = { path = "../widgets" }
-rushdino-context = { path = "../context" }
-rushdino-providers = { path = "../providers" }
-rushdino-security = { path = "../security" }
-rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
-rust-stemmers = "1.2.0"
 
-[dev-dependencies]
-tempfile = "3"
-rushdino-common = { path = "../common", features = ["test-support"] }
-rushdino-documents = { path = "../documents", features = ["test-support"] }
-rushdino-providers = { path = "../providers", features = ["test-support"] }
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"

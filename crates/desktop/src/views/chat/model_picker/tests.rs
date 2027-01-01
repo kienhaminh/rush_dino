@@ -92,7 +92,7 @@ fn found(query: &str, in_use: &[InUse], spent: &[&str]) -> Vec<String> {
 // Failure cases: a long catalog that buries the providers after it, or whose few are the first
 // by letter; a chosen model that is folded away; what bots use left for the user to look for.
 #[test]
-fn the_list_starts_with_what_bots_use_and_folds_long_catalogs() {
+fn catalog_rows_lists_in_use_first_and_folds_long_providers() {
     let catalog = catalog();
     let chosen = choice("router", "lab/other-3");
     let in_use = [
@@ -132,7 +132,7 @@ fn the_list_starts_with_what_bots_use_and_folds_long_catalogs() {
 // Failure cases: a list that fits says the same model twice; a provider that has not answered
 // looks like one with no models.
 #[test]
-fn a_short_list_repeats_nothing_and_says_what_is_missing() {
+fn catalog_rows_omits_in_use_for_short_lists_and_shows_provider_states() {
     let known = HashMap::from([
         ("codex".to_owned(), models(json!([{"id": "gpt-6.3-astra"}]))),
         ("claude".to_owned(), Vec::new()),
@@ -160,7 +160,7 @@ fn a_short_list_repeats_nothing_and_says_what_is_missing() {
 // Failure cases: a search that stays within one provider, or needs the name spelled as its
 // maker spells it; an old version before the new one.
 #[test]
-fn a_search_goes_over_every_provider_by_words() {
+fn catalog_search_matches_normalized_words_across_providers() {
     let both = ["claude-opus-5-5", "anthropic/claude-opus-5.5"];
     for query in [
         "opus 5",
@@ -188,7 +188,7 @@ fn a_search_goes_over_every_provider_by_words() {
 // Failure cases: a provider with no quota left stands before one that can answer; the model
 // that bots use stands after its equals.
 #[test]
-fn a_search_puts_what_works_and_what_is_used_first() {
+fn catalog_search_prioritizes_in_use_models_and_available_providers() {
     assert_eq!(
         found(
             "opus 5",
@@ -214,7 +214,7 @@ fn agent(id: &str, model: Option<&str>, resolved: Option<&str>) -> AgentSummary 
 // Failure cases: a model listed once for each bot; the bot's own model after others'; a bot that
 // saved no model left out.
 #[test]
-fn models_in_use_are_told_once_with_their_bots() {
+fn models_in_use_deduplicates_by_model_and_formats_bot_summary() {
     let agents = [
         agent("main", None, Some("gpt-6.3-astra")),
         agent("ada", Some("claude-opus-5-5"), None),
@@ -291,7 +291,7 @@ mod keys {
     // Failure cases: the keys do nothing, or stop at a heading; a search leaves the highlight on
     // a line that is gone; Return on a folded catalog closes the picker.
     #[gpui::test]
-    fn the_keys_walk_the_list_from_the_search_field(cx: &mut TestAppContext) {
+    fn model_picker_keyboard_navigates_filters_and_expands_folded_catalog(cx: &mut TestAppContext) {
         let (picker, cx) = opened(cx);
         let claude = |n: usize| choice("claude", &format!("model-{n}"));
         assert_eq!(highlight(&picker, cx), Stop::Model(Place::InUse, claude(1)));

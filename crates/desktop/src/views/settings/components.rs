@@ -5,7 +5,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     self, CONTROL_HEIGHT, GROUP_INSET, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO,

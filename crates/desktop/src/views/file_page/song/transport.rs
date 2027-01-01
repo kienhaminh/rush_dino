@@ -63,7 +63,7 @@ impl FilePage {
         };
         let time = |text: String, size: gpui::Pixels, color: Hsla| {
             div()
-                .font_family(crate::fonts::MONO_FONT_FAMILY)
+                .font_family(crate::platform::fonts::MONO_FONT_FAMILY)
                 .type_size(size)
                 .text_color(color)
                 .child(text)

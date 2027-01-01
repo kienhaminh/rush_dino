@@ -1,0 +1,11 @@
+{
+  "id": "design",
+  "name": "Design",
+  "version": "1.0.0",
+  "description": "Design interfaces and canvases, generate images and review rendered results.",
+  "category": "design",
+  "skills": ["visual-design", "frontend-design", "emil-design-eng", "canvas-design", "image-generator", "visual-critique"],
+  "connectors": [],
+  "tools": ["generate_image", "canvas"],
+  "views": ["canvas"]
+}

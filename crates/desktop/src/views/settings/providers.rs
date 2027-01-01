@@ -9,8 +9,8 @@ use gpui_component::{Disableable, Icon, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
-use crate::brand_logos::render_provider_logo;
 use crate::models::{CliProviderStatus, SubscriptionMetrics};
+use crate::theme::logos::render_provider_logo;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 

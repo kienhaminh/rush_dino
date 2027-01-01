@@ -1,9 +1,0 @@
-{
-  "id": "web-platform",
-  "name": "Web Platform",
-  "version": "1.0.0",
-  "description": "Modern HTML, CSS, accessibility, layout, and browser JavaScript guides.",
-  "category": "development",
-  "skills": ["modern-web-guidance"],
-  "connectors": []
-}

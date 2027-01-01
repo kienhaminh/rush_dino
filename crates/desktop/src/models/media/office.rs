@@ -965,7 +965,7 @@ mod tests {
 
     // Failure case: a presentation is read while it is half copied, and is said to be broken.
     #[test]
-    fn a_file_still_being_written_waits() {
+    fn is_whole_rejects_incomplete_zip_and_accepts_complete_or_non_zip_files() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Plan.pptx");
         let whole = |content: &[u8]| {

@@ -263,6 +263,91 @@ impl ActivityLabel {
     }
 }
 
+/// Three pulsing dots on a `line_size` row while a bot is thinking before it reports a step or
+/// streams text. Respects [`motion_allowed`].
+pub fn thinking_dots(id: impl Into<SharedString>, line_size: Pixels, rush: &RushTheme) -> Div {
+    div()
+        .w(px(20.0))
+        .h(line_height(line_size))
+        .flex_shrink_0()
+        .child(ThinkingDots {
+            id: id.into(),
+            color: rush.live_text,
+            dark: rush.is_dark,
+        })
+}
+
+#[derive(Clone, IntoElement)]
+struct ThinkingDots {
+    id: SharedString,
+    color: Hsla,
+    dark: bool,
+}
+
+// Only the cached child requests frames so ticks never invalidate the roster virtual list.
+struct ThinkingDotsSlot(gpui::Entity<ThinkingDots>);
+
+impl gpui::RenderOnce for ThinkingDots {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!(
+            "thinking-dots-{}-{}-{}",
+            self.id,
+            self.dark,
+            motion_allowed(cx),
+        ));
+        let slot = window.use_keyed_state(key, cx, |_, cx| ThinkingDotsSlot(cx.new(|_| self)));
+        slot.read(cx)
+            .0
+            .clone()
+            .cached(gpui::StyleRefinement::default().size_full())
+    }
+}
+
+impl gpui::Render for ThinkingDots {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let dots = self.clone();
+        if !motion_allowed(cx) {
+            return dots.static_frame().into_any_element();
+        }
+        div()
+            .size_full()
+            .with_animation(
+                "thinking-dots",
+                super::thinking_dots_cycle(),
+                move |_, t| dots.frame(t),
+            )
+            .into_any_element()
+    }
+}
+
+impl ThinkingDots {
+    fn frame(&self, t: f32) -> Div {
+        h_flex()
+            .size_full()
+            .items_center()
+            .gap(px(3.0))
+            .children((0..3).map(|i| {
+                div()
+                    .size(px(4.0))
+                    .rounded(RADIUS_PILL)
+                    .bg(self.color.opacity(super::thinking_dot_opacity(t, i)))
+            }))
+    }
+
+    fn static_frame(&self) -> Div {
+        h_flex()
+            .size_full()
+            .items_center()
+            .gap(px(3.0))
+            .children((0..3).map(|_| {
+                div()
+                    .size(px(4.0))
+                    .rounded(RADIUS_PILL)
+                    .bg(self.color.opacity(0.75))
+            }))
+    }
+}
+
 /// A state as a 6px dot: filled, or a `textSubtle` ring while idle.
 pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
     let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);

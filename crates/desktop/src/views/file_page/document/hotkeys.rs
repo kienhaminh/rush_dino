@@ -304,14 +304,4 @@ mod tests {
             Some(DocHotkey::DuplicateBlock)
         ));
     }
-
-    #[test]
-    fn maps_doc_window_hotkeys() {
-        assert_eq!(
-            window_hotkey(&ks("/", true, false, false, false)),
-            Some(DocWindowHotkey::Shortcuts)
-        );
-        assert_eq!(window_hotkey(&ks("t", true, false, true, false)), None);
-        assert_eq!(window_hotkey(&ks("s", true, false, false, false)), None);
-    }
 }

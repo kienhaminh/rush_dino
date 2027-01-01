@@ -9,8 +9,8 @@ mod native {
     use crate::my_space::MySpace;
     use gpui::{AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size};
     use rushdino_desktop::{
-        assets::RushAssets, fonts, models::spaces::FileKind, state::AppState, theme,
-        views::file_page::snapshot::page,
+        models::spaces::FileKind, platform::fonts, state::AppState, theme,
+        theme::assets::RushAssets, views::file_page::snapshot::page,
     };
     use std::{
         sync::Arc,
@@ -92,7 +92,7 @@ mod native {
             gpui_component::init(app);
             markdown_editor::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|_| {
                 let mut s = AppState::new_idle();
                 s.api = Some(space.api.clone());

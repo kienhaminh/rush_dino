@@ -636,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn the_column_settles_what_one_cell_leaves_open() {
+    fn column_habits_disambiguate_decimal_and_thousand_separators() {
         let prices = ["1.200.000", "500.000", "45.500"];
         assert_eq!(again("500.000", &prices).as_deref(), Some("500.000"));
         assert_eq!(

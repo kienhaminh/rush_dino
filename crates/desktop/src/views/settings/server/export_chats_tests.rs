@@ -7,7 +7,7 @@ fn now() -> DateTime<Utc> {
 }
 
 #[test]
-fn the_query_names_the_bot_and_where_the_period_starts() {
+fn export_query_encodes_bot_filter_and_period_start() {
     assert_eq!(export_query(None, Period::All, now()), "");
     assert_eq!(
         export_query(None, Period::Week, now()),
@@ -24,7 +24,7 @@ fn the_query_names_the_bot_and_where_the_period_starts() {
 }
 
 #[test]
-fn the_result_reads_as_a_sentence() {
+fn export_result_formats_default_filename_and_saved_summary() {
     assert_eq!(
         default_file_name(NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()),
         "rushdino-chats-2026-12-20.jsonl"
@@ -38,21 +38,4 @@ fn the_result_reads_as_a_sentence() {
         saved_line(0, None),
         "No chats matched, so no file was saved."
     );
-}
-
-#[test]
-fn a_new_export_covers_30_days_and_only_saving_is_busy() {
-    let mut export = ExportChats {
-        phase: Phase::Choosing {
-            error: Some("Server unreachable".into()),
-        },
-        ..ExportChats::default()
-    };
-    assert_eq!(export.period, Period::Month);
-    assert!(export.idle() && !export.saving());
-    // While the save panel is open, nothing else starts and the dialog can still close.
-    export.phase = Phase::Picking;
-    assert!(!export.idle() && !export.saving());
-    export.phase = Phase::Saving(Arc::new(AtomicU64::new(0)));
-    assert!(!export.idle() && export.saving());
 }

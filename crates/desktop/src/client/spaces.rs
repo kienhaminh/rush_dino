@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{local_disk, local_spaces, local_versions};
+use super::local::{disk, document, spaces, versions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -85,7 +85,7 @@ impl ApiClient {
             use std::io::Read as _;
             const LIMIT: u64 = 32 * 1024 * 1024;
             let mut data = Vec::new();
-            local_disk::file(root, &path)?
+            disk::file(root, &path)?
                 .take(LIMIT + 1)
                 .read_to_end(&mut data)
                 .map_err(|e| e.to_string())?;
@@ -113,7 +113,7 @@ impl ApiClient {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let root = api.local_space_root(&space).ok()?;
-            super::local_document::cover(&root, &path).ok()
+            document::cover(&root, &path).ok()
         })
         .await
         .ok()
@@ -124,9 +124,9 @@ impl ApiClient {
     pub(crate) async fn artifact_text(&self, id: &str, path: &str) -> Result<FileBody, ApiError> {
         let path = path.to_owned();
         self.disk(id, false, move |root| {
-            if super::local_document::is_document(&path) {
-                let (_, size, revision) = local_disk::inspect(root, &path)?;
-                let text = super::local_document::text(root, &path)?;
+            if document::is_document(&path) {
+                let (_, size, revision) = disk::inspect(root, &path)?;
+                let text = document::text(root, &path)?;
                 return Ok(FileBody {
                     path,
                     size,
@@ -135,14 +135,14 @@ impl ApiClient {
                     ..Default::default()
                 });
             }
-            Ok(local_disk::read(root, &path)?.file)
+            Ok(disk::read(root, &path)?.file)
         })
         .await
     }
 
     pub async fn space_read_file(&self, id: &str, path: &str) -> Result<FileContent, ApiError> {
         let path = path.to_owned();
-        self.disk(id, false, move |root| local_disk::read(root, &path))
+        self.disk(id, false, move |root| disk::read(root, &path))
             .await
     }
 
@@ -176,7 +176,7 @@ impl ApiClient {
     ) -> Result<Value, ApiError> {
         let path = crate::models::spaces::join_path(parent, name);
         self.disk(id, true, move |root| {
-            local_disk::create_folder(root, &path).map(|entry| json!(entry))
+            disk::create_folder(root, &path).map(|entry| json!(entry))
         })
         .await
     }
@@ -190,7 +190,7 @@ impl ApiClient {
     ) -> Result<Value, ApiError> {
         let path = crate::models::spaces::join_path(parent, name);
         self.disk(id, true, move |root| {
-            local_disk::create_file(root, &path, kind).map(|entry| json!(entry))
+            disk::create_file(root, &path, kind).map(|entry| json!(entry))
         })
         .await
     }
@@ -204,8 +204,8 @@ impl ApiClient {
     ) -> Result<(), ApiError> {
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_versions::keeping(root, &path, content.as_bytes(), SavedBy::You, || {
-                local_disk::create_bytes(root, &path, &content).map(drop)
+            versions::keeping(root, &path, content.as_bytes(), SavedBy::You, || {
+                disk::create_bytes(root, &path, &content).map(drop)
             })
         })
         .await
@@ -214,7 +214,7 @@ impl ApiClient {
     pub async fn space_delete_entry(&self, id: &str, path: &str) -> Result<Value, ApiError> {
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_spaces::trash_entry(root, &path)?;
+            spaces::trash_entry(root, &path)?;
             Ok(json!({"ok":true}))
         })
         .await
@@ -265,7 +265,7 @@ impl ApiClient {
 
     pub async fn space_canvas(&self, id: &str, path: &str) -> Result<CanvasDetail, ApiError> {
         let path = path.to_owned();
-        self.disk(id, false, move |root| local_disk::open(root, &path))
+        self.disk(id, false, move |root| disk::open(root, &path))
             .await
     }
 
@@ -278,7 +278,7 @@ impl ApiClient {
     ) -> Result<(), ApiError> {
         let canvas = canvas.to_owned();
         self.disk(id, true, move |root| {
-            local_disk::place_frames(root, &canvas, &changes)
+            disk::place_frames(root, &canvas, &changes)
         })
         .await
     }
@@ -292,7 +292,7 @@ impl ApiClient {
     ) -> Result<(), ApiError> {
         let deck = deck.to_owned();
         self.disk(id, true, move |root| {
-            local_disk::change_slides(root, &deck, &from, &to)
+            disk::change_slides(root, &deck, &from, &to)
         })
         .await
     }

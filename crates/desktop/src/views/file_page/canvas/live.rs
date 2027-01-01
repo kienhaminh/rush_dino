@@ -9,14 +9,14 @@ use serde_json::json;
 
 use super::editor::Snapshot;
 use super::{FilePage, Panel, spawn_api};
-use crate::exports;
 use crate::models::canvas::board::{Command, Edit, Field, Info, Said, View};
 use crate::models::canvas::{
     CanvasFrame, DEFAULT_ZOOM, FrameContent, FrameKind, MAX_FRAME_BYTES, find_layer, frame_key,
     index, layer_at, markup, parts,
 };
+use crate::runtime::exports;
+use crate::runtime::sandbox::{self, LookAt, Seen, css};
 use crate::theme::RushTheme;
-use crate::web_page::{self, LookAt, Seen, css};
 
 /// A frame that takes longer than this to start holds up the others.
 const START_LIMIT: Duration = Duration::from_secs(8);
@@ -115,7 +115,7 @@ impl Live {
         if self.drawn {
             return false;
         }
-        web_page::RUNS && self.failed.is_none()
+        sandbox::RUNS && self.failed.is_none()
     }
 
     #[cfg(feature = "visual-snapshot")]
@@ -412,7 +412,7 @@ impl FilePage {
                 "rev": run.map_or(0, |run| run.rev),
                 "look": run.map_or(0, |run| run.look),
                 "url": run.map(|run| {
-                    let name = web_page::encoded(&frame.path);
+                    let name = sandbox::encoded(&frame.path);
                     format!("rushpage://{}/{name}?r={}", run.host, run.rev)
                 }),
             }));

@@ -43,7 +43,7 @@ fn data() -> SpacesData {
 }
 
 #[test]
-fn finds_the_query_the_cursor_ends() {
+fn mention_query_detects_trigger_and_ignores_emails_or_closed_tokens() {
     assert_eq!(mention_query("Ask @de", 7), Some((4, "de")));
     assert_eq!(mention_query("@", 1), Some((0, "")));
     assert_eq!(
@@ -60,7 +60,7 @@ fn finds_the_query_the_cursor_ends() {
 }
 
 #[test]
-fn offers_recent_files_then_folders_then_spaces() {
+fn mention_items_orders_files_folders_and_spaces_with_places() {
     let list = mention_items(&data(), "de");
     let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
     assert_eq!(
@@ -83,7 +83,7 @@ fn offers_recent_files_then_folders_then_spaces() {
 }
 
 #[test]
-fn walks_into_a_folder_and_can_tag_it_whole() {
+fn mention_items_drills_into_folder_and_offers_whole_folder_tag() {
     let list = mention_items(&data(), "assets/");
     assert_eq!(
         list.folder,
@@ -103,7 +103,7 @@ fn walks_into_a_folder_and_can_tag_it_whole() {
 }
 
 #[test]
-fn a_tag_travels_as_a_space_file_link() {
+fn token_reference_formats_percent_encoded_space_link() {
     let item = &mention_items(&data(), "hero").items[0];
     assert_eq!(
         token_reference(&item.token_id(), "@hero.png"),
@@ -115,7 +115,7 @@ fn a_tag_travels_as_a_space_file_link() {
 }
 
 #[test]
-fn a_group_mention_finds_members_by_name_or_slug_without_changing_direct_chat() {
+fn with_members_prepends_matching_group_bots_without_affecting_direct_chat() {
     let bots: Vec<crate::models::AgentSummary> = serde_json::from_value(serde_json::json!([
         {"id":"a","slug":"designer","name":"Mina"},
         {"id":"b","slug":"design-review","name":"Sam"}

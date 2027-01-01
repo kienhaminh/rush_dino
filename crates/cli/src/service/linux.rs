@@ -1,127 +1,124 @@
-use std::{fs, path::PathBuf, process::Command};
+//! Linux systemd user unit generation and `systemctl --user` service control.
+use std::path::Path;
 
-use rushdino_common::{AppError, Result};
+/// Renders a systemd user service unit that runs `rushdino start --foreground`.
+pub fn render_unit(
+    binary: &str,
+    log: &str,
+    working_dir: &Path,
+    rushdino_home: Option<&Path>,
+) -> String {
+    let env_line = rushdino_home
+        .map(|home| format!("Environment=\"RUSHDINO_HOME={}\"\n", home.display()))
+        .unwrap_or_default();
 
-use super::ServiceManager;
+    format!(
+        "[Unit]\n\
+Description=RushDino Server\n\
+After=network-online.target\n\
+\n\
+[Service]\n\
+Type=simple\n\
+ExecStart={binary} start --foreground\n\
+WorkingDirectory={}\n\
+{env_line}\
+Restart=on-failure\n\
+RestartSec=3\n\
+StandardOutput=append:{log}\n\
+StandardError=append:{log}\n\
+\n\
+[Install]\n\
+WantedBy=default.target\n",
+        working_dir.display()
+    )
+}
 
-const UNIT: &str = "rushdino";
+#[cfg(target_os = "linux")]
+mod runtime {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
-pub struct SystemdManager;
+    use rushdino_common::{AppError, Result};
 
-impl SystemdManager {
-    pub fn new() -> Self {
-        Self
-    }
+    use super::render_unit;
+    use crate::{
+        constants::{LINUX_SERVICE_UNIT, LINUX_UNIT_REL_PATH},
+        service::ServiceManager,
+    };
 
-    fn unit_path() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from(".config"))
-            .join("systemd/user/rushdino.service")
-    }
+    pub struct SystemdManager;
 
-    fn unit_content(binary: &str, log: &str) -> String {
-        let working_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let rushdino_home = std::env::var_os("RUSHDINO_HOME")
-            .map(PathBuf::from)
-            .map(|home| fs::canonicalize(&home).unwrap_or(home));
-        super::systemd_unit::render(binary, log, &working_dir, rushdino_home.as_deref())
-    }
-
-    /// Keeps the user manager, and so the service, running without a login session.
-    fn ensure_linger() {
-        let Some(user) = std::env::var_os("USER").and_then(|u| u.into_string().ok()) else {
-            return;
-        };
-        let lingering = Command::new("loginctl")
-            .args(["show-user", &user, "--property=Linger", "--value"])
-            .output()
-            .is_ok_and(|o| super::systemd_unit::lingers(&String::from_utf8_lossy(&o.stdout)));
-        if lingering {
-            return;
+    impl SystemdManager {
+        fn unit_path() -> Result<PathBuf> {
+            let config = dirs::config_dir().ok_or_else(|| {
+                AppError::Agent("cannot resolve config directory for systemd user unit".into())
+            })?;
+            Ok(config.join(LINUX_UNIT_REL_PATH))
         }
-        let enabled = Command::new("loginctl")
-            .args(["enable-linger", &user])
-            .status()
-            .is_ok_and(|status| status.success());
-        if !enabled {
-            eprintln!(
-                "⚠ RushDino stops when you log out and does not start at boot until you run:\n    sudo loginctl enable-linger {user}"
-            );
+
+        fn systemctl(args: &[&str]) -> Result<()> {
+            let out = Command::new("systemctl")
+                .arg("--user")
+                .args(args)
+                .output()?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                return Err(AppError::Agent(format!(
+                    "systemctl --user {} failed: {stderr}",
+                    args.join(" ")
+                )));
+            }
+            Ok(())
+        }
+    }
+
+    impl ServiceManager for SystemdManager {
+        fn is_running(&self) -> bool {
+            Command::new("systemctl")
+                .args(["--user", "is-active", "--quiet", LINUX_SERVICE_UNIT])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        }
+
+        fn install_and_start(
+            &self,
+            binary: &str,
+            log: &str,
+            working_dir: &Path,
+            rushdino_home: &Path,
+        ) -> Result<()> {
+            let unit_path = Self::unit_path()?;
+            if let Some(parent) = unit_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let unit = render_unit(binary, log, working_dir, Some(rushdino_home));
+            fs::write(&unit_path, unit)?;
+
+            Self::systemctl(&["daemon-reload"])?;
+            Self::systemctl(&["enable", "--now", LINUX_SERVICE_UNIT])?;
+            Self::systemctl(&["restart", LINUX_SERVICE_UNIT])
+        }
+
+        fn stop(&self) -> Result<()> {
+            if !self.is_running() {
+                return Ok(());
+            }
+            Self::systemctl(&["stop", LINUX_SERVICE_UNIT])
+        }
+
+        fn status_line(&self) -> String {
+            if self.is_running() {
+                format!("systemd ({LINUX_SERVICE_UNIT}): running")
+            } else {
+                format!("systemd ({LINUX_SERVICE_UNIT}): stopped")
+            }
         }
     }
 }
 
-impl ServiceManager for SystemdManager {
-    fn is_running(&self) -> bool {
-        Command::new("systemctl")
-            .args(["--user", "is-active", UNIT])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-
-    fn install_and_start(&self, binary_path: &str, log_path: &str) -> Result<()> {
-        // Always rewrite the unit file so the binary path stays current after rebuilds.
-        let unit = Self::unit_path();
-        if let Some(parent) = unit.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&unit, Self::unit_content(binary_path, log_path))?;
-
-        // Reload systemd unit files so the new content is picked up.
-        Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status()
-            .map_err(|e| AppError::Agent(format!("systemctl daemon-reload failed: {e}")))?;
-
-        // Stop any running instance so we always start fresh with the current binary.
-        if self.is_running() {
-            let _ = Command::new("systemctl")
-                .args(["--user", "stop", UNIT])
-                .status();
-        }
-
-        let status = Command::new("systemctl")
-            .args(["--user", "enable", "--now", UNIT])
-            .status()
-            .map_err(|e| AppError::Agent(format!("systemctl enable failed: {e}")))?;
-
-        if !status.success() {
-            return Err(AppError::Agent(format!(
-                "systemctl enable --now exited with status {status}"
-            )));
-        }
-
-        Self::ensure_linger();
-        Ok(())
-    }
-
-    fn stop(&self) -> Result<()> {
-        let status = Command::new("systemctl")
-            .args(["--user", "stop", UNIT])
-            .status()
-            .map_err(|e| AppError::Agent(format!("systemctl stop failed: {e}")))?;
-
-        if !status.success() {
-            return Err(AppError::Agent(format!(
-                "systemctl stop exited with status {status}"
-            )));
-        }
-
-        Ok(())
-    }
-
-    fn status_line(&self) -> String {
-        Command::new("systemctl")
-            .args(["--user", "status", UNIT])
-            .output()
-            .map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default()
-    }
-}
+#[cfg(target_os = "linux")]
+pub use runtime::SystemdManager;

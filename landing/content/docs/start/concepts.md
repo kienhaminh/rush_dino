@@ -1,6 +1,6 @@
 ---
 title: "Core Concepts"
-description: "How Bots, Groups, Routines, Spaces, Memory, Dreaming, and Skills work together."
+description: "How Bots, Tasks, Routines, Spaces, Memory, Dreaming, and Skills work together."
 ---
 
 RushDino is built for a single operator. Everything — your conversation history, files, memory, and credentials — lives on the host you choose.
@@ -8,7 +8,7 @@ RushDino is built for a single operator. Everything — your conversation histor
 ## Team & collaboration
 
 - **[Bots & Roles](../guides/bots.md):** You start with **Dino** (Main) in one continuous chat, and can add specialized peer teammates with their own instructions, model tier, and tool permissions.
-- **[Groups](../guides/groups.md):** Write once in a shared chat; the bots whose role it touches split the work and report back together.
+- **[Tasks & Permissions](../guides/tasks.md):** Queue scoped work with dependencies and resource locks so parallel peers claim tasks cleanly without stepping on each other.
 - **[Routines](../guides/routines.md):** Schedule recurring background checks that stay quiet until a condition is met, or post updates to Desktop or Telegram.
 
 ## Workspaces

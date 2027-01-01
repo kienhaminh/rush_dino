@@ -11,9 +11,9 @@ use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     self, KeyboardStop as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,

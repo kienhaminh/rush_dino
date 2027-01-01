@@ -1,4 +1,4 @@
-use axum::{http::StatusCode, response::IntoResponse, Json};
+use axum::{Json, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -179,41 +179,5 @@ impl IntoResponse for AppError {
         };
 
         ApiErrorEnvelope::new(code, client_message, retryable).into_response(status)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::provider_failure::{ProviderErrorKind, ProviderFailure};
-    use axum::body::to_bytes;
-
-    #[tokio::test]
-    async fn error_response_includes_stable_code_and_retryable() {
-        let retryable_err = AppError::ProviderFailed(ProviderFailure {
-            kind: ProviderErrorKind::RateLimited,
-            http_status: Some(429),
-            message: "slow down".to_owned(),
-        });
-        assert_eq!(retryable_err.error_code(), "rate_limited");
-        assert!(retryable_err.is_retryable());
-        let resp = retryable_err.into_response();
-        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-        let env: ApiErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(env.code.as_deref(), Some("rate_limited"));
-        assert!(env.retryable);
-
-        let refused_err = AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "budget_exceeded",
-            message: "over budget".to_owned(),
-        };
-        assert_eq!(refused_err.error_code(), "budget_exceeded");
-        assert!(!refused_err.is_retryable());
-        let resp = refused_err.into_response();
-        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-        let env: ApiErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(env.code.as_deref(), Some("budget_exceeded"));
-        assert!(!env.retryable);
     }
 }

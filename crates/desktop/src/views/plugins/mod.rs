@@ -16,8 +16,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::plugins::{PluginRecord, PluginsLoad};
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
 use crate::state::AppState;
 use crate::theme::TypeScale as _;

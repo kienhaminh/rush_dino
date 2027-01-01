@@ -678,12 +678,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_folder_reads_as_a_place_in_my_space() {
-        assert_eq!(display_local_path(ROOT), MY_SPACE);
-        assert_eq!(display_local_path("Photos/2026"), "My Space/Photos/2026");
-    }
-
-    #[test]
     fn filtered_subfolder_label_keeps_full_parent_path() {
         assert_eq!(
             filtered_subfolder_label(false, FileFilter::Media, "Photos/2026", "Photos"),

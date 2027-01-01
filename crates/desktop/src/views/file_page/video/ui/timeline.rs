@@ -471,7 +471,6 @@ impl FilePage {
         if frame != v.position {
             v.position = frame;
             v.leave_window();
-            v.retouch.settle();
             if !v.has_timeline() {
                 // At most one composite in flight while dragging a cold timeline.
                 if v.opening_sources.is_none() && v.frame_request.is_none() {

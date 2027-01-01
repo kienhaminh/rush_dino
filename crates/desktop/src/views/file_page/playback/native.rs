@@ -521,7 +521,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_poisoned_stream_stops_and_wakes_the_player_even_on_drop() {
+    fn poisoned_stream_stops_and_wakes_player_on_drop() {
         use futures::FutureExt as _;
 
         for drop_first in [false, true] {
@@ -629,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_opens_before_the_short_reserve_can_run_out() {
+    fn buffer_limit_expands_reserve_near_preview_loop_boundary() {
         let buffer = Buffer {
             target: RESERVE,
             ..Default::default()

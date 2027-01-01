@@ -5,12 +5,12 @@ use gpui::{App, Context};
 
 use super::FilePage;
 use crate::client::PageFiles;
-use crate::exports::{self, Exported, Frame, Written, off_thread, without};
 use crate::models::canvas::FrameKind;
 use crate::models::export::page;
 use crate::models::spaces::{FileKind, file_stem};
+use crate::runtime::exports::{self, Exported, Frame, Written, off_thread, without};
+use crate::runtime::sandbox::Take;
 use crate::views::file_page::export::{Export, Format};
-use crate::web_page::Take;
 
 impl FilePage {
     pub(in super::super) fn canvas_formats(&self) -> Vec<(Format, &'static str)> {
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_picked_frame_says_what_it_can_be(cx: &mut TestAppContext) {
+    fn canvas_export_formats_match_selection_and_inlines_svg_assets(cx: &mut TestAppContext) {
         let files = [
             ("Home/Login.html", LOGIN),
             ("Home/Card.svg", CARD),
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_deck_leaves_without_its_skipped_slides(cx: &mut TestAppContext) {
+    fn deck_export_formats_and_excludes_skipped_slides(cx: &mut TestAppContext) {
         let list = r#"{"slides": [{"file": "A.html", "skip": true}, {"file": "B.html"}]}"#;
         let files = [("A.html", LOGIN), ("B.html", LOGIN), ("slides.json", list)];
         let (deck, cx) = Canvas::open_file(cx, "Export.slides", &files, 2);

@@ -10,28 +10,25 @@ test-support = []
 [dependencies]
 axum.workspace = true
 base64.workspace = true
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-semver.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 figment.workspace = true
 hex.workspace = true
+hmac = "0.12"
+ipnet = "2.9"
 pulldown-cmark.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml = "0.9"
 sha2.workspace = true
 sqlx.workspace = true
+subtle = "2.6"
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
-uuid.workspace = true
-rushdino-catalog = { path = "../catalog" }
-rushdino-client-rpc = { path = "../client-rpc" }
-rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }

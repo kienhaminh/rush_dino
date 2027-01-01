@@ -142,7 +142,7 @@ impl Table {
 // Failure cases: the first letter of a word is lost, or the last word typed is not in the file; a
 // row someone else wrote comes out in another form.
 #[gpui::test]
-fn typing_goes_into_the_picked_cell_and_only_its_row_is_written_anew(cx: &mut TestAppContext) {
+fn table_typing_navigates_rows_and_preserves_untouched_csv_formatting(cx: &mut TestAppContext) {
     let text = SHOP.replace("Lamp,Light", "\"Lamp\", Light");
     let (table, cx) = Table::open(cx, "typing.csv", &text);
     table.click(cx, "A6", Modifiers::none());
@@ -163,7 +163,7 @@ fn typing_goes_into_the_picked_cell_and_only_its_row_is_written_anew(cx: &mut Te
 
 // Failure case: an input method writes "tiếng" letter by letter, and each step starts a new cell.
 #[gpui::test]
-fn a_word_put_together_by_an_input_method_stays_whole(cx: &mut TestAppContext) {
+fn table_ime_composition_commits_whole_word_to_cell(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "ime.csv", "a,b\n");
     table.click(cx, "B1", Modifiers::none());
     let field = table
@@ -185,7 +185,7 @@ fn a_word_put_together_by_an_input_method_stays_whole(cx: &mut TestAppContext) {
 // Failure cases: Escape writes what was typed; deleting in an open cell empties the cell; an
 // arrow in an opened cell leaves it.
 #[gpui::test]
-fn an_opened_cell_is_a_text_and_escape_leaves_it_as_it_was(cx: &mut TestAppContext) {
+fn table_cell_edit_supports_cursor_navigation_escape_cancel_and_undo(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "opened.csv", SHOP);
     table.click(cx, "A2", Modifiers::none());
     cx.simulate_keystrokes("f2 left left");
@@ -207,7 +207,7 @@ fn an_opened_cell_is_a_text_and_escape_leaves_it_as_it_was(cx: &mut TestAppConte
 // Failure case: the field broke its text by the width it had while no cell was open, and covered
 // the rows below.
 #[gpui::test]
-fn an_opened_cell_is_as_high_as_its_row(cx: &mut TestAppContext) {
+fn table_open_cell_editor_matches_row_height_and_expands_on_wrap(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "height.csv", SHOP);
     for cell in ["E2", "B2"] {
         table.click(cx, cell, Modifiers::none());
@@ -225,7 +225,7 @@ fn an_opened_cell_is_as_high_as_its_row(cx: &mut TestAppContext) {
 // Failure cases: a click while a formula is written closes the cell; a drag names one cell; the
 // open bracket makes the sum a fault.
 #[gpui::test]
-fn a_formula_takes_the_cells_that_are_pointed_at(cx: &mut TestAppContext) {
+fn table_formula_editing_inserts_dragged_range_reference(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "formula.csv", SHOP);
     table.click(cx, "D5", Modifiers::none());
     cx.simulate_input("=sum(");
@@ -284,7 +284,7 @@ fn cells_are_copied_with_their_formulas_and_pasted_from_other_programs(cx: &mut 
 // Failure cases: sorting while rows are hidden, or a paste over them, changes rows out of sight
 // without a word; a deleted range takes the hidden rows in it along.
 #[gpui::test]
-fn hidden_rows_are_left_alone(cx: &mut TestAppContext) {
+fn table_filtered_paste_and_delete_skip_hidden_rows(cx: &mut TestAppContext) {
     let text = "Item,Kind\nDesk,Room\nLamp,Light\nRug,Room\nBulb,Light\n";
     let (table, cx) = Table::open(cx, "hidden.csv", text);
     table.click(cx, "B3", Modifiers::none());
@@ -334,7 +334,7 @@ fn sorting_keeps_the_names_and_the_total_and_can_be_undone(cx: &mut TestAppConte
 // Failure cases: what a formula fills cannot be seen, picked, found or copied, because no cell of
 // the file is there; it is written into the file; what is typed there is lost without a word.
 #[gpui::test]
-fn the_cells_a_formula_fills_are_cells_of_the_table(cx: &mut TestAppContext) {
+fn table_spill_formula_cells_support_selection_copy_find_and_spill_error(cx: &mut TestAppContext) {
     let text = "Item,Kind,Price,Found\n\
         Desk,Room,120,\"=FILTER(A2:C4,B2:B4=\"\"Light\"\")\"\n\
         Lamp,Light,35.5,\nBulb,Light,4,\n";
@@ -382,7 +382,7 @@ fn the_cells_a_formula_fills_are_cells_of_the_table(cx: &mut TestAppContext) {
 
 // Failure case: rows are sorted by a column that stays as it is, and nothing happens.
 #[gpui::test]
-fn rows_are_not_sorted_by_what_a_formula_fills(cx: &mut TestAppContext) {
+fn table_sort_detects_spill_column_and_updates_formula_output(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "still.csv", "n,s\nb,=SORT(A2:A3)\na,\n");
     let still = |cx: &VisualTestContext| {
         table.page.read_with(cx, |page, _| {
@@ -398,7 +398,7 @@ fn rows_are_not_sorted_by_what_a_formula_fills(cx: &mut TestAppContext) {
 
 // Failure case: rows and columns that come in between leave formulas on the old cells.
 #[gpui::test]
-fn formulas_follow_the_cells_they_name(cx: &mut TestAppContext) {
+fn table_row_and_column_edits_rewrite_formulas_and_mark_deleted_refs(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "follow.csv", SHOP);
     table.click(cx, "B3", Modifiers::none());
     table.act(cx, Act::ColsIn { right: false });
@@ -413,7 +413,9 @@ fn formulas_follow_the_cells_they_name(cx: &mut TestAppContext) {
 // Failure cases: a change on disk is lost to what is open here, or the user's own is; the cursor
 // of the bot that made it rests nowhere.
 #[gpui::test]
-fn a_change_from_outside_comes_in_unless_there_is_work_here(cx: &mut TestAppContext) {
+fn table_external_reload_updates_clean_sheet_and_flags_conflict_when_dirty(
+    cx: &mut TestAppContext,
+) {
     let (table, cx) = Table::open(cx, "outside.csv", SHOP);
     std::fs::write(
         &table.file,
@@ -444,7 +446,7 @@ fn a_change_from_outside_comes_in_unless_there_is_work_here(cx: &mut TestAppCont
 // Failure cases: what was typed in the cells is missing from the source, or the other way round;
 // a new table cannot be written in.
 #[gpui::test]
-fn the_source_and_the_cells_are_one_text(cx: &mut TestAppContext) {
+fn table_grid_and_source_view_stay_synchronized(cx: &mut TestAppContext) {
     let name = NewFileKind::Table.default_name();
     let (table, cx) = Table::open(cx, name, "");
     assert_eq!(table.shown(cx), [""; 0]);
@@ -471,7 +473,7 @@ fn the_source_and_the_cells_are_one_text(cx: &mut TestAppContext) {
 // Failure cases: the search looks at formulas, not at what is seen; the last find has no next;
 // "mau" finds no "Màu", or "màu" finds "Mẫu".
 #[gpui::test]
-fn the_search_goes_round_what_the_cells_show(cx: &mut TestAppContext) {
+fn table_find_searches_displayed_values_wraps_and_handles_diacritics(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "find.csv", SHOP);
     cx.simulate_keystrokes("secondary-f");
     cx.simulate_input("light");
@@ -501,7 +503,7 @@ fn the_search_goes_round_what_the_cells_show(cx: &mut TestAppContext) {
 // Failure cases: a click on the empty page under the last row picks that row; a dragged edge
 // starts a selection.
 #[gpui::test]
-fn the_pointer_takes_rows_columns_and_edges(cx: &mut TestAppContext) {
+fn table_pointer_selects_headers_resizes_columns_and_ignores_empty_space(cx: &mut TestAppContext) {
     let (table, cx) = Table::open(cx, "pointer.csv", SHOP);
     let origin = table
         .page

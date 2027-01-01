@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn main_uses_its_saved_shape_and_color_with_its_usual_resting_eyes() {
+    fn resolve_bot_avatar_applies_saved_legacy_shape_and_defaults_expression() {
         let spec = json!({ "shape": "triangle", "color": "red" });
         let resolved = resolve_bot_avatar("main", Some(&spec));
         assert_eq!(resolved.shape, BotAvatarShape::Triceratops);
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seed_matches_the_server_default_avatar_hash() {
+    fn hash_seed_matches_server_default_avatar_hash() {
         // Pinned in crates/agent `template.rs` too: new bots get their stored avatar from it.
         assert_eq!(hash_seed("architect"), 172_442_964);
     }
@@ -439,18 +439,6 @@ mod tests {
             marks.insert(chosen.marking);
         }
         assert_eq!(marks.len(), 4);
-    }
-
-    #[test]
-    fn peer_bots_resolve_deterministically_with_varied_shapes() {
-        let a = resolve_bot_avatar("architect", None);
-        let b = resolve_bot_avatar("builder", None);
-        let r = resolve_bot_avatar("reviewer", None);
-        assert_eq!(a, resolve_bot_avatar("architect", None));
-        assert!(
-            a.shape != b.shape || b.shape != r.shape || a.color.id != b.color.id,
-            "deterministic seeds should differentiate bots"
-        );
     }
 
     fn stacked_cutout(size_px: f32) -> AvatarCutout {
@@ -511,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cutout_grows_the_image_by_the_band_on_each_side() {
+    fn avatar_canvas_px_expands_by_cutout_band_on_both_sides() {
         assert_eq!(avatar_canvas_px(64.0, stacked_cutout(16.0).width()), 80.0);
     }
 
@@ -530,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hundred_roster_images_survive_live_playback() {
+    fn avatar_cache_retains_roster_images_during_live_playback() {
         use rushdino_dino::portrait::Motion;
         let mut cache = AvatarCache::default();
         let key = |i: usize| AvatarCacheKey {

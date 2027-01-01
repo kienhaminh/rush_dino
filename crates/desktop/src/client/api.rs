@@ -15,8 +15,7 @@ use crate::models::{
     ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
     DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
     InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
-    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
-    UpdateStatusSnapshot,
+    SubscriptionMetrics, SystemCapabilitiesResponse, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -151,14 +150,23 @@ pub struct ApiClient {
     credential: Credential,
     client: Client,
     sse_client: Client,
-    coordinator: std::sync::Arc<super::local_coordinator::LocalSpaceCoordinator>,
+    coordinator: std::sync::Arc<super::local::coordinator::LocalSpaceCoordinator>,
+}
+
+fn local_scope_endpoint(base_url: &str, collapse_loopback: bool) -> &str {
+    if collapse_loopback && super::profiles::is_loopback_url(base_url) {
+        "loopback"
+    } else {
+        base_url
+    }
 }
 
 impl ApiClient {
     pub(super) fn local_scope(&self, space: &str) -> String {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
-        for field in [&self.base_url, &self.credential.to_stored(), space] {
+        let endpoint = local_scope_endpoint(&self.base_url, !cfg!(test));
+        for field in [endpoint, self.credential.to_stored().as_str(), space] {
             hash.update(field.as_bytes());
             hash.update([0]);
         }
@@ -188,19 +196,21 @@ impl ApiClient {
             credential,
             client,
             sse_client,
-            coordinator: std::sync::Arc::new(super::local_coordinator::LocalSpaceCoordinator::new()),
+            coordinator: std::sync::Arc::new(
+                super::local::coordinator::LocalSpaceCoordinator::new(),
+            ),
         }
     }
 
     pub fn local_coordinator(
         &self,
-    ) -> &std::sync::Arc<super::local_coordinator::LocalSpaceCoordinator> {
+    ) -> &std::sync::Arc<super::local::coordinator::LocalSpaceCoordinator> {
         &self.coordinator
     }
 
     pub fn space_events(
         &self,
-    ) -> tokio::sync::broadcast::Receiver<super::local_coordinator::SpaceEvent> {
+    ) -> tokio::sync::broadcast::Receiver<super::local::coordinator::SpaceEvent> {
         self.coordinator.subscribe()
     }
 
@@ -498,18 +508,20 @@ impl ApiClient {
         message: &str,
         conversation_id: &str,
         steering: Option<&ChatSteering>,
+        skill_names: &[String],
         request_id: &str,
-        question_id: Option<&str>,
     ) -> Result<ConversationRun, ApiError> {
-        if let Some(steer) = steering.filter(|_| question_id.is_none()) {
+        if let Some(steer) = steering {
             self.steer_run(&steer.run_id, message, request_id).await
         } else {
-            let mut body = json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id });
-            if let Some(id) = question_id {
-                body["questionId"] = json!(id);
-            }
+            let body = json!({ "message": message, "conversationId": conversation_id, "skillNames": skill_names, "requestId": request_id });
             self.post_json("/api/runs", Some(&body)).await
         }
+    }
+
+    pub async fn abort_run(&self, run_id: &str) -> Result<Value, ApiError> {
+        let path = format!("/api/runs/{}/abort", Self::path_segment(run_id));
+        self.send_json(Method::POST, &path, None::<&Value>).await
     }
 
     pub async fn send_direct_message(
@@ -517,12 +529,8 @@ impl ApiClient {
         agent_id: &str,
         message: &str,
         request_id: &str,
-        question_id: Option<&str>,
     ) -> Result<Value, ApiError> {
-        let mut body = json!({"message": message, "requestId": request_id});
-        if let Some(id) = question_id {
-            body["questionId"] = json!(id);
-        }
+        let body = json!({"message": message, "requestId": request_id});
         self.post_json(
             &format!("/api/bots/{}/messages", Self::path_segment(agent_id)),
             Some(&body),
@@ -531,15 +539,6 @@ impl ApiClient {
     }
 
     // --- InputRequests ---
-
-    /// The questions, approvals and paused runs waiting for the user, across every chat.
-    pub async fn list_input_requests(&self) -> Result<Vec<crate::models::InputRequest>, ApiError> {
-        #[derive(serde::Deserialize)]
-        struct Pending {
-            items: Vec<crate::models::InputRequest>,
-        }
-        Ok(self.get::<Pending>("/api/input-requests").await?.items)
-    }
 
     pub async fn resolve_input_request(
         &self,
@@ -732,7 +731,7 @@ impl ApiClient {
         profile_id: &str,
     ) -> Result<Vec<AvailableModel>, ApiError> {
         self.get(&format!(
-            "/api/providers/{}/models",
+            "/api/profiles/{}/models",
             Self::path_segment(profile_id)
         ))
         .await
@@ -743,9 +742,22 @@ impl ApiClient {
         &self,
         patch: &AgentSetupPatch,
     ) -> Result<AgentSummary, ApiError> {
-        let body =
-            serde_json::to_value(patch).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json("/api/bots", Some(&body)).await
+        let mut body = serde_json::Map::new();
+        if let Some(profile_id) = &patch.profile_id {
+            body.insert("profileId".into(), json!(profile_id));
+        }
+        if let Some(model) = &patch.model {
+            body.insert("model".into(), json!(model));
+        }
+        if let Some(effort) = &patch.effort {
+            body.insert("effort".into(), json!(effort));
+        }
+        self.send_json(
+            Method::PATCH,
+            &format!("/api/bots/{}", Self::path_segment(&patch.name)),
+            Some(&Value::Object(body)),
+        )
+        .await
     }
 
     /// Updates a bot without touching unrelated fields. Main's dedicated route is read-only.
@@ -795,8 +807,7 @@ impl ApiClient {
     }
 
     pub async fn rename_main_bot(&self, display_name: &str) -> Result<AgentSummary, ApiError> {
-        let body = json!({ "name": "main", "displayName": display_name });
-        self.post_json("/api/bots", Some(&body)).await
+        self.update_agent_name("main", display_name).await
     }
 
     pub async fn persist_agent(
@@ -806,22 +817,6 @@ impl ApiClient {
         let body =
             serde_json::to_value(request).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         self.post_json("/api/bots", Some(&body)).await
-    }
-
-    pub async fn list_team_activity(
-        &self,
-        agent: Option<&str>,
-        before: Option<&str>,
-        limit: usize,
-    ) -> Result<TeamActivityPage, ApiError> {
-        let mut path = format!("/api/team-activity?limit={limit}&excludeRootSource=telegram_dm");
-        if let Some(agent_id) = agent.map(str::trim).filter(|s| !s.is_empty()) {
-            let _ = write!(path, "&agent={}", Self::path_segment(agent_id));
-        }
-        if let Some(cursor) = before.map(str::trim).filter(|s| !s.is_empty()) {
-            let _ = write!(path, "&before={}", Self::path_segment(cursor));
-        }
-        self.get(&path).await
     }
 
     // --- Settings / Providers / Metrics / Usage ---
@@ -920,6 +915,25 @@ impl ApiClient {
         self.get("/api/dictation/capabilities").await
     }
 
+    pub async fn transcribe_dictation(&self, wav_bytes: Vec<u8>) -> Result<String, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct TranscribeResponse {
+            text: String,
+        }
+        let data = self
+            .request_with(
+                Method::POST,
+                "/api/dictation/transcribe",
+                Some(wav_bytes),
+                "audio/wav",
+                Some(Duration::from_secs(90)),
+            )
+            .await?;
+        let parsed: TranscribeResponse = serde_json::from_slice(&data)
+            .map_err(|e| ApiError::new(format!("Invalid dictation response: {e}"), None, None))?;
+        Ok(parsed.text)
+    }
+
     pub fn dictation_ws_request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
@@ -1008,60 +1022,14 @@ mod request_tests {
             ApiError::new("Server returned HTTP 502", Some(502), None)
         );
     }
-
-    #[test]
-    fn json_decode_failure_identifies_method_and_path() {
-        let cause = serde_json::from_slice::<Value>(b"").unwrap_err();
-        for method in [Method::GET, Method::POST, Method::PUT, Method::PATCH] {
-            let error = decode_json::<Value>(&method, "/api/test", b"").unwrap_err();
-            assert_eq!(
-                error.message,
-                format!("JSON decode error on {method} /api/test: {cause}")
-            );
-        }
-    }
 }
 
-fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, Value) {
-    if agent_id == "main" {
-        fields
-            .as_object_mut()
-            .expect("agent fields are an object")
-            .insert("name".into(), json!("main"));
-        (Method::POST, "/api/bots".into(), fields)
-    } else {
-        (
-            Method::PATCH,
-            format!("/api/bots/{}", ApiClient::path_segment(agent_id)),
-            fields,
-        )
-    }
-}
-
-#[cfg(test)]
-mod agent_update_tests {
-    use super::*;
-
-    #[test]
-    fn main_and_peer_updates_use_their_supported_routes_and_only_requested_fields() {
-        for field in [
-            json!({"displayName": "Dino"}),
-            json!({"description": ""}),
-            json!({"systemPrompt": "Be concise.\n\n## Duties\nReview articles."}),
-            json!({"systemPrompt": ""}),
-            json!({"avatar": {"shape": "circle"}}),
-        ] {
-            let (method, path, body) = agent_update_request("main", field.clone());
-            assert_eq!(method, Method::POST);
-            assert_eq!(path, "/api/bots");
-            assert_eq!(body.get("name"), Some(&json!("main")));
-            assert_eq!(body.as_object().unwrap().len(), 2);
-            let (method, path, body) = agent_update_request("peer/a", field.clone());
-            assert_eq!(method, Method::PATCH);
-            assert_eq!(path, "/api/bots/peer%2Fa");
-            assert_eq!(body, field);
-        }
-    }
+fn agent_update_request(agent_id: &str, fields: Value) -> (Method, String, Value) {
+    (
+        Method::PATCH,
+        format!("/api/bots/{}", ApiClient::path_segment(agent_id)),
+        fields,
+    )
 }
 
 pub(crate) fn websocket_url(base_url: &str, path: &str) -> Result<String, ApiError> {
@@ -1080,6 +1048,35 @@ pub(crate) fn websocket_url(base_url: &str, path: &str) -> Result<String, ApiErr
         ));
     };
     Ok(format!("{ws_base}{path}"))
+}
+
+#[cfg(test)]
+mod local_scope_tests {
+    use super::local_scope_endpoint;
+
+    #[test]
+    fn loopback_urls_collapse_when_enabled_and_remote_urls_stay_distinct() {
+        assert_eq!(
+            local_scope_endpoint("http://127.0.0.1:51371", true),
+            "loopback"
+        );
+        assert_eq!(
+            local_scope_endpoint("http://127.0.0.1:57978", true),
+            "loopback"
+        );
+        assert_eq!(
+            local_scope_endpoint("http://localhost:28847", true),
+            "loopback"
+        );
+        assert_eq!(
+            local_scope_endpoint("https://dino.example.com:8443", true),
+            "https://dino.example.com:8443"
+        );
+        assert_eq!(
+            local_scope_endpoint("http://127.0.0.1:51371", false),
+            "http://127.0.0.1:51371"
+        );
+    }
 }
 
 #[cfg(test)]

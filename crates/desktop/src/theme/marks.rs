@@ -174,7 +174,7 @@ mod tests {
     // Failure cases: a group melts into the message once the pointer tints it, or the quietest
     // text on it no longer reads.
     #[test]
-    fn a_group_stands_out_on_the_page_and_on_a_message_under_the_pointer() {
+    fn inset_surface_keeps_luminance_separation_and_subtle_text_contrast() {
         for rush in [RushTheme::light(), RushTheme::dark()] {
             for page in [rush.canvas, rush.canvas.blend(rush.message_hover())] {
                 let face = page.blend(rush.inset());
@@ -187,7 +187,7 @@ mod tests {
     // Failure cases: a series drawn in the colour of the one beside it because the Mac wears that
     // accent, one too pale to see on the page, or a chart with more series than hues that starts over from the first.
     #[test]
-    fn no_series_looks_like_the_accent_or_like_another() {
+    fn series_marks_stay_distinct_from_accent_and_meet_contrast_floor() {
         for base in [RushTheme::light(), RushTheme::dark()] {
             let marks = base.marks();
             for accent in [

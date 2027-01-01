@@ -876,7 +876,7 @@ Tổng,,,=SUM(D2:D3),=AVERAGE(E2:E3),=MAX(F2:F3),=NOSUCH(1)
     }
 
     #[test]
-    fn any_name_makes_a_sheet() {
+    fn sheet_name_sanitizes_invalid_chars_and_truncates_to_31_chars() {
         assert_eq!(sheet_name("'Chi tiêu: 12/2026'"), "Chi tiêu  12 2026");
         assert_eq!(sheet_name("[]"), "Sheet1");
         assert_eq!(sheet_name(&"ệ".repeat(40)).chars().count(), 31);

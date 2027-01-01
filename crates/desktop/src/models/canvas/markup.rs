@@ -856,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn elements_come_and_go_whole() {
+    fn delete_duplicate_and_set_attribute_preserve_structure_and_enforce_allowlist() {
         let kind = FrameKind::Html;
         let p = node(PAGE, kind, "p");
         let line = "  <p hidden data-a='1'>One &amp; two</p>\n";

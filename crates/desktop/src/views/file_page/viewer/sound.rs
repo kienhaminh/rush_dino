@@ -13,10 +13,10 @@ use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FilePage, Shown, moment};
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::media::picture::{drawable, light};
 use crate::models::media::sound::{Playing, Sound};
 use crate::models::spaces::human_size;
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     DOCK_CLEARANCE, RADIUS_LG, RushTheme, TYPE_HEADING, TYPE_MICRO, action_icon, dock,

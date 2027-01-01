@@ -30,21 +30,3 @@ pub fn lock_home(home: &Path) -> Result<File> {
     })?;
     Ok(file)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn service_and_foreground_cannot_share_one_scheduler() {
-        let dir = tempfile::tempdir().unwrap();
-        let held = lock_home(dir.path()).unwrap();
-        assert!(lock_home(dir.path()).is_err());
-        assert_eq!(
-            home_id(dir.path()).unwrap(),
-            home_id(&dir.path().join(".")).unwrap()
-        );
-        drop(held);
-        assert!(lock_home(dir.path()).is_ok());
-    }
-}

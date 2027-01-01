@@ -8,20 +8,19 @@ Open **Plugins** from the sidebar to see which capabilities your workspace provi
 
 ## Built-in Plugins
 
-You can switch off the Space browser and still work with linked files through Documents, Design Studio, Music and Video. Open a file from its link in Chat or Board. The editor for that format must be enabled. Device-backed operations still need a connected desktop with permission to use the file.
+You can switch off the Space browser and still work with linked files through Documents, Design Studio, Music and Video. Open a file from its link in Chat or Tasks. The editor for that format must be enabled. Device-backed operations still need a connected desktop with permission to use the file.
 
-RushDino ships these plugins with the app. The first ten are enabled by default unless you have saved a different choice.
+RushDino ships these built-in plugins with the app. **Browser** and **Computer Use** are enabled by default; other built-ins start disabled until you turn them on.
 
 | Plugin | What it provides |
 | --- | --- |
-| Board | Kanban and task details. You can still respond to questions and review submissions in Chat when Board is hidden. |
+| Browser | Browser control when the server permits it (enabled by default). |
+| Computer Use | Control of a permitted connected desktop (enabled by default). |
 | Space | Browse linked files, organize artifacts and work on local pages. |
 | Video | Script writing, footage inspection, editing and rendering. Project operations need a linked device and accessible footage. |
 | Design Studio | Design guidance, canvas editing and image generation with a configured provider. |
 | Documents | Office documents, spreadsheets and presentations. |
 | Software Factory | Implementation, debugging, testing, code review and Git workflows. |
-| Browser | Browser control when the server permits it. |
-| Computer Use | Control of a permitted connected desktop. |
 | Music | Song authoring and editing. |
 | Telegram | Pair bots and exchange messages through configured Telegram accounts. |
 | Web Platform | Optional web development guidance. |

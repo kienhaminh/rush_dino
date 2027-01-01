@@ -18,15 +18,18 @@ use gpui_component::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
+use crate::platform::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
 pub mod accent;
 mod animation;
+pub mod assets;
+pub mod avatar;
 mod choices;
 #[cfg(target_os = "macos")]
 mod clear_window;
 mod dialogs;
 mod focus;
+pub mod logos;
 mod marks;
 pub mod menu;
 mod motion;
@@ -188,7 +191,7 @@ pub trait TypeScale: Styled + Sized {
 
     /// Tabular figures (`tnum`) alongside RushDino's UI OpenType features, for aligned numbers.
     fn tabular_nums(self) -> Self {
-        self.font_features(crate::fonts::ui_tabular_features())
+        self.font_features(crate::platform::fonts::ui_tabular_features())
     }
 }
 
@@ -564,7 +567,7 @@ impl RushTheme {
         }
     }
 
-    /// The same theme for what is drawn on a sheet of the system's glass (`crate::glass`: a popover,
+    /// The same theme for what is drawn on a sheet of the system's glass (`crate::platform::glass`: a popover,
     /// the menu bar's panel), where nothing opaque may cover the sheet: faces are tints of the
     /// text, a field is a lighter pane, and quieter text is the text let through, so it follows
     /// what shines from behind instead of sinking into it.
@@ -1055,7 +1058,7 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 // ---------------------------------------------------------------------------
 // Shared UI primitives. They live here because `theme` is the
 // only crate-visible module shared by chat, settings and spaces; they belong in
-// a `crate::ui` module once one exists.
+// a `crate::render` module once one exists.
 // ---------------------------------------------------------------------------
 
 /// Outer content inset on each side of the work area, below any fixed toolbar.
@@ -1077,7 +1080,7 @@ pub fn toolbar_title<T: Styled>(element: T) -> T {
 /// Standalone page titles above a reading or settings column.
 pub fn page_title<T: Styled>(element: T) -> T {
     element
-        .font_family(crate::fonts::DISPLAY_FONT_FAMILY)
+        .font_family(crate::platform::fonts::DISPLAY_FONT_FAMILY)
         .type_size(TYPE_TITLE)
         .font_weight(gpui::FontWeight::SEMIBOLD)
 }
@@ -1279,7 +1282,7 @@ pub fn color_select(
 /// A color as a file holds it: `#4f46e5`, with two more digits when it lets through what is
 /// behind it. The crate's `to_hex` cuts each part down, so many colors come out one step darker.
 pub fn color_text(color: Hsla) -> String {
-    let text = crate::web_page::css(color);
+    let text = crate::runtime::sandbox::css(color);
     text.strip_suffix("ff")
         .filter(|short| short.len() == 7)
         .map_or(text.clone(), str::to_owned)

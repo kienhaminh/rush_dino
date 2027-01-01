@@ -30,14 +30,14 @@ rushdino status
 Open **RushDino Desktop** and choose **This computer**. Desktop checks for the local server every few seconds. When it appears, click **Use local server**. Closing or quitting Desktop leaves the background service running so scheduled tasks and Telegram messages keep working.
 
 <Tip>
-Want your team running 24/7 while your laptop is asleep? Skip the local server and follow the [Remote Server guide](/install/remote) for Linux VPS, Docker, or Railway.
+Desktop currently prioritizes the local server; remote server pairing in the Desktop app is **Coming soon**. For headless Linux VPS, Docker, or Railway deployments, see the [Remote Server guide](/install/remote).
 </Tip>
 
 ### Reconnect to a server
 
 If Desktop loses the connection, check your network and make sure the server is running. On a Mac, run `rushdino status` and use `rushdino start` if the service has stopped. Click **Try again** or **Reconnect** in the status message.
 
-In **Settings → Server**, click **Reconnect** to retry the current server or **Switch server** to open connection options. In the reconnect dialog, choose **Other connections** to see saved servers or set up another connection. If only live updates are paused, Desktop keeps trying to restore them automatically.
+In **Settings → Server**, click **Reconnect** to retry the local server. Remote server switching and pairing are marked **Coming soon** while Desktop focuses on local server stability. If only live updates are paused, Desktop keeps trying to restore them automatically.
 
 ## 3. Connect a model
 

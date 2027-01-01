@@ -1,99 +1,156 @@
-use std::{fs, path::PathBuf, process::Command};
+//! macOS LaunchAgent plist generation and `launchctl` service control.
+use std::path::Path;
 
-use rushdino_common::{AppError, Result};
+use crate::constants::MACOS_SERVICE_LABEL;
 
-use super::ServiceManager;
+/// Renders the LaunchAgent property list that runs `rushdino start --foreground`.
+pub fn render_plist(binary: &str, log: &str, working_dir: &Path, rushdino_home: &Path) -> String {
+    let binary = xml_escape(binary);
+    let log = xml_escape(log);
+    let working_dir = xml_escape(&working_dir.display().to_string());
+    let home = xml_escape(&rushdino_home.display().to_string());
 
-const LABEL: &str = "com.rushdino.agent";
-
-pub struct LaunchdManager;
-
-impl LaunchdManager {
-    pub fn new() -> Self {
-        Self
-    }
-
-    fn plist_path() -> PathBuf {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Library/LaunchAgents/com.rushdino.agent.plist")
-    }
-
-    fn plist_content(binary: &str, log: &str) -> String {
-        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        super::macos_plist::render(
-            binary,
-            log,
-            &home,
-            &rushdino_common::init::canonical_home_dir(),
-        )
-    }
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{MACOS_SERVICE_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{binary}</string><string>start</string><string>--foreground</string>
+    </array>
+    <key>WorkingDirectory</key><string>{working_dir}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>RUSHDINO_HOME</key><string>{home}</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>{log}</string>
+    <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+"#
+    )
 }
 
-impl ServiceManager for LaunchdManager {
-    fn is_running(&self) -> bool {
-        Command::new("launchctl")
-            .args(["list", LABEL])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(target_os = "macos")]
+mod runtime {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    use rushdino_common::{AppError, Result};
+
+    use super::render_plist;
+    use crate::{
+        constants::{MACOS_PLIST_REL_PATH, MACOS_SERVICE_LABEL},
+        service::ServiceManager,
+    };
+
+    pub struct LaunchdManager;
+
+    impl LaunchdManager {
+        fn plist_path() -> Result<PathBuf> {
+            let home = dirs::home_dir().ok_or_else(|| {
+                AppError::Agent("cannot resolve user home directory for LaunchAgent".into())
+            })?;
+            Ok(home.join(MACOS_PLIST_REL_PATH))
+        }
+
+        fn domain() -> Result<String> {
+            let out = Command::new("id").arg("-u").output()?;
+            if !out.status.success() {
+                return Err(AppError::Agent("failed to resolve current user uid".into()));
+            }
+            let uid = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            Ok(format!("gui/{uid}"))
+        }
+
+        fn target() -> Result<String> {
+            Ok(format!("{}/{MACOS_SERVICE_LABEL}", Self::domain()?))
+        }
     }
 
-    fn install_and_start(&self, binary_path: &str, log_path: &str) -> Result<()> {
-        let plist = Self::plist_path();
-
-        if let Some(parent) = plist.parent() {
-            fs::create_dir_all(parent)?;
+    impl ServiceManager for LaunchdManager {
+        fn is_running(&self) -> bool {
+            let Ok(target) = Self::target() else {
+                return false;
+            };
+            Command::new("launchctl")
+                .args(["print", &target])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
         }
-        fs::write(&plist, Self::plist_content(binary_path, log_path))?;
 
-        if self.is_running() {
+        fn install_and_start(
+            &self,
+            binary: &str,
+            log: &str,
+            working_dir: &Path,
+            rushdino_home: &Path,
+        ) -> Result<()> {
+            let plist_path = Self::plist_path()?;
+            if let Some(parent) = plist_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let plist = render_plist(binary, log, working_dir, rushdino_home);
+            fs::write(&plist_path, plist)?;
+
+            let domain = Self::domain()?;
+            let target = Self::target()?;
             let _ = Command::new("launchctl")
-                .args(["unload", plist.to_str().unwrap_or("")])
-                .status();
+                .args(["bootout", &target])
+                .output();
+
+            let out = Command::new("launchctl")
+                .args(["bootstrap", &domain, &plist_path.display().to_string()])
+                .output()?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                return Err(AppError::Agent(format!(
+                    "launchctl bootstrap failed: {stderr}"
+                )));
+            }
+            Ok(())
         }
 
-        let status = Command::new("launchctl")
-            .args(["load", "-w", plist.to_str().unwrap_or("")])
-            .status()
-            .map_err(|e| AppError::Agent(format!("launchctl load failed: {e}")))?;
-
-        if !status.success() {
-            return Err(AppError::Agent(format!(
-                "launchctl load exited with status {status}"
-            )));
+        fn stop(&self) -> Result<()> {
+            let target = Self::target()?;
+            let out = Command::new("launchctl")
+                .args(["bootout", &target])
+                .output()?;
+            if !out.status.success() && self.is_running() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                return Err(AppError::Agent(format!(
+                    "launchctl bootout failed: {stderr}"
+                )));
+            }
+            Ok(())
         }
 
-        Ok(())
-    }
-
-    fn stop(&self) -> Result<()> {
-        let plist = Self::plist_path();
-
-        if !plist.exists() {
-            let _ = Command::new("launchctl").args(["remove", LABEL]).status();
-            return Ok(());
+        fn status_line(&self) -> String {
+            if self.is_running() {
+                format!("launchd ({MACOS_SERVICE_LABEL}): running")
+            } else {
+                format!("launchd ({MACOS_SERVICE_LABEL}): stopped")
+            }
         }
-
-        let status = Command::new("launchctl")
-            .args(["unload", plist.to_str().unwrap_or("")])
-            .status()
-            .map_err(|e| AppError::Agent(format!("launchctl unload failed: {e}")))?;
-
-        if !status.success() {
-            return Err(AppError::Agent(format!(
-                "launchctl unload exited with status {status}"
-            )));
-        }
-
-        Ok(())
-    }
-
-    fn status_line(&self) -> String {
-        Command::new("launchctl")
-            .args(["list", LABEL])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
     }
 }
+
+#[cfg(target_os = "macos")]
+pub use runtime::LaunchdManager;

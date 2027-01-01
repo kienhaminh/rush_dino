@@ -1,141 +1,81 @@
 # RushDino
 
-RushDino is a personal AI team workspace where an operator collaborates with equal bots across private conversations, groups, outside channels, and a local Space.
+RushDino is a personal multi-bot assistant platform where each bot talks with the user naturally in a single chat window while running background tasks, routines, memory consolidation, and team handoffs.
 
 ## Language
 
-### People & Roles
-
-**Operator**:
-The single authenticated human owner of a RushDino instance who configures bots, approves sensitive actions, and owns private conversations and My Space.
-_Avoid_: User, admin, owner
-
-**Person**:
-An external human participant who communicates through an outside channel and holds a platform-wide role such as staff, customer, or blocked.
-_Avoid_: External user, participant, sender
-
-### Bots & Teams
+### Bots & Conversations
 
 **Bot**:
-A persistent AI team member with its own identity, personality, instructions, assigned skills, and private workspace.
-_Avoid_: Agent, assistant, worker
-
-**Main**:
-The default landing bot that greets the operator; it is an equal peer bot except it cannot be deleted (`Dino` is only its default display name).
-_Avoid_: Primary agent, root bot
+An autonomous peer assistant identified by a unique `bot_id`, with its own editable instructions and optional model or reasoning effort override. All bots have equal standing with no parent/child hierarchy; `main` is simply the default seeded bot that cannot be deleted.
+_Avoid_: Agent, assistant persona, worker, coordinator, parent bot, child bot, sub-bot
 
 **Peer**:
-Any persistent bot other than Main, specializing in a domain role and collaborating through direct messages, groups, and channels.
-_Avoid_: Teammate agent, worker bot, child bot
-
-**Bot instructions**
-The bot’s lasting responsibilities and decision criteria in `instructions.md`. Current work belongs in tasks.
-
-**Bot Notes**:
-A bot's private operational notes and lessons maintained for its own future turns.
-_Avoid_: Seat notes, scratchpad
-
-### Conversations & Spaces
+Another bot on equal standing that collaborates through the shared Task queue and shared Memory.
+_Avoid_: Child bot, sub-bot, helper bot, subordinate
 
 **Conversation**:
-A persisted message thread between the operator, bots, or channel participants.
-_Avoid_: Session, thread, chat history
-
-**Group**:
-A persistent multi-bot conversation where several bots collaborate and reply under a shared lead.
-_Avoid_: Team chat, channel group
-
-**Channel**:
-An outside messaging integration, such as Telegram, connecting RushDino bots to external people and chats.
-_Avoid_: Bridge, external chat
-
-**Seat**:
-A bot's assigned role (`lead`, `member`, or `observer`) inside a specific outside channel.
-_Avoid_: Slot, membership note
-
-**My Space**:
-The single local folder on the operator's computer containing files, canvases, decks, songs, videos, and documents edited in place.
-_Avoid_: Project, mission folder, linked folders, workspace
+The single ongoing chat window between the user and one bot, where direct replies and natural updates from completed background work appear.
+_Avoid_: Thread, room, channel (for direct user-bot chat)
 
 **Session**:
-An ephemeral live connection or runtime execution window, never a persisted conversation thread.
-_Avoid_: Conversation, persisted thread
+An isolated execution history owned by one bot—either a user-facing conversation or a background execution such as a routine run, team handoff, or dream cycle.
+_Avoid_: Chat (when referring to background runs)
 
-### Work & Automation
+**Bootstrap**:
+The one-time onboarding state of a fresh workspace where a new bot proactively greets the user and learns initial profile facts before dropping onboarding context permanently.
+_Avoid_: Init prompt, welcome loop
 
-**Task**
-Work with one current assignee, a stable source conversation and its own lifecycle. Child tasks return their results to the parent.
+**Bot Permission**:
+A granular `<resource>:<action>` capability granted to a bot (`bots:create`, `bots:update`, `bots:delete`, `bots:grant`, `tasks:create`, `tasks:assign`, `tasks:cancel`). A bot with `bots:grant` may only delegate permissions it already holds.
+_Avoid_: Role hierarchy, admin flag, manage_*
 
-**Run**
-One attempt to execute a turn. A task may need several runs to finish.
+**Task**:
+A self-contained unit of work with full `scope`, `acceptance_criteria`, optional `depends_on` prerequisites, and `resources` locks placed in the shared queue for idle peers to claim autonomously (or directed via `assigned_to`), executed in an isolated session, and reported back to its creator.
+_Avoid_: Ticket, card, board item, sub-task worker, bot group chat, bot mailbox
 
-**Board**
-A read-only view of tasks and result delivery. The operator changes work in the source chat.
-
-**Routine**:
-A scheduled recurring workflow, bound playbook, or one-shot check-in executed by a bot.
-_Avoid_: Agent loop, loop, cron job
-
-**Heartbeat**:
-The periodic background wake and liveness cycle that checks pending work across bots, runs scheduled routines, and clears orphaned crashed runs.
-_Avoid_: Cron daemon, polling loop
-
-**Handoff**:
-A silent, versioned note left for another bot inside a conversation, mission, or Space without waking that bot immediately.
-_Avoid_: Silent note, context note
-
-**Needs You**:
-The queue of pending decisions, approvals, questions, and escalations waiting on the operator.
-_Avoid_: Inbox alerts, pending approvals
-
-### Memory & Knowledge
+### Memory & Dreaming
 
 **Memory**:
-What bots carry into later conversations: the operator's instructions and the notes bots keep. All bots share one Memory; an outside chat keeps its own notes.
-_Avoid_: Fact store, long-term notes, bot memory
+A durable structured record stored in the shared knowledge base, typed as either a persistent `rule` (injected into bot context) or an `episode` (a raw observation linked to its source session), scoped as `shared` or to a specific bot.
+_Avoid_: Note (as the domain entity), fact store
 
-**Context Map**:
-The indexed graph of related entities, messages, notes, and policies that bots search to locate relevant context.
-_Avoid_: Knowledge graph, OKF graph
+**Dream**:
+A scheduled nightly agentic consolidation pass that reviews finished sessions and recent episodes against source messages, promotes corroborated patterns into rules, and prunes stale records.
+_Avoid_: Memory sync, background summarizer
 
-**Context Source**:
-A versioned file or attachment registered in a conversation that bots can inspect and cite under access checks.
-_Avoid_: Context Hub source, uploaded blob
+### Routines
 
-**Policy**:
-A curated, versioned guidance page authored and revised for consistent operational rules.
-_Avoid_: OKF page, knowledge doc
+**Routine**:
+A scheduled recurring (`interval` or `cron`) or one-shot (`once`) background check owned by one bot that runs in an isolated session and messages the user naturally in the bot's conversation only when there is something worth reporting.
+_Avoid_: Agent loop, playbook, routine goal, cron job
+
+### Plugins & Skills
+
+**Plugin**:
+An installable, toggleable capability bundle (built-in or local) providing tools and skills—`browser` and `computer-use` are enabled by default while opt-in built-ins start disabled—discovered at runtime without breaking a live conversation's prompt cache.
+_Avoid_: Catalog, extension pack
 
 **Skill**:
-A reusable, installable procedure bundle that extends how a bot handles a specialized kind of work.
-_Avoid_: Plugin, macro
+A Markdown playbook of domain instructions and optional reference files loaded on demand through progressive disclosure.
+_Avoid_: Playbook, prompt template
 
-**Dreaming**:
-Background upkeep that tidies notes: repeats, expired notes and links in the Context Map.
-_Avoid_: Sleep consolidation, nightly sync
+### Intelligent UI
 
-### Execution & Devices
+**UI Program**:
+A pure-Rust compiled JSX + lightweight JS block (` ```ui ` or ` ```jsx live `) parsed incrementally with tag auto-closing, evaluated in a step-bounded sandbox with `useState` hook reconciliation (`crates/desktop/jsx`), and rendered directly onto native GPUI components (`crates/desktop/src/render/`).
+_Avoid_: Custom YAML widget DSL, WebView widget, native_ui
 
-**Device**:
-A linked computer belonging to the operator that executes local Space file operations and authorized client capabilities.
-_Avoid_: Client node, remote agent
-
-**Runtime**:
-An execution target where commands run, either the cloud sandbox or a connected Device.
-_Avoid_: Runner, execution host
-
-**Sandbox**:
-The isolated execution environment used to run commands safely away from the operator's computer.
-_Avoid_: Container, jail
-
-**Connector**:
-An external tool service linked to RushDino via MCP so bots can call its capabilities.
-_Avoid_: Integration, MCP bridge
+### Providers & Telemetry
 
 **Provider Profile**:
-A configured model-provider credential and endpoint entry that bots and routines can select.
-_Avoid_: Model key, LLM config
+A named connection to an LLM vendor or gateway (subscription OAuth or API key) supplying models, prompt-cache policy, and compaction behavior.
+_Avoid_: Model tier, backend
 
-**Eval**:
-A repeatable scenario suite measuring bot behavior, routing, and system regressions across model configurations.
-_Avoid_: Benchmark, smoke test
+**Compaction**:
+A cache-preserving summary pass that folds older turns of a long session into a concise checkpoint—triggered either near the context limit or right before the provider's prompt cache expires.
+_Avoid_: History trim, context reset
+
+**Trace**:
+A hierarchical execution record of one bot operation (`turn`, `routine`, `compaction`, `dream`, `greeting`) composed of spans (`llm_call`, `tool_call`) attributed to a `bot_id`, used for debugging, token usage, and prompt-cache hit metrics.
+_Avoid_: Trace root (for a trace summary), run log

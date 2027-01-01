@@ -16,8 +16,8 @@ use objc2_app_kit::NSWindow;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::{Content, OnOpenChange, Settled};
-use crate::app_menu::CloseWindow;
-use crate::glass::{Glass, native_window};
+use crate::platform::glass::{Glass, native_window};
+use crate::platform::menu::CloseWindow;
 use crate::theme::clear_window::{draw_anew, join, on_screen, options, part};
 use crate::theme::placed::placed;
 use crate::theme::{ActiveRushTheme as _, RADIUS_SHEET, TYPE_BODY, TypeScale as _};
@@ -186,8 +186,8 @@ impl Ask {
             cx.new(|cx| {
                 Root::new(sheet, window, cx)
                     .bg(gpui::transparent_black())
-                    .font_weight(crate::fonts::UI_BODY_WEIGHT)
-                    .font_features(crate::fonts::ui_font_features())
+                    .font_weight(crate::platform::fonts::UI_BODY_WEIGHT)
+                    .font_features(crate::platform::fonts::ui_font_features())
             })
         });
         let (handle, sheet): (AnyWindowHandle, _) = match (opened, made) {
@@ -273,7 +273,7 @@ impl Render for Sheet {
             .size_full()
             .overflow_hidden()
             .text_color(rush.text)
-            .font_family(crate::fonts::UI_FONT_FAMILY)
+            .font_family(crate::platform::fonts::UI_FONT_FAMILY)
             .type_size(TYPE_BODY)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -348,7 +348,7 @@ mod tests {
     // Failure cases: a popover over its own button, cut by an edge of the display, or on the
     // side where there is no room for it.
     #[test]
-    fn a_popover_stands_beside_its_button_and_whole_on_the_display() {
+    fn popover_stand_by_flips_and_clamps_within_display_bounds() {
         let room = rect(0.0, 80.0, 1440.0, 780.0);
         let small = NSSize::new(300.0, 200.0);
         let button = rect(700.0, 400.0, 40.0, 28.0);

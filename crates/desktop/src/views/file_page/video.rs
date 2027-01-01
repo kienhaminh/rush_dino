@@ -3,7 +3,6 @@
 mod changes;
 mod early;
 mod jobs;
-mod retouch;
 mod ui;
 
 use std::{
@@ -39,7 +38,6 @@ pub(super) struct VideoState {
     theater: bool,
     zoom: u8,
     scroll: gpui::ScrollHandle,
-    retouch: retouch::Panel,
     panels: Option<ui::Panels>,
     input: Option<Entity<InputState>>,
     editing_cue: Option<String>,
@@ -91,10 +89,6 @@ impl VideoState {
         let state = Self {
             input,
             panels: (kind == FileKind::Video).then(|| ui::Panels::new(cx)),
-            retouch: match kind {
-                FileKind::Video => retouch::Panel::new(cx),
-                _ => Default::default(),
-            },
             ..Self::default()
         };
         #[cfg(target_os = "macos")]
@@ -163,7 +157,6 @@ impl VideoState {
         self.opening_sources = None;
         self.early = early::Early::default();
         self.frame_request = None;
-        self.retouch.settle();
         self.dragging = None;
         self.player.clear();
         self.player.hold(None);
@@ -220,7 +213,6 @@ impl VideoState {
         self.dragging = None;
         self.player.clear();
         self.player.hold(None);
-        self.retouch.settle();
         self.proxy = None;
         self.exported = None;
         self.error = None;
@@ -642,7 +634,6 @@ impl FilePage {
         self.video.picked = true;
         self.video.position = position.min(p.frames().saturating_sub(1));
         self.video.leave_window();
-        self.video.retouch.settle();
         if self.video.has_timeline() {
             self.video.player.seek(self.video.position);
             self.tick_video(cx);
@@ -737,7 +728,6 @@ impl FilePage {
                         }
                         if !this.video.playing() {
                             this.sync_selection(cx);
-                            this.show_retouch(cx);
                         }
                     }
                     if !ticking || opened {
@@ -773,7 +763,7 @@ mod selection_tests {
     use super::*;
 
     #[test]
-    fn a_pick_reports_both_clocks_once_to_the_team() {
+    fn video_selection_formats_timeline_and_source_clock_for_composer() {
         let mut project = Project::new("Talk");
         project
             .apply(Edit::Append {

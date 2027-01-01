@@ -229,7 +229,6 @@ impl FilePage {
             v.position = 0;
         }
         v.frame_request = None;
-        v.retouch.settle();
         v.early.playing = true;
         v.error = None;
         if let Some(part) = &v.early.active

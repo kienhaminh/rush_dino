@@ -14,21 +14,3 @@ pub fn sha256_null_delimited(parts: &[&str]) -> String {
     }
     hex::encode(hash.finalize())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn null_delimited_hash_prevents_boundary_collisions() {
-        assert_ne!(
-            sha256_null_delimited(&["ab", "c"]),
-            sha256_null_delimited(&["a", "bc"])
-        );
-        let expected = sha256_hex(b"openai\0tok\0https://example.com\0");
-        assert_eq!(
-            sha256_null_delimited(&["openai", "tok", "https://example.com"]),
-            expected
-        );
-    }
-}

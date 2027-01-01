@@ -12,16 +12,15 @@ mod native {
     use gpui::{AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size};
     use gpui_component::Root;
     use rushdino_desktop::{
-        assets::RushAssets,
         client::profiles::ServerKind,
-        fonts,
         models::{AgentSummary, ChatMessage, ChatRole, HealthResponse},
+        platform::fonts,
         shell::{
             RootShell,
             app_sidebar::{reset_sidebar_render_count, sidebar_render_count},
         },
         state::{ActiveServerInfo, AppState, NavSection, ServerStatus},
-        theme,
+        theme::{self, assets::RushAssets},
         views::chat::{inspector_render_count, reset_chat_render_counts, transcript_render_count},
     };
 
@@ -58,7 +57,7 @@ mod native {
             fonts::register_fonts(app).unwrap();
             gpui_component::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|_| {
                 let mut state = AppState::new_idle();
                 state.show_server_connect = false;

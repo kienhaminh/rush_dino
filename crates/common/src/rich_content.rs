@@ -4,10 +4,6 @@ use serde_json::Value;
 
 use crate::{AppError, Result};
 
-pub const MAX_UI_WIDGET_TITLE_CHARS: usize = 160;
-pub const MAX_UI_WIDGET_SPEC_BYTES: usize = 65_536;
-pub const MAX_UI_WIDGET_SUMMARY_CHARS: usize = 2_000;
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RichContent {
@@ -36,12 +32,6 @@ pub enum RichContentBlock {
     },
     LinkButtons {
         items: Vec<LinkTarget>,
-    },
-    UiWidget {
-        id: String,
-        title: String,
-        spec: Value,
-        summary: String,
     },
 }
 
@@ -82,33 +72,6 @@ impl RichContent {
         Ok(rich_content)
     }
 
-    /// Parses a YAML (or JSON) UI specification into a JSON `Value`, rejecting blank or oversized specs.
-    pub fn parse_ui_yaml(raw: &str) -> Result<Value> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::Validation("ui spec cannot be empty".to_owned()));
-        }
-        if trimmed.len() > MAX_UI_WIDGET_SPEC_BYTES {
-            return Err(AppError::Validation(format!(
-                "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
-            )));
-        }
-        let value: Value = serde_yaml::from_str(trimmed)
-            .map_err(|err| AppError::Validation(format!("invalid YAML UI spec: {err}")))?;
-        if !value.is_object() {
-            return Err(AppError::Validation(
-                "ui_widget spec must be a YAML mapping / object".to_owned(),
-            ));
-        }
-        let encoded_len = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len());
-        if encoded_len > MAX_UI_WIDGET_SPEC_BYTES {
-            return Err(AppError::Validation(format!(
-                "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
-            )));
-        }
-        Ok(value)
-    }
-
     pub fn from_markdown(markdown: impl Into<String>) -> Self {
         let markdown = markdown.into().trim().to_owned();
         if markdown.is_empty() {
@@ -137,19 +100,9 @@ impl RichContent {
     /// The content as Markdown, for a reader that takes it: formatting and file links stay,
     /// which [`Self::fallback_text`] drops.
     pub fn markdown(&self) -> String {
-        self.render_markdown(true)
-    }
-
-    /// Markdown accompanying native widgets, without repeating their preview text.
-    pub fn markdown_without_widgets(&self) -> String {
-        self.render_markdown(false)
-    }
-
-    fn render_markdown(&self, include_widgets: bool) -> String {
         let blocks: Vec<String> = self
             .blocks
             .iter()
-            .filter(|block| include_widgets || !matches!(block, RichContentBlock::UiWidget { .. }))
             .map(|block| match block {
                 RichContentBlock::FormattedText { text, .. } => text.clone(),
                 RichContentBlock::LinkList { items } => items
@@ -165,9 +118,7 @@ impl RichContent {
                 RichContentBlock::Image { url, alt } => {
                     format!("![{}]({url})", alt.as_deref().unwrap_or_default())
                 }
-                RichContentBlock::CodeBlock { .. } | RichContentBlock::UiWidget { .. } => {
-                    render_plain_text_block(block)
-                }
+                RichContentBlock::CodeBlock { .. } => render_plain_text_block(block),
             })
             .filter(|block| !block.trim().is_empty())
             .collect();
@@ -213,41 +164,6 @@ impl RichContent {
                         return Err(AppError::Validation(
                             "link_buttons supports at most 3 buttons".to_owned(),
                         ));
-                    }
-                }
-                RichContentBlock::UiWidget {
-                    id,
-                    title,
-                    spec,
-                    summary,
-                } => {
-                    if id.trim().is_empty() {
-                        return Err(AppError::Validation(
-                            "ui_widget id cannot be empty".to_owned(),
-                        ));
-                    }
-                    let title_len = title.trim().chars().count();
-                    if title_len == 0 || title_len > MAX_UI_WIDGET_TITLE_CHARS {
-                        return Err(AppError::Validation(format!(
-                            "ui_widget title must contain 1 to {MAX_UI_WIDGET_TITLE_CHARS} characters"
-                        )));
-                    }
-                    if !spec.is_object() {
-                        return Err(AppError::Validation(
-                            "ui_widget spec must be a JSON object".to_owned(),
-                        ));
-                    }
-                    let spec_len = serde_json::to_vec(spec).map_or(usize::MAX, |b| b.len());
-                    if spec_len > MAX_UI_WIDGET_SPEC_BYTES {
-                        return Err(AppError::Validation(format!(
-                            "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
-                        )));
-                    }
-                    let summary_len = summary.trim().chars().count();
-                    if summary_len == 0 || summary_len > MAX_UI_WIDGET_SUMMARY_CHARS {
-                        return Err(AppError::Validation(format!(
-                            "ui_widget summary must contain 1 to {MAX_UI_WIDGET_SUMMARY_CHARS} characters"
-                        )));
                     }
                 }
             }
@@ -507,9 +423,6 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .map(|item| format!("{}: {}", item.label, item.url))
             .collect::<Vec<_>>()
             .join(" | "),
-        RichContentBlock::UiWidget { title, summary, .. } => {
-            format!("{}\n{}", title.trim(), summary.trim())
-        }
     }
 }
 
@@ -598,7 +511,3 @@ fn is_image_url(url: &str) -> bool {
             .iter()
             .any(|suffix| normalized.ends_with(suffix))
 }
-
-#[cfg(test)]
-#[path = "rich_content_tests.rs"]
-mod tests;

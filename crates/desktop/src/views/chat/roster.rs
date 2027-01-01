@@ -29,8 +29,7 @@ use crate::theme::{
     search_field, section_label,
 };
 use crate::views::chat::helpers::{
-    filter_conversations, is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids,
-    renderable_message_markdown,
+    filter_conversations, is_human, renderable_message_markdown, shows_in_peer_chat,
 };
 use crate::views::chat::parse_operator_message;
 use crate::views::chat::presence::{
@@ -136,25 +135,11 @@ fn format_operator_preview(raw_content: &str) -> Option<String> {
 
 pub(super) fn displayed_preview(rows: &[super::transcript::TranscriptRow]) -> Option<String> {
     use super::transcript::TranscriptRow;
-    let preview = |text: &str, widgets: &[crate::models::UiWidgetData]| {
-        clean_message_preview(text).or_else(|| {
-            let widget = widgets.first()?;
-            clean_message_preview(if widget.title.trim().is_empty() {
-                &widget.summary
-            } else {
-                &widget.title
-            })
-        })
-    };
     rows.iter().rev().find_map(|row| match row {
         TranscriptRow::MainAgentTurn { replies, .. } => replies
             .last()
-            .and_then(|r| preview(&r.markdown, &r.ui_widgets)),
-        TranscriptRow::PeerBotReply {
-            content,
-            ui_widgets,
-            ..
-        } => preview(content, ui_widgets),
+            .and_then(|r| clean_message_preview(&r.markdown)),
+        TranscriptRow::PeerBotReply { content, .. } => clean_message_preview(content),
         TranscriptRow::MainUserTurn { content, .. }
         | TranscriptRow::PeerOperatorMessage { content, .. } => format_operator_preview(content),
         _ => None,
@@ -186,19 +171,6 @@ fn last_main_message_preview(
                 if let Some(preview) = clean_message_preview(&md) {
                     return Some(preview);
                 }
-                if let Some(widget) = msg
-                    .rich_content
-                    .as_ref()
-                    .and_then(|rich| rich.ui_widgets().into_iter().next())
-                    && let Some(preview) =
-                        clean_message_preview(if widget.title.trim().is_empty() {
-                            &widget.summary
-                        } else {
-                            &widget.title
-                        })
-                {
-                    return Some(preview);
-                }
             }
         }
     }
@@ -208,7 +180,6 @@ fn last_main_message_preview(
 fn last_peer_message_preview(
     bot_id: &str,
     agent: Option<&AgentSummary>,
-    team_activity: &[TeamMessage],
     direct_messages: &[TeamMessage],
     cached_direct: Option<&TeamMessage>,
 ) -> Option<String> {
@@ -218,19 +189,12 @@ fn last_peer_message_preview(
             .map(|dt| dt.timestamp_millis())
             .unwrap_or(i64::MIN)
     };
-    let legacy_board_ids = legacy_operator_board_wake_ids(
-        team_activity
-            .iter()
-            .chain(direct_messages.iter())
-            .chain(cached_direct),
-    );
     let matches_bot = |id: &str| agent.map_or(id == bot_id, |a| a.matches_id(id));
 
     let mut candidates: Vec<(i64, usize, &str, &str, Option<&crate::models::RichContent>)> =
         Vec::new();
     if let Some(summary) = agent.and_then(|a| a.last_direct_message.as_ref())
         && (is_human(&summary.from_agent) || is_human(&summary.to_agent))
-        && !summary.content.trim_start().starts_with("[Board task:")
     {
         candidates.push((
             parse_ts(&summary.created_at),
@@ -241,12 +205,11 @@ fn last_peer_message_preview(
         ));
     }
 
-    for (ix, item) in team_activity
+    for (ix, item) in direct_messages
         .iter()
-        .chain(direct_messages.iter())
         .chain(cached_direct)
         .filter(|item| {
-            is_visible_peer_chat_item(item, &legacy_board_ids)
+            shows_in_peer_chat(item)
                 && ((matches_bot(&item.to_agent) && is_human(&item.from_agent))
                     || (matches_bot(&item.from_agent) && is_human(&item.to_agent)))
         })
@@ -272,17 +235,6 @@ fn last_peer_message_preview(
     let raw_text = rich_content
         .and_then(|rich| rich.markdown())
         .filter(|md| !md.trim().is_empty())
-        .or_else(|| {
-            rich_content
-                .and_then(|rich| rich.ui_widgets().into_iter().next())
-                .map(|w| {
-                    if w.title.trim().is_empty() {
-                        w.summary
-                    } else {
-                        w.title
-                    }
-                })
-        })
         .unwrap_or_else(|| content.to_owned());
     clean_message_preview(&raw_text)
 }
@@ -495,7 +447,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             last_peer_message_preview(
                                 id,
                                 agent,
-                                &state.team_activity,
                                 &state.direct_bot_messages,
                                 state.peer_direct_previews.get(id),
                             )
@@ -514,12 +465,34 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         } else {
                             agent.and_then(|a| a.current_step.as_deref())
                         };
-                        let status = if presence.needs_you() {
-                            Some(presence.status_line(None))
-                        } else if presence.is_busy() {
-                            presence.chat_status(step, work, agent)
+                        let subtitle = if presence.is_busy() {
+                            match presence.chat_status(step, work, agent) {
+                                Some(text) => Some(
+                                    div()
+                                        .truncate()
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.live_text)
+                                        .child(text)
+                                        .into_any_element(),
+                                ),
+                                None => Some(
+                                    crate::theme::thinking_dots(
+                                        format!("roster-thinking-{id}"),
+                                        TYPE_MICRO,
+                                        &rush,
+                                    )
+                                    .into_any_element(),
+                                ),
+                            }
                         } else {
-                            last_preview
+                            last_preview.map(|text| {
+                                div()
+                                    .truncate()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(text)
+                                    .into_any_element()
+                            })
                         };
                         let id = id.clone();
                         let row_group = SharedString::from(format!("bot-row-{id}"));
@@ -543,9 +516,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .truncate()
                             .type_size(TYPE_BODY)
                             .text_color(rush.text)
-                            .when(presence.needs_you(), |label| {
-                                label.font_weight(gpui::FontWeight::MEDIUM)
-                            })
                             .when(selected, |label| {
                                 label.font_weight(gpui::FontWeight::SEMIBOLD)
                             })
@@ -606,19 +576,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             }),
                                     )
                                     // A bot nobody has written to yet is just its name.
-                                    .children(status.map(|status| {
-                                        div()
-                                            .truncate()
-                                            .type_size(TYPE_MICRO)
-                                            .text_color(if presence.needs_you() {
-                                                rush.attention
-                                            } else if presence.is_busy() {
-                                                rush.accent_text
-                                            } else {
-                                                rush.text_subtle
-                                            })
-                                            .child(status)
-                                    })),
+                                    .children(subtitle),
                             )
                             .into_any_element()
                     }
@@ -794,18 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn bot_badges_use_main_or_the_explicit_job_title() {
-        assert_eq!(bot_role_tag(None, true), Some("Main"));
-        assert_eq!(bot_role_tag(Some("Chief of Staff"), true), Some("Main"));
-        assert_eq!(
-            bot_role_tag(Some(" Trưởng nhóm Media "), false),
-            Some("Trưởng nhóm Media")
-        );
-        assert_eq!(bot_role_tag(Some("   "), false), None);
-        assert_eq!(bot_role_tag(None, false), None);
-    }
-
-    #[test]
     fn clean_message_preview_strips_markdown_and_collapses_lines() {
         let md = "## Release Notes\n\n- Fixed **login** with `token`\n> Check [the docs](https://example.com) now\n```rust\nfn main() {}\n```";
         assert_eq!(
@@ -862,77 +808,24 @@ mod tests {
             created_at: "2026-12-16T09:00:00Z".to_owned(),
         });
         let kit = make_agent("kit-uuid", "Kit", false, Some("Frontend Engineer"));
-        let nora = make_agent("nora-uuid", "Nora", false, Some("Code & Security Review"));
         let minh = make_agent("minh-uuid", "Minh", false, Some("Product Manager"));
 
-        let activity = vec![
-            make_team_msg(
-                "m1",
-                "operator",
-                "kit-uuid",
-                "Can you check spacing?",
-                "2026-12-16T10:00:00Z",
-            ),
-            make_team_msg(
-                "m2",
-                "minh-uuid",
-                "kit-uuid",
-                "Internal sync note",
-                "2026-12-16T10:02:00Z",
-            ),
-            make_team_msg(
-                "m-pip-bot",
-                "vale-uuid",
-                "pip-uuid",
-                "Agreed. Your positioning matches.",
-                "2026-12-16T10:30:00Z",
-            ),
-        ];
-        let direct = vec![
-            make_team_msg(
-                "m3",
-                "kit-uuid",
-                "operator",
-                "Updated sidebar spacing to 8px.",
-                "2026-12-16T10:05:00Z",
-            ),
-            // Bot-to-bot and board wakes loaded in direct_messages while focused must stay hidden.
-            make_team_msg(
-                "m-nora-bot",
-                "nora-uuid",
-                "ethan-uuid",
-                "Đã đọc AGENTS.md và review snaps...",
-                "2026-12-16T10:15:00Z",
-            ),
-            make_team_msg(
-                "m-nora-wake",
-                "operator",
-                "nora-uuid",
-                "[Board task: Legacy audit]",
-                "2026-12-16T10:20:00Z",
-            ),
-            TeamMessage {
-                reply_to_message_id: Some("m-nora-wake".to_owned()),
-                ..make_team_msg(
-                    "m-nora-wake-reply",
-                    "nora-uuid",
-                    "operator",
-                    "Audit done.",
-                    "2026-12-16T10:21:00Z",
-                )
-            },
-        ];
+        let direct = vec![make_team_msg(
+            "m3",
+            "kit-uuid",
+            "operator",
+            "Updated sidebar spacing to 8px.",
+            "2026-12-16T10:05:00Z",
+        )];
 
         assert_eq!(
-            last_peer_message_preview("kit-uuid", Some(&kit), &activity, &direct, None).as_deref(),
+            last_peer_message_preview("kit-uuid", Some(&kit), &direct, None).as_deref(),
             Some("Updated sidebar spacing to 8px.")
         );
-        // Pip keeps its server-supplied direct preview even when team_activity has newer bot-to-bot chatter.
         assert_eq!(
-            last_peer_message_preview("pip-uuid", Some(&pip), &activity, &[], None).as_deref(),
+            last_peer_message_preview("pip-uuid", Some(&pip), &[], None).as_deref(),
             Some("Hi, I'm Pip — Sales & Marketing.")
         );
-        // Cached preview also preserves an older direct message when switching focus away.
         let cached_minh = make_team_msg(
             "m-minh-cached",
             "operator",
@@ -941,17 +834,11 @@ mod tests {
             "2026-12-16T08:00:00Z",
         );
         assert_eq!(
-            last_peer_message_preview("minh-uuid", Some(&minh), &activity, &[], Some(&cached_minh))
-                .as_deref(),
+            last_peer_message_preview("minh-uuid", Some(&minh), &[], Some(&cached_minh)).as_deref(),
             Some("You: Draft the launch brief")
         );
-        // Nora has only bot-to-bot + board wakes -> None ("No messages yet") whether focused or not.
         assert_eq!(
-            last_peer_message_preview("nora-uuid", Some(&nora), &activity, &direct, None),
-            None
-        );
-        assert_eq!(
-            last_peer_message_preview("minh-uuid", Some(&minh), &activity, &[], None),
+            last_peer_message_preview("minh-uuid", Some(&minh), &[], None),
             None
         );
     }

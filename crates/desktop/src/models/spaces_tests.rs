@@ -168,7 +168,7 @@ fn paths_split_and_join() {
 }
 
 #[test]
-fn says_how_long_ago() {
+fn ago_formats_relative_timestamps_and_ignores_invalid_input() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-06T12:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
@@ -177,12 +177,6 @@ fn says_how_long_ago() {
     assert_eq!(ago("2026-12-05T10:00:00Z", now), "yesterday");
     assert_eq!(ago("2026-12-01T10:00:00Z", now), "5d");
     assert_eq!(ago("nope", now), "");
-    let e = TreeEntry {
-        last_editor: Some("Dino".into()),
-        modified_at: Some("2026-12-04T10:00:00Z".into()),
-        ..entry("a", FileKind::Doc)
-    };
-    assert_eq!(entry_meta(&e, now), "Dino, 2d");
 }
 
 #[test]
@@ -291,22 +285,6 @@ fn server_answers_parse_as_the_server_sends_them() {
         read.file.modified_at.as_deref(),
         Some("2026-12-07T01:00:00.123Z")
     );
-}
-
-#[test]
-fn presence_says_where_a_bot_works() {
-    let in_file = SpacePresence {
-        bot_id: "designer".into(),
-        path: Some("App.canvas".into()),
-        ..Default::default()
-    };
-    assert_eq!(presence_line(&in_file), "in App.canvas");
-    let in_chat = SpacePresence {
-        bot_id: "main".into(),
-        conversation_title: Some("Fix Safari login".into()),
-        ..Default::default()
-    };
-    assert_eq!(presence_line(&in_chat), "in chat “Fix Safari login”");
 }
 
 #[test]
@@ -566,7 +544,7 @@ fn a_table_is_a_text_to_the_server_and_a_table_here() {
 }
 
 #[test]
-fn a_sent_tag_reads_as_its_label() {
+fn tags_as_text_rewrites_space_file_links_to_at_mentions() {
     let link = space_file_link("s1", "art/Logo board.canvas");
     let sent = format!("look at [Logo board.canvas]({link}) and [x](https://e.com) [a");
     assert_eq!(

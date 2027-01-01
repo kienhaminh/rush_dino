@@ -12,23 +12,13 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 
 mod transition;
-use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
+use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
 use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use rushdino_dino::portrait::State;
 pub(super) use transition::static_presence_avatar;
 pub(crate) use transition::{Moves, render_presence_avatar};
-
-/// Main waits on the operator only for its own questions. A teammate's question shows up in the
-/// same chat but comes from the teammate's run; that teammate is the one waiting.
-pub fn main_has_pending_question(state: &ConversationState) -> bool {
-    let main_run = state.active_run.as_ref().map(|run| run.id.as_str());
-    state
-        .pending_input_requests
-        .iter()
-        .any(|req| req.run_id.is_none() || req.run_id.as_deref() == main_run)
-}
 
 /// How long a finished bot keeps its "done" face before settling back to idle.
 pub const DONE_HOLD: Duration = Duration::from_secs(6);
@@ -39,12 +29,8 @@ pub enum BotPresence {
     Idle,
     /// A run started but has not picked a tool or written anything yet.
     Thinking,
-    /// Using a tool or writing its reply.
+    /// Using a tool, reporting a status, or writing its reply.
     Working,
-    /// Asked the operator something and waits for the answer.
-    Waiting,
-    /// Cannot go on without the operator: an approval, or the run failed.
-    Blocked,
     /// Just finished; held for [`DONE_HOLD`].
     Done,
 }
@@ -52,21 +38,18 @@ pub enum BotPresence {
 impl BotPresence {
     pub(crate) fn of_main(
         app_state: &crate::state::AppState,
-        main_agent: Option<&AgentSummary>,
+        _main_agent: Option<&AgentSummary>,
     ) -> Self {
-        let state = app_state.conversation_state.as_ref();
-        if state.is_some_and(main_has_pending_question)
-            || main_agent.is_some_and(|a| a.pending_approval_count > 0)
-        {
-            BotPresence::Waiting
-        } else {
-            BotPresence::of_run(
-                state
-                    .and_then(|s| s.active_run.as_ref())
-                    .filter(|r| r.is_active() || r.is_failed()),
-                Work::main(app_state).replying,
-            )
+        if app_state.main_status_held(Instant::now()) {
+            return Self::Idle;
         }
+        let state = app_state.conversation_state.as_ref();
+        BotPresence::of_run(
+            state
+                .and_then(|s| s.active_run.as_ref())
+                .filter(|r| r.state == "running"),
+            Work::main(app_state).replying,
+        )
     }
 
     /// Presence of a run seen from its conversation state.
@@ -74,51 +57,37 @@ impl BotPresence {
         let Some(run) = run else {
             return Self::Idle;
         };
-        match run.state.as_str() {
-            "awaiting_input" => Self::Waiting,
-            "awaiting_approval" | "failed" => Self::Blocked,
-            "queued" => Self::Thinking,
-            "running" => {
-                let has_tool = run
-                    .active_tool
-                    .as_deref()
-                    .is_some_and(|t| !t.trim().is_empty());
-                if has_tool || has_live_text || run.current_step().is_some() {
-                    Self::Working
-                } else {
-                    Self::Thinking
-                }
-            }
+        if run.state != "running" {
+            return Self::Idle;
+        }
+        let has_tool = run
+            .active_tool
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty());
+        if has_tool || has_live_text || run.current_step().is_some() {
+            Self::Working
+        } else {
+            Self::Thinking
+        }
+    }
+
+    /// Presence of a peer bot from its server-reported mood and whether a message to it is
+    /// being worked on.
+    pub fn of_peer(agent: &AgentSummary, has_message_in_progress: bool) -> Self {
+        match agent.mood {
+            AgentMood::Focused | AgentMood::Researching | AgentMood::Collaborating => Self::Working,
+            AgentMood::Idle if has_message_in_progress => Self::Working,
             _ => Self::Idle,
         }
     }
 
-    /// Presence of a peer bot from its server-reported mood, approvals it waits on, and
-    /// whether a message to it is being worked on.
-    pub fn of_peer(agent: &AgentSummary, has_message_in_progress: bool) -> Self {
-        match agent.mood {
-            AgentMood::Blocked => Self::Blocked,
-            // A pending question to the operator reads as waiting, as it does for Main.
-            AgentMood::WaitingApproval => Self::Waiting,
-            _ if agent.pending_approval_count > 0 => Self::Waiting,
-            AgentMood::Focused | AgentMood::Researching | AgentMood::Collaborating => Self::Working,
-            AgentMood::Idle if has_message_in_progress => Self::Working,
-            AgentMood::Idle => Self::Idle,
-        }
-    }
-
-    /// The run is still going (the bot is busy, not resting or waiting on the operator).
+    /// The run is still going (the bot is busy, not resting).
     pub fn is_busy(self) -> bool {
         matches!(self, Self::Thinking | Self::Working)
     }
 
-    /// The bot needs the operator: shown as a badge, a channel separate from the face.
-    pub fn needs_you(self) -> bool {
-        matches!(self, Self::Waiting | Self::Blocked)
-    }
-
-    /// The short status set beside the avatar in the chat: the title of the plan step the bot
-    /// is on, without the bot's name. Tool names stay in the hover so the line does not flicker
+    /// The short status set beside the avatar in the chat: the bot's current `update_status`
+    /// line, without the bot's name. Tool names stay in the hover so the line does not flicker
     /// with every tool call.
     pub fn status_line(self, step: Option<&str>) -> String {
         let step = step.map(str::trim).filter(|s| !s.is_empty());
@@ -126,15 +95,12 @@ impl BotPresence {
             Self::Idle => String::new(),
             Self::Thinking => step.unwrap_or("Thinking").to_owned(),
             Self::Working => step.unwrap_or("Working").to_owned(),
-            Self::Waiting => "Waiting for your answer".to_owned(),
-            Self::Blocked => "Needs you to continue".to_owned(),
             Self::Done => "Done".to_owned(),
         }
     }
 
-    /// Status line used above the input box while working: prefers the bot's explicit step
-    /// (`update_plan`), and falls back to the active tool, live streaming
-    /// reply, or peer activity when no step is set.
+    /// Status line used while working: prefers the bot's explicit `update_status` line, and
+    /// falls back to the active tool, live streaming reply, or peer activity when none is set.
     pub fn status_line_with_work(
         self,
         step: Option<&str>,
@@ -149,7 +115,7 @@ impl BotPresence {
         }
         if self == Self::Working {
             if let Some(tool) = work.tool.map(str::trim).filter(|t| !t.is_empty())
-                && !matches!(tool, "update_plan" | "tool_search")
+                && !matches!(tool, "update_status" | "tool_search")
             {
                 return tool_status_label(tool);
             }
@@ -170,7 +136,7 @@ impl BotPresence {
         self.status_line(step)
     }
 
-    /// Let the animated avatar indicate activity until the bot reports a step.
+    /// Let the animated avatar and thinking dots indicate activity until the bot reports a step.
     pub(super) fn chat_status(
         self,
         step: Option<&str>,
@@ -193,8 +159,6 @@ impl BotPresence {
                 Some(tool) => format!("{bot_name} is using {}", humanize_tool(tool)),
                 None => format!("{bot_name} is working"),
             },
-            Self::Waiting => format!("{bot_name} is waiting for your answer"),
-            Self::Blocked => format!("{bot_name} needs you to continue"),
             Self::Done => format!("{bot_name} is done"),
         }
     }
@@ -207,13 +171,15 @@ fn tool_status_label(tool: &str) -> String {
         "computer_use" => "Controlling your Mac".to_owned(),
         "history" | "channel_history" => "Reading messages".to_owned(),
         "skills" | "skill_load" => "Checking skills".to_owned(),
-        "read" | "glob" | "grep" | "view_image" | "context_source" => "Reading files".to_owned(),
-        "edit" | "write" => "Editing files".to_owned(),
+        "read" | "read_file" | "glob" | "grep" | "view_image" | "context_source" => {
+            "Reading files".to_owned()
+        }
+        "edit" | "write" | "write_file" => "Editing files".to_owned(),
         "video" => "Working on a video".to_owned(),
         "bash" => "Running a command".to_owned(),
         "send_user" => "Sending a message".to_owned(),
         "preview_html" | "generate_image" => "Building visual".to_owned(),
-        "message_bot" | "group_chat" => "Coordinating with team".to_owned(),
+        "team" | "task" => "Coordinating with team".to_owned(),
         "memory" => "Checking memory".to_owned(),
         other => format!("Using {}", humanize_tool(other)),
     }
@@ -367,13 +333,7 @@ impl<'a> Work<'a> {
                 ])
             {
                 State::Reading
-            } else if named(&[
-                "message_bot",
-                "agent_inbox",
-                "send_user",
-                "channel_send",
-                "group_chat",
-            ]) {
+            } else if named(&["team", "task", "send_user", "channel_send"]) {
                 State::Collaborating
             } else {
                 State::Focused
@@ -404,8 +364,6 @@ impl BotPresence {
             Self::Idle => State::Rest,
             Self::Thinking => State::Thinking,
             Self::Working => work.portrait_state(agent),
-            Self::Waiting => State::Waiting,
-            Self::Blocked => State::Blocked,
             Self::Done => State::Done,
         }
     }
@@ -444,22 +402,23 @@ pub fn render_pinned_status_bar(
     } else {
         static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx)
     };
-    let line = status.map(|status| {
-        if presence.is_busy() {
-            crate::theme::live_label(status, &rush)
-        } else {
+    let line = match status {
+        Some(status) if presence.is_busy() => Some(crate::theme::live_label(status, &rush)),
+        None if presence.is_busy() => Some(crate::theme::thinking_dots(
+            format!("chat-status-thinking-{element_id}"),
+            TYPE_SECONDARY,
+            &rush,
+        )),
+        Some(status) => Some(
             div()
                 .min_w_0()
                 .truncate()
                 .type_size(TYPE_SECONDARY)
-                .text_color(if presence.needs_you() {
-                    rush.attention
-                } else {
-                    rush.text_muted
-                })
-                .child(status)
-        }
-    });
+                .text_color(rush.text_muted)
+                .child(status),
+        ),
+        None => None,
+    };
     gpui_component::h_flex()
         .id(element_id)
         .w_full()
@@ -497,11 +456,11 @@ mod tests {
     }
 
     #[test]
-    fn runs_map_onto_the_six_presence_states() {
+    fn bot_presence_of_run_maps_run_state_tool_and_replying() {
         assert_eq!(BotPresence::of_run(None, false), BotPresence::Idle);
         assert_eq!(
             BotPresence::of_run(Some(&run("queued", None)), false),
-            BotPresence::Thinking
+            BotPresence::Idle
         );
         assert_eq!(
             BotPresence::of_run(Some(&run("running", None)), false),
@@ -516,47 +475,13 @@ mod tests {
             BotPresence::Working
         );
         assert_eq!(
-            BotPresence::of_run(Some(&run("awaiting_input", None)), false),
-            BotPresence::Waiting
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("awaiting_approval", None)), false),
-            BotPresence::Blocked
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("failed", None)), false),
-            BotPresence::Blocked
-        );
-        assert_eq!(
             BotPresence::of_run(Some(&run("completed", None)), false),
             BotPresence::Idle
         );
     }
 
     #[test]
-    fn a_teammates_question_does_not_make_main_wait() {
-        let request = |run_id: Option<&str>| -> crate::models::InputRequest {
-            serde_json::from_value(serde_json::json!({
-                "requestId": "q1",
-                "runId": run_id,
-                "payload": {"spec": {"title": "Continue?", "fields": []}},
-            }))
-            .expect("input request")
-        };
-        let mut state: ConversationState =
-            serde_json::from_value(serde_json::json!({})).expect("empty state");
-        assert!(!main_has_pending_question(&state));
-        state.pending_input_requests = vec![request(Some("peer-run"))];
-        assert!(!main_has_pending_question(&state));
-        state.active_run = Some(run("awaiting_input", None));
-        state.pending_input_requests = vec![request(Some("r1"))];
-        assert!(main_has_pending_question(&state));
-        state.pending_input_requests = vec![request(None)];
-        assert!(main_has_pending_question(&state));
-    }
-
-    #[test]
-    fn peers_read_their_mood_and_approvals() {
+    fn bot_presence_of_peer_reflects_mood_and_pending_approvals() {
         let mut agent: AgentSummary =
             serde_json::from_value(serde_json::json!({"id": "reviewer", "name": "Reviewer"}))
                 .expect("minimal agent");
@@ -564,32 +489,10 @@ mod tests {
         assert_eq!(BotPresence::of_peer(&agent, true), BotPresence::Working);
         agent.mood = AgentMood::Researching;
         assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Working);
-        agent.pending_approval_count = 1;
-        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Waiting);
-        agent.pending_approval_count = 0;
-        agent.mood = AgentMood::WaitingApproval;
-        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Waiting);
-        assert!(BotPresence::of_peer(&agent, false).needs_you());
-        agent.mood = AgentMood::Blocked;
-        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Blocked);
     }
 
     #[test]
-    fn only_waiting_and_blocked_raise_the_needs_you_badge() {
-        for p in [
-            BotPresence::Idle,
-            BotPresence::Thinking,
-            BotPresence::Working,
-            BotPresence::Done,
-        ] {
-            assert!(!p.needs_you(), "{p:?}");
-        }
-        assert!(BotPresence::Waiting.needs_you());
-        assert!(BotPresence::Blocked.needs_you());
-    }
-
-    #[test]
-    fn hover_names_the_current_tool_in_plain_words() {
+    fn bot_presence_describe_formats_tool_name_and_fallbacks() {
         assert_eq!(
             BotPresence::Working.describe("Dino", Some("web_search")),
             "Dino is using web search"
@@ -602,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_run_shows_done_briefly_then_settles_to_idle() {
+    fn presence_memory_holds_done_briefly_after_work_then_settles_idle() {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
         assert_eq!(
@@ -631,58 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn waiting_on_the_operator_is_not_followed_by_done() {
-        let mut memory = PresenceMemory::default();
-        let t0 = Instant::now();
-        memory.settle("a", BotPresence::Waiting, t0);
-        assert_eq!(
-            memory.settle("a", BotPresence::Idle, t0).0,
-            BotPresence::Idle
-        );
-    }
-
-    #[test]
-    fn each_presence_moves_its_own_way() {
-        assert_eq!(
-            BotPresence::Blocked.portrait_state(Work::default(), None),
-            State::Blocked
-        );
-        assert_eq!(
-            BotPresence::Idle.portrait_state(Work::new(None, false), None),
-            State::Rest
-        );
-        assert_eq!(
-            BotPresence::Thinking.portrait_state(Work::new(None, false), None),
-            State::Thinking
-        );
-        assert_eq!(
-            BotPresence::Working.portrait_state(Work::new(Some("web_search"), false), None),
-            State::Searching
-        );
-        assert_eq!(
-            BotPresence::Working.portrait_state(Work::new(Some("fs.read_file"), false), None),
-            State::Reading
-        );
-        assert_eq!(
-            BotPresence::Working.portrait_state(Work::new(Some("shell"), false), None),
-            State::Focused
-        );
-        assert_eq!(
-            BotPresence::Working.portrait_state(Work::new(None, false), None),
-            State::Focused
-        );
-        assert_eq!(
-            BotPresence::Waiting.portrait_state(Work::new(None, false), None),
-            State::Waiting
-        );
-        assert_eq!(
-            BotPresence::Done.portrait_state(Work::new(None, false), None),
-            State::Done
-        );
-    }
-
-    #[test]
-    fn work_props_follow_the_live_tool_then_text_then_peer_activity() {
+    fn portrait_state_prioritizes_live_tool_then_replying_then_peer_activity() {
         for name in [
             "glob",
             "grep",
@@ -707,13 +559,7 @@ mod tests {
                 State::Writing
             );
         }
-        for name in [
-            "message_bot",
-            "send_user",
-            "channel_send",
-            "group_chat",
-            "agent_inbox",
-        ] {
+        for name in ["team", "task", "send_user", "channel_send"] {
             assert_eq!(
                 BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
                 State::Collaborating
@@ -756,7 +602,6 @@ mod tests {
                 motion(BotPresence::Working, Some("bash"), true),
                 State::Focused
             );
-            assert_eq!(motion(BotPresence::Waiting, None, true), State::Waiting);
         }
         let legacy: AgentSummary = serde_json::from_value(serde_json::json!({
             "id": "peer", "name": "Peer", "mood": "researching"
@@ -785,23 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn the_status_line_names_the_step_without_the_bot() {
-        assert_eq!(BotPresence::Thinking.status_line(None), "Thinking");
-        assert_eq!(BotPresence::Thinking.status_line(Some("  ")), "Thinking");
-        assert_eq!(
-            BotPresence::Working.status_line(Some(" Đọc code chat ")),
-            "Đọc code chat"
-        );
-        assert_eq!(BotPresence::Working.status_line(None), "Working");
-        assert_eq!(
-            BotPresence::Waiting.status_line(Some("Đọc code chat")),
-            "Waiting for your answer"
-        );
-        assert_eq!(BotPresence::Idle.status_line(None), "");
-    }
-
-    #[test]
-    fn a_run_with_a_plan_works_on_its_current_step() {
+    fn conversation_run_current_step_prefers_in_progress_then_pending() {
         let mut planned = run("running", None);
         planned.plan = vec![
             crate::models::RunPlanStep {
@@ -833,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn a_working_run_does_not_flip_back_to_thinking_between_tools() {
+    fn presence_memory_prevents_working_from_reverting_to_thinking_mid_turn() {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
         assert_eq!(
@@ -852,19 +681,24 @@ mod tests {
             memory.settle("a", BotPresence::Working, t0).0,
             BotPresence::Working
         );
-        // A question to the operator ends the stretch; the next turn thinks again first.
+        // After a completed hold expires, the next turn thinks again first.
+        let after = t0 + DONE_HOLD + Duration::from_secs(1);
         assert_eq!(
-            memory.settle("a", BotPresence::Waiting, t0).0,
-            BotPresence::Waiting
+            memory.settle("a", BotPresence::Idle, t0).0,
+            BotPresence::Done
         );
         assert_eq!(
-            memory.settle("a", BotPresence::Thinking, t0).0,
+            memory.settle("a", BotPresence::Idle, after).0,
+            BotPresence::Idle
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, after).0,
             BotPresence::Thinking
         );
     }
 
     #[test]
-    fn chat_waits_for_a_real_step_before_showing_status_text() {
+    fn chat_status_suppresses_blank_thinking_label_and_shows_step_or_replying() {
         for step in [None, Some("  ")] {
             assert_eq!(
                 BotPresence::Thinking.chat_status(step, Work::default(), None),
@@ -911,7 +745,7 @@ mod tests {
         assert_eq!(
             BotPresence::Working.status_line_with_work(
                 None,
-                Work::new(Some("update_plan"), false),
+                Work::new(Some("update_status"), false),
                 Some(&peer),
             ),
             "Searching"
@@ -935,14 +769,6 @@ mod tests {
                 None,
             ),
             "Chuẩn bị phân tích"
-        );
-        assert_eq!(
-            BotPresence::Waiting.status_line_with_work(
-                Some("Ignored while waiting"),
-                Work::default(),
-                None,
-            ),
-            "Waiting for your answer"
         );
     }
 }

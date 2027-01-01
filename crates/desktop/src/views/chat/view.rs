@@ -27,7 +27,7 @@ use crate::views::chat::bot_form::{
     BotFormError, BotFormValues, build_persist_request, validate_bot_form,
 };
 use crate::views::chat::helpers::{
-    INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
+    INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options, is_human,
 };
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
@@ -51,6 +51,7 @@ pub(crate) struct BotEditorState {
     _submit_on_enter: [Subscription; 2],
 }
 
+#[derive(Clone, PartialEq)]
 struct WorkStatus {
     pub element_id: SharedString,
     pub agent: Option<AgentSummary>,
@@ -169,8 +170,6 @@ pub struct ChatView {
     inspector_open: bool,
     /// How much of the inspector is on screen, from this render's slide.
     pub(crate) inspector_share: f32,
-    /// Inspector "Suggested" shortcuts folded away with Hide.
-    suggested_hidden: bool,
     bot_editor: Option<BotEditorState>,
     /// Whether the New bot dialog is open, so a render opens or closes it once.
     pub(crate) bot_editor_dialog_open: bool,
@@ -186,9 +185,6 @@ pub struct ChatView {
 
     request_drafts: HashMap<String, RequestDraft>,
     client_request_state: super::client_request::ClientRequestState,
-    pub(crate) widget_code_views: HashSet<String>,
-    /// Team lines the operator opened, by [`TeamActivity::key`](super::team_line::TeamActivity::key).
-    pub(crate) team_lines_open: HashSet<String>,
 
     drag_over: bool,
     drag_icon: gpui_kit_assets::IconName,
@@ -238,6 +234,7 @@ impl ChatView {
             if compact {
                 composer = composer.artifact_thread();
             } else {
+                composer = composer.with_skills();
                 composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
             }
             composer
@@ -276,8 +273,8 @@ impl ChatView {
         let composer_sub = cx.subscribe_in(
             &composer,
             window,
-            |this, composer, event: &ComposerEvent, window, cx| {
-                if let ComposerEvent::Send(message) = event {
+            |this, composer, event: &ComposerEvent, window, cx| match event {
+                ComposerEvent::Send(message) => {
                     if !this.thread_selected(cx) {
                         composer.update(cx, |composer, cx| {
                             composer.finish_send_for(&message.request_id, false, window, cx)
@@ -286,15 +283,17 @@ impl ChatView {
                     }
                     this.send_composed(message.clone(), cx);
                 }
+                ComposerEvent::Stop => {
+                    if this.thread_selected(cx) {
+                        this.app_state
+                            .update(cx, |state, cx| state.abort_active_run(cx));
+                    }
+                }
+                ComposerEvent::DropSelection => {}
             },
         );
 
-        let alignment = if compact {
-            ListAlignment::Bottom
-        } else {
-            ListAlignment::Top
-        };
-        let transcript_list = ListState::new(0, alignment, px(300.0));
+        let transcript_list = ListState::new(0, ListAlignment::Bottom, px(300.0));
         transcript_list.set_follow_mode(FollowMode::Tail);
         let weak_for_scroll = cx.weak_entity();
         transcript_list.set_scroll_handler(move |event, _, cx| {
@@ -353,7 +352,6 @@ impl ChatView {
             model_picker,
             inspector_open: !compact,
             inspector_share: if compact { 0.0 } else { 1.0 },
-            suggested_hidden: false,
             bot_editor: None,
             bot_editor_dialog_open: false,
             identity_edit: None,
@@ -366,8 +364,6 @@ impl ChatView {
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
             client_request_state: Default::default(),
-            widget_code_views: HashSet::new(),
-            team_lines_open: HashSet::new(),
             drag_over: false,
             drag_icon: gpui_kit_assets::IconName::Upload,
             drag_label: String::new(),
@@ -423,15 +419,6 @@ impl ChatView {
 
     pub(crate) fn model_picker(&self) -> &Entity<ModelPicker> {
         &self.model_picker
-    }
-
-    pub(crate) fn suggested_hidden(&self) -> bool {
-        self.suggested_hidden
-    }
-
-    pub(crate) fn toggle_suggested(&mut self, cx: &mut Context<Self>) {
-        self.suggested_hidden = !self.suggested_hidden;
-        cx.notify();
     }
 
     pub(crate) fn bot_editor(&self) -> Option<&BotEditorState> {
@@ -739,7 +726,7 @@ impl ChatView {
             .filter(|id| *id != "main")
             .map_or_else(
                 || state.active_conversation_id.clone(),
-                |id| format!("desktop-peer:{id}"),
+                |id| format!("bot:{id}"),
             );
         self.client_request_state
             .record_message(state.connection_generation, scope, &message.text);
@@ -776,32 +763,13 @@ impl ChatView {
         self.app_state.update(cx, |state, cx| {
             state.send_message(
                 text,
+                Vec::new(),
                 uuid::Uuid::new_v4().to_string(),
-                None,
                 |_, _, _| {},
                 cx,
             )
         });
         self.scroll_to_bottom(cx);
-    }
-
-    pub(crate) fn toggle_widget_code(&mut self, widget_id: String, cx: &mut Context<Self>) {
-        if !self.widget_code_views.remove(&widget_id) {
-            self.widget_code_views.insert(widget_id);
-        }
-        self.transcript_list
-            .remeasure_items(0..self.transcript_rows.len());
-        cx.notify();
-    }
-
-    /// Opens or closes a team line's messages.
-    pub(crate) fn toggle_team_line(&mut self, key: String, cx: &mut Context<Self>) {
-        if !self.team_lines_open.remove(&key) {
-            self.team_lines_open.insert(key);
-        }
-        self.transcript_list
-            .remeasure_items(0..self.transcript_rows.len());
-        cx.notify();
     }
 
     pub(crate) fn resolve_input_request(
@@ -871,8 +839,21 @@ impl ChatView {
             }
         }
         let visible = state.active_section == NavSection::Chat;
-        if !requests.is_empty() {
-            let pending = requests.to_vec();
+        let is_main = state.active_peer_bot_id().is_none();
+        let working = is_main
+            && state.selected_input_requests().is_empty()
+            && state
+                .conversation_state
+                .as_ref()
+                .and_then(|s| s.active_run.as_ref())
+                .is_some_and(|r| r.is_active());
+        let pending = (!requests.is_empty()).then(|| requests.to_vec());
+        let is_thread = self.is_thread();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_working(working, cx);
+            composer.set_skills_enabled(is_main && !is_thread, cx);
+        });
+        if let Some(pending) = pending {
             super::client_request::ClientRequestHost::dispatch_cli(self, &pending, cx);
         }
         if visible {
@@ -965,6 +946,23 @@ impl Render for ChatView {
 
         // With no model to run on, the chat box gives way to the one step that unlocks it.
         let needs_provider = self.app_state.read(cx).needs_model_provider();
+        let (is_main_chat, main_working) = {
+            let state = self.app_state.read(cx);
+            let is_main = state.active_peer_bot_id().is_none();
+            let working = is_main
+                && state.selected_input_requests().is_empty()
+                && state
+                    .conversation_state
+                    .as_ref()
+                    .and_then(|s| s.active_run.as_ref())
+                    .is_some_and(|r| r.is_active());
+            (is_main, working)
+        };
+        let is_thread = self.is_thread();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_working(main_working, cx);
+            composer.set_skills_enabled(is_main_chat && !is_thread, cx);
+        });
         let current_status: Option<WorkStatus> = (!needs_provider)
             .then(|| {
                 let (
@@ -978,6 +976,9 @@ impl Render for ChatView {
                     developer_mode,
                     run_spoke,
                     peer_working,
+                    pending_user_send,
+                    status_held,
+                    transcript_waiting_for_user_row,
                 ) = {
                     let state = self.app_state.read(cx);
                     let bot_options = build_bot_options(&state.agents);
@@ -1008,6 +1009,26 @@ impl Render for ChatView {
                             active_agent.as_ref(),
                             &state.direct_bot_messages,
                         );
+                    let pending_user_send =
+                        state.has_pending_user_send(active_bot.is_main, &active_bot.id);
+                    let status_held =
+                        active_bot.is_main && state.main_status_held(std::time::Instant::now());
+                    let transcript_waiting_for_user_row =
+                        if active_bot.is_main {
+                            state
+                                .messages
+                                .last()
+                                .is_some_and(|m| m.role == crate::models::ChatRole::User)
+                                && self.transcript_cache_key.as_ref().is_none_or(|key| {
+                                    key.messages_version != state.messages_version
+                                })
+                        } else {
+                            state.direct_bot_messages.last().is_some_and(|m| {
+                                m.to_agent == active_bot.id && is_human(&m.from_agent)
+                            }) && self.transcript_cache_key.as_ref().is_none_or(|key| {
+                                key.direct_messages_version != state.direct_messages_version
+                            })
+                        };
                     (
                         active_bot.is_main,
                         active_bot.id,
@@ -1019,8 +1040,37 @@ impl Render for ChatView {
                         state.developer_mode,
                         run_spoke,
                         peer_working,
+                        pending_user_send,
+                        status_held,
+                        transcript_waiting_for_user_row,
                     )
                 };
+
+                let user_message_entering = crate::theme::motion_allowed(cx)
+                    && matches!(
+                        self.transcript_rows.last(),
+                        Some(
+                            TranscriptRow::MainUserTurn { .. }
+                                | TranscriptRow::PeerOperatorMessage { .. }
+                        )
+                    )
+                    && self.transcript_row_keys.last().is_some_and(|key| {
+                        self.transcript_entering.is_animating(
+                            key,
+                            super::motion::EnterMotion::Sent,
+                            std::time::Instant::now(),
+                        )
+                    });
+                if pending_user_send
+                    || status_held
+                    || transcript_waiting_for_user_row
+                    || user_message_entering
+                {
+                    if transcript_waiting_for_user_row || user_message_entering {
+                        window.request_animation_frame();
+                    }
+                    return None;
+                }
 
                 if is_main {
                     if let Some(run) = active_run.as_ref().filter(|run| {
@@ -1099,26 +1149,36 @@ impl Render for ChatView {
         let status_presence = Presence::new(status_id, current_status.is_some())
             .transition(crate::theme::ease_out(status_duration))
             .sample(window, cx);
-        if current_status.is_some() || !status_presence.should_render() {
-            self.work_status = current_status;
-        }
+        let next_status = if current_status.is_some() || !status_presence.should_render() {
+            current_status
+        } else {
+            self.work_status.clone()
+        };
         let status_progress = status_presence.progress;
-        self.status_height = if status_presence.should_render() {
+        let next_height = if status_presence.should_render() {
             STATUS_HEIGHT * status_progress
         } else {
             px(0.0)
         };
+        let status_changed = self.work_status != next_status;
+        let height_changed = (f32::from(self.status_height) - f32::from(next_height)).abs() > 0.25;
+        self.work_status = next_status;
+        self.status_height = next_height;
+        if status_changed || height_changed {
+            if let Some(last) = self.transcript_rows.len().checked_sub(1) {
+                self.transcript_list.remeasure_items(last..last + 1);
+                if self.transcript_list.is_following_tail() {
+                    self.transcript_list.scroll_to_end();
+                }
+            }
+            self.transcript_view.update(cx, |_, cx| cx.notify());
+        }
 
         let provider_in_center = is_provider_in_center(self.app_state.read(cx));
         let transcript = self
             .transcript_view
             .clone()
             .cached(StyleRefinement::default().flex_1().min_h_0().w_full());
-        let pinned_status = if self.follow_tail {
-            None
-        } else {
-            self.render_work_status(cx)
-        };
         let padding = self.content_padding(window);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
@@ -1147,12 +1207,6 @@ impl Render for ChatView {
                                 }
                             });
                         })
-                        .children(pinned_status)
-                        .children(crate::views::tasks::question_menu(
-                            &self.app_state,
-                            &self.composer,
-                            cx,
-                        ))
                         .child(div().w_full().block_mouse_except_scroll().child(
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)

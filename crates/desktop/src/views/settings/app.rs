@@ -8,12 +8,12 @@ use gpui::{
 use gpui_component::{Disableable, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::menu_bar::{self, MenuBarPrefs};
+use crate::runtime::updates::AppPhase;
+use crate::shell::tray::{self, MenuBarPrefs};
 use crate::state::AppState;
 use crate::theme::{
     AppearancePreference, RushTheme, ghost_button, grouped_rows, secondary_button, toggle,
 };
-use crate::updates::AppPhase;
 use crate::views::chat::message_row::operator_avatar_sized;
 
 use super::SettingsView;
@@ -185,15 +185,15 @@ fn menu_bar_rows(rush: &RushTheme, cx: &App) -> Vec<AnyElement> {
         ),
         [toggle("settings-menu-bar-icon", rush)
             .checked(prefs.icon)
-            .on_change(|on: &bool, _, cx| menu_bar::set_icon(*on, cx))
+            .on_change(|on: &bool, _, cx| tray::set_icon(*on, cx))
             .into_any_element()],
         rush,
     );
     let mut rows = vec![icon.into_any_element()];
     // The keys open the icon's panel, so there is nothing to choose without it.
     if prefs.icon {
-        let keys = menu_bar::SHORTCUT;
-        let detail = if menu_bar::shortcut_taken(cx) {
+        let keys = tray::SHORTCUT;
+        let detail = if tray::shortcut_taken(cx) {
             format!("Another app already uses {keys}.")
         } else {
             format!("Press {keys} in any app to message Dino.")
@@ -204,7 +204,7 @@ fn menu_bar_rows(rush: &RushTheme, cx: &App) -> Vec<AnyElement> {
             Some(detail),
             [toggle("settings-menu-bar-shortcut", rush)
                 .checked(prefs.shortcut)
-                .on_change(|on: &bool, _, cx| menu_bar::set_shortcut(*on, cx))
+                .on_change(|on: &bool, _, cx| tray::set_shortcut(*on, cx))
                 .into_any_element()],
             rush,
         );
@@ -223,7 +223,8 @@ fn render_version_row(
     let updates = &view.app_state.read(cx).updates;
     let downloading = updates.app == AppPhase::Working;
     let checking = updates.desktop_checking;
-    let busy = checking || downloading || updates.work == crate::updates::ServerWork::Installing;
+    let busy =
+        checking || downloading || updates.work == crate::runtime::updates::ServerWork::Installing;
     let release = updates.desktop_release.is_some();
     let blocked = view
         .app_state

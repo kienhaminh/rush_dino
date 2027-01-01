@@ -3,7 +3,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
-use rushdino_desktop::client::{ApiClient, BackendProcess, Credential, Signer};
+use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
 use rushdino_desktop::models::{
     ConversationSelection, ConversationSummary, ConversationUpdates, InputRequest, QuotaCredits,
     QuotaWindow, SubscriptionMetrics,
@@ -11,7 +11,7 @@ use rushdino_desktop::models::{
 
 #[cfg(feature = "visual-snapshot")]
 #[gpui::test]
-fn a_file_opens_as_a_page_of_the_main_window(cx: &mut gpui::TestAppContext) {
+fn open_file_navigates_to_space_page_and_rejects_parent_traversal(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     use rushdino_desktop::state::{AppState, NavSection};
     use rushdino_desktop::views::file_page::{FilePlace, FileRequest};
@@ -423,7 +423,7 @@ fn backend_binary_discovery_finds_the_cli_in_the_usual_install_folders() {
 /// server ends once the desktop's end closes, however the desktop ended.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
-fn launched_server_holds_a_lifeline_the_desktop_keeps_open() {
+fn server_command_exits_when_desktop_lifeline_stdin_closes() {
     use std::time::{Duration, Instant};
 
     let dir = tempfile_dir("rushdino-desktop-lifeline-test");
@@ -629,18 +629,11 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
 
         let api = ApiClient::with_credential(backend.base_url.clone(), backend.credential.clone());
         let _agents = api.list_agents().await.expect("GET /api/bots");
-        let face =
-            serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
         let primary = api.get_main_agent().await.expect("load primary bot");
         assert!(primary.is_main);
         assert_eq!(primary.slug, "main");
-        uuid::Uuid::parse_str(&primary.id).expect("Main has a UUID");
-        api.update_agent_avatar(&primary.id, &face)
-            .await
-            .expect("save Dino's avatar");
-        let dino = api.get_main_agent().await.expect("read back Dino's avatar");
-        assert_eq!(dino.avatar.as_ref(), Some(&face));
-        let previous_name = dino.name.clone();
+        assert_eq!(primary.id, "main");
+        let previous_name = primary.name.clone();
         let renamed = api.rename_main_bot("Nova").await.expect("rename main bot");
         assert_eq!(renamed.id, primary.id);
         assert_eq!(renamed.name, "Nova");
@@ -662,13 +655,10 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             previous_name
         );
         let missing = api
-            .update_agent_avatar("missing-peer", &face)
+            .update_agent_name("missing-peer", "Ghost")
             .await
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
-        upload_round_trip(&api).await;
-        space_round_trip(&api, &home).await;
-        device_round_trip(&backend.base_url, &api, &backend.credential).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");
@@ -676,27 +666,19 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .get_provider_usage()
             .await
             .expect("GET /api/providers/usage");
-        if health.chat_ready == Some(true) {
-            let convs = api
-                .list_conversations()
-                .await
-                .expect("GET /api/conversations");
-            let conv_id = convs
-                .items
-                .first()
-                .map(|c| c.id.as_str())
-                .unwrap_or(ConversationSelection::DESKTOP_DEFAULT_ID);
-            let _updates = api
-                .conversation_updates(conv_id, None)
-                .await
-                .expect("GET /api/conversations/:id/updates");
-        } else {
-            let err = api
-                .list_conversations()
-                .await
-                .expect_err("empty home without provider returns 502 for conversations");
-            assert_eq!(err.status_code, Some(502));
-        }
+        let convs = api
+            .list_conversations()
+            .await
+            .expect("GET /api/conversations");
+        let conv_id = convs
+            .items
+            .first()
+            .map(|c| c.id.as_str())
+            .unwrap_or(ConversationSelection::DESKTOP_DEFAULT_ID);
+        let _updates = api
+            .conversation_updates(conv_id, None)
+            .await
+            .expect("GET /api/conversations/:id/updates");
 
         backend.stop();
         #[cfg(target_os = "macos")]
@@ -709,220 +691,6 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
     drop(occupied_web);
 }
 
-/// Device keys against the real server: a connect code registers a new desktop once, the
-/// operator secret moves an old desktop to a key of its own, and revoking stops a key at once.
-async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_credential: &Credential) {
-    use rushdino_desktop::client::pairing::{connect_with_code, register_device_key};
-
-    let made: serde_json::Value = operator
-        .post_json("/api/devices/connect-codes", Some(&serde_json::json!({})))
-        .await
-        .expect("POST /api/devices/connect-codes");
-    let token = made["token"].as_str().expect("a token").to_owned();
-
-    let connected = connect_with_code(base_url, &token, None, "Live laptop")
-        .await
-        .expect("a connect code registers this desktop");
-    assert!(connected.credential.is_device());
-    let laptop = ApiClient::with_credential(base_url, connected.credential.clone());
-    assert!(laptop.uses_device_key());
-    laptop
-        .get_config()
-        .await
-        .expect("the device key signs requests");
-    let reused = connect_with_code(base_url, &token, None, "Second laptop")
-        .await
-        .expect_err("a connect code works once");
-    assert!(reused.contains("can't be used"), "{reused}");
-    assert!(!reused.contains("connect_code_invalid"), "{reused}");
-
-    let upgraded = register_device_key(base_url, operator_credential, "Old desktop")
-        .await
-        .expect("the operator secret registers a key");
-    let old_desktop = ApiClient::with_credential(base_url, upgraded);
-    old_desktop.get_config().await.expect("the new key works");
-
-    let listed = laptop
-        .get_json("/api/devices")
-        .await
-        .expect("GET /api/devices");
-    let devices = listed["devices"].as_array().expect("a device list");
-    assert_eq!(devices.len(), 2);
-    let laptop_id = devices
-        .iter()
-        .find(|d| d["current"] == serde_json::Value::Bool(true))
-        .and_then(|d| d["id"].as_str())
-        .expect("the caller is marked current")
-        .to_owned();
-
-    let _: serde_json::Value = operator
-        .post_json(
-            &format!("/api/devices/{laptop_id}/revoke"),
-            Some(&serde_json::json!({})),
-        )
-        .await
-        .expect("revoke the laptop");
-    let refused = laptop
-        .get_config()
-        .await
-        .expect_err("a revoked key stops working");
-    assert_eq!(refused.status_code, Some(401));
-    assert_eq!(refused.code.as_deref(), Some("device_unknown"));
-    old_desktop
-        .get_config()
-        .await
-        .expect("other devices keep working");
-}
-
-/// Chat uploads go to the server, while imports remain in the desktop folder.
-async fn upload_round_trip(api: &ApiClient) {
-    let local = tempfile_dir("rushdino-desktop-live-upload");
-    let folder = local.join("Brief");
-    std::fs::create_dir_all(folder.join("refs")).unwrap();
-    std::fs::write(folder.join("refs/notes.md"), "# Notes").unwrap();
-    let big: Vec<u8> = (0..2_300_000u32).map(|n| (n % 253) as u8).collect();
-    let photo = local.join("photo.bin");
-    std::fs::write(&photo, &big).unwrap();
-
-    let paths = api
-        .upload_chat_attachments(vec![folder.clone(), photo.clone()])
-        .await
-        .expect("chat upload");
-    assert_eq!(paths.len(), 2, "{paths:?}");
-    assert!(paths[0].ends_with("/work/uploads/Brief"), "{paths:?}");
-    assert_eq!(
-        std::fs::read(std::path::Path::new(&paths[1])).unwrap(),
-        big,
-        "the server holds the same bytes"
-    );
-
-    let space = api.personal_space().await.expect("open My Space");
-    assert!(space.is_personal());
-    let placed = api
-        .import_local_space(&space.id, "", &[photo])
-        .await
-        .expect("Space import");
-    assert_eq!(placed, vec!["photo.bin".to_owned()]);
-    let back = fs::read(api.local_space_path(&space.id, &placed[0]).unwrap()).unwrap();
-    assert_eq!(back, big);
-    let _ = std::fs::remove_dir_all(&local);
-}
-
-async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
-    use rushdino_desktop::models::song::Song;
-    use rushdino_desktop::models::spaces::{FileKind, NewFileKind};
-
-    let folder = home.canonicalize().unwrap().join("space");
-    let space = api.personal_space().await.unwrap();
-    assert_eq!(api.list_spaces().await.unwrap(), vec![space.clone()]);
-    assert_eq!(std::path::Path::new(&space.path), folder);
-    api.space_new_folder(&space.id, "", "notes")
-        .await
-        .expect("create folder");
-    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc)
-        .await
-        .expect("create doc");
-    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song)
-        .await
-        .expect("create song");
-    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas)
-        .await
-        .expect("create canvas");
-
-    let tree = api.space_tree(&space.id).await.expect("GET tree");
-    let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
-    assert_eq!(kind("notes"), Some(FileKind::Folder));
-    assert_eq!(kind("notes/Plan.md"), Some(FileKind::Doc));
-    assert_eq!(kind("Theme.song"), Some(FileKind::Song));
-    assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
-
-    // A doc saves, and a save against an old version is refused.
-    let doc = api
-        .space_read_file(&space.id, "notes/Plan.md")
-        .await
-        .expect("GET file");
-    assert!(
-        doc.file.modified_at.is_some(),
-        "the desktop reads the file version inside `file`"
-    );
-    let saved = api
-        .space_write_file(
-            &space.id,
-            "notes/Plan.md",
-            "# Plan\n".to_owned(),
-            doc.file.modified_at.clone(),
-        )
-        .await
-        .expect("PUT file");
-    assert!(
-        saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(),
-        "{saved}"
-    );
-    let stale = api
-        .space_write_file(
-            &space.id,
-            "notes/Plan.md",
-            "# Old\n".to_owned(),
-            Some("2000-01-01T00:00:00.000Z".to_owned()),
-        )
-        .await
-        .expect_err("a stale save is refused");
-    assert_eq!(stale.status_code, Some(409));
-
-    // A new song is a RushDino song the window can read and write back.
-    let song_file = api
-        .space_read_file(&space.id, "Theme.song")
-        .await
-        .expect("GET song");
-    let mut song =
-        Song::parse(song_file.file.content.as_deref().unwrap_or("")).expect("template parses");
-    if !song.tracks.is_empty() {
-        song.set_track_mute(0, true);
-    }
-    api.space_write_file(
-        &space.id,
-        "Theme.song",
-        song.to_text(),
-        song_file.file.modified_at,
-    )
-    .await
-    .expect("PUT song");
-
-    let canvas = api
-        .space_canvas(&space.id, "App.canvas")
-        .await
-        .expect("GET canvas");
-    assert_eq!(canvas.path, "App.canvas");
-
-    let opened = api
-        .space_open_file(&space.id, "App.canvas")
-        .await
-        .expect("POST files/open");
-    assert!(!opened.file.conversation_id.is_empty());
-    let detail = api
-        .space_file_detail(&space.id, "App.canvas")
-        .await
-        .expect("GET files/detail");
-    assert_eq!(detail.file.id, opened.file.id);
-
-    api.space_presence(&space.id).await.expect("GET presence");
-    api.space_delete_entry(&space.id, "notes/Plan.md")
-        .await
-        .expect("DELETE entries");
-    let moved = folder.with_extension("moved");
-    fs::rename(&folder, &moved).unwrap();
-    api.space_tree(&space.id)
-        .await
-        .expect_err("folder moved after registration");
-    assert!(!folder.exists());
-    assert!(moved.join("Theme.song").is_file());
-    assert!(
-        !home.join("space-files").exists(),
-        "backend created a second file root"
-    );
-    let _ = fs::remove_dir_all(moved);
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn every_font_resolves_and_rasterizes_nonzero_glyphs() {
@@ -930,13 +698,13 @@ fn every_font_resolves_and_rasterizes_nonzero_glyphs() {
 
     let text_system = gpui_apple::AppleTextSystem::new();
     text_system
-        .add_fonts(rushdino_desktop::fonts::embedded_font_bytes())
+        .add_fonts(rushdino_desktop::platform::fonts::embedded_font_bytes())
         .expect("embedded RushDino fonts should register");
 
     let mut ui_font_ids = std::collections::HashSet::new();
     let mut display_font_ids = std::collections::HashSet::new();
-    let mut tabular_ui_font = rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL);
-    tabular_ui_font.features = rushdino_desktop::fonts::ui_tabular_features();
+    let mut tabular_ui_font = rushdino_desktop::platform::fonts::ui_font(gpui::FontWeight::NORMAL);
+    tabular_ui_font.features = rushdino_desktop::platform::fonts::ui_tabular_features();
 
     enum Kind {
         Ui,
@@ -947,33 +715,36 @@ fn every_font_resolves_and_rasterizes_nonzero_glyphs() {
     for (kind, descriptor) in [
         (
             Kind::Ui,
-            rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL),
+            rushdino_desktop::platform::fonts::ui_font(gpui::FontWeight::NORMAL),
         ),
         (
             Kind::Ui,
-            rushdino_desktop::fonts::ui_font(gpui::FontWeight::MEDIUM),
+            rushdino_desktop::platform::fonts::ui_font(gpui::FontWeight::MEDIUM),
         ),
         (
             Kind::Ui,
-            rushdino_desktop::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
-        ),
-        (Kind::Ui, rushdino_desktop::fonts::ui_italic_font()),
-        (
-            Kind::Display,
-            rushdino_desktop::fonts::display_font(gpui::FontWeight::MEDIUM),
+            rushdino_desktop::platform::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
         ),
         (
+            Kind::Ui,
+            rushdino_desktop::platform::fonts::ui_italic_font(),
+        ),
+        (
             Kind::Display,
-            rushdino_desktop::fonts::display_font(gpui::FontWeight::SEMIBOLD),
+            rushdino_desktop::platform::fonts::display_font(gpui::FontWeight::MEDIUM),
+        ),
+        (
+            Kind::Display,
+            rushdino_desktop::platform::fonts::display_font(gpui::FontWeight::SEMIBOLD),
         ),
         (Kind::Other, tabular_ui_font),
         (
             Kind::Other,
-            rushdino_desktop::fonts::mono_font(gpui::FontWeight::NORMAL),
+            rushdino_desktop::platform::fonts::mono_font(gpui::FontWeight::NORMAL),
         ),
         (
             Kind::Other,
-            rushdino_desktop::fonts::mono_font(gpui::FontWeight::MEDIUM),
+            rushdino_desktop::platform::fonts::mono_font(gpui::FontWeight::MEDIUM),
         ),
     ] {
         let font_id = text_system

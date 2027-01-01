@@ -4,8 +4,8 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled, Window,
 use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{BrainData, BrainLoad, SkillRecord, group_skills, sentence_case};
+use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::{ActiveRushTheme as _, ICON_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TagTone, tag};
 
 use super::parts;

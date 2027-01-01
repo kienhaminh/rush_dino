@@ -10,8 +10,8 @@ use objc2_web_kit::WKContentRuleList;
 
 use super::super::{FilePage, keep_app_keys, spawn_api};
 use crate::client::PageHost;
+use crate::runtime::sandbox::{self, PageEvent, PageSource, WebPage};
 use crate::theme::ActiveRushTheme as _;
-use crate::web_page::{self, PageEvent, PageSource, WebPage};
 
 pub(super) struct Running {
     /// The page as an element of the window. It lets go of the view before the page ends.
@@ -102,7 +102,7 @@ impl FilePage {
         let runtime = self.app_state.read(cx).runtime().handle().clone();
         let host = api.space_page_host(&self.space_id, &self.path, runtime);
         let (ready, rules) = oneshot::channel();
-        web_page::with_rules(mtm, move |result| {
+        sandbox::with_rules(mtm, move |result| {
             let _ = ready.send(result);
         });
         let path_epoch = self.path_epoch;

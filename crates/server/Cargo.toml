@@ -4,92 +4,30 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[lib]
-name = "rushdino_server"
-path = "src/lib.rs"
-
-# Separate executable for child-process integration fixtures; never the production entry point.
-[[bin]]
-name = "rushdino-server-it"
-path = "tests/support/server_main.rs"
-required-features = ["test-support"]
-test = false
-bench = false
-
-[features]
-# Integration-only state builders and the loopback mock that stands in for a signed-in
-# OpenAI or Anthropic account, enabled through the self dev-dependency.
-test-support = [
-    "dep:tracing-subscriber",
-    "rushdino-auth/test-support",
-    "rushdino-common/test-support",
-    "rushdino-providers/test-support",
-]
-
 [dependencies]
 async-trait.workspace = true
-arc-swap.workspace = true
-base64.workspace = true
-hex.workspace = true
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-ipnet = { workspace = true }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-sha2.workspace = true
 axum.workspace = true
+base64.workspace = true
 chrono.workspace = true
-dirs.workspace = true
-libc = "0.2"
-# ChaCha20-Poly1305 and PBKDF2 for state bundles; already built for rustls.
-ring = "0.17"
 futures.workspace = true
-flate2 = "1"
+hex.workspace = true
+rand.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml = "0.9"
+sha2.workspace = true
 sqlx.workspace = true
-sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
 tokio-util.workspace = true
-toml.workspace = true
-tower-http = { workspace = true, features = ["compression-gzip"] }
+tower-http = { workspace = true, features = ["cors"] }
 tracing.workspace = true
-tracing-subscriber = { workspace = true, optional = true }
-uuid.workspace = true
-reqwest = { workspace = true, features = ["multipart"] }
-schemars.workspace = true
-anyhow.workspace = true
 url.workspace = true
-bytes = "1"
-# The remote port: its own accept loop (connection caps, header and handshake timeouts) and the
-# certificate it makes once for desktops to pin.
-hyper = { version = "1", features = ["server", "http1", "http2"] }
-hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"] }
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pki-types = { version = "1", features = ["std"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-tower.workspace = true
-governor = "0.6"
-rushdino-common = { path = "../common" }
-rushdino-widgets = { path = "../widgets" }
-rushdino-context = { path = "../context" }
-rushdino-client-rpc = { path = "../client-rpc" }
-rushdino-auth = { path = "../auth" }
-rushdino-providers = { path = "../providers" }
+uuid.workspace = true
 rushdino-agent = { path = "../agent" }
-rushdino-documents = { path = "../documents" }
-rushdino-dreaming = { path = "../dreaming" }
-rushdino-security = { path = "../security" }
-rushdino-video = { path = "../video" }
-tempfile = "3"
-rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+rushdino-common = { path = "../common" }
 
 [dev-dependencies]
-rushdino-local-client = { path = "../local-client" }
-rushdino-common = { path = "../common", features = ["test-support"] }
-rushdino-agent = { path = "../agent", features = ["test-support"] }
-rushdino-server = { path = ".", features = ["test-support"] }
-walkdir.workspace = true
-uuid.workspace = true
-sqlx.workspace = true
-tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
+tower.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"

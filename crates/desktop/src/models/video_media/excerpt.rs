@@ -36,8 +36,6 @@ pub(crate) const SAMPLE_RATE: u64 = 48_000;
 pub(crate) struct Sheet {
     pub jpeg: Vec<u8>,
     pub columns: u32,
-    /// Whether a frame that should be retouched shows no face, for each frame of a project.
-    pub faceless: Vec<bool>,
 }
 
 /// Whether the file has sound, and how long that sound is.
@@ -107,14 +105,7 @@ pub(crate) fn project_frames(
     let (columns, (width, height)) = layout(count, full_width, full_height);
     let rendered = compose(stills, sources, Target::Sheet { width, height }, cancel)?;
     let pictures = rendered.pixels.chunks_exact((width * height * 3) as usize);
-    Ok(Sheet {
-        faceless: stills
-            .clips
-            .iter()
-            .map(|clip| rendered.faceless.contains(&clip.id))
-            .collect(),
-        ..sheet(pictures, columns, (width, height), max_bytes, cancel)?
-    })
+    sheet(pictures, columns, (width, height), max_bytes, cancel)
 }
 
 /// One stretch of sound as a small MP3 of one channel, clear enough for speech.
@@ -424,11 +415,7 @@ fn sheet<'a>(
             .encode_image(&all)
             .map_err(|e| e.to_string())?;
         if jpeg.len() <= max_bytes {
-            return Ok(Sheet {
-                jpeg,
-                columns,
-                faceless: vec![],
-            });
+            return Ok(Sheet { jpeg, columns });
         }
     }
     Err("The frames are too large to send; ask for fewer".into())
@@ -579,16 +566,8 @@ mod tests {
         }
         let sources = HashMap::from([("film.mp4".to_owned(), path)]);
         let go = AtomicBool::new(false);
-        let mut stills = project.stills(&[30, 90]).unwrap();
-        if cfg!(target_os = "macos") {
-            // An odd output frame of a half-speed clip sits between two
-            // source pictures. Both face detection and its fallback must work.
-            stills.clips[0].source_us += 16_667;
-            stills.clips[0].speed = 0.5;
-            stills.clips[0].retouch = rushdino_video::Retouch::NATURAL;
-        }
+        let stills = project.stills(&[30, 90]).unwrap();
         let sheet = project_frames(&stills, &sources, 1 << 20, &go).unwrap();
-        assert_eq!(sheet.faceless, [cfg!(target_os = "macos"), false]);
         let shown = image::load_from_memory(&sheet.jpeg).unwrap().to_rgb8();
         assert_eq!((sheet.columns, shown.width()), (1, 1415));
         assert_eq!(color(&shown, 700, 300), "blue");

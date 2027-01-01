@@ -1,7 +1,7 @@
 //! Direct subscription sign-in: the server signs in to ChatGPT or Claude itself and keeps the
 //! session, wherever it runs. The browser's result comes back by paste, or, on a server on this
 //! computer that catches the redirect itself, on its own.
-use crate::brand_logos::render_provider_logo;
+use crate::theme::logos::render_provider_logo;
 use crate::theme::{RushTheme, action_icon, field_control, row_body, secondary_button};
 use crate::views::settings::{
     SettingsView,
@@ -110,10 +110,6 @@ impl SubscriptionSignIn {
     }
 }
 
-#[derive(Deserialize)]
-struct Profile {
-    id: String,
-}
 #[derive(Deserialize)]
 struct Start {
     session_id: String,
@@ -296,29 +292,13 @@ impl SettingsView {
         self.spawn_api(
             cx,
             async move {
-                // Reconnect the selected profile, even if another profile is the default.
-                let profile: Profile = match target {
-                    SignInTarget::Additional(name) => {
-                        return api.post_json::<AccountStart>(
-                            &format!("/api/providers/subscriptions/{kind}/accounts/start"),
-                            Some(&json!({"name": name})),
-                        ).await;
-                    }
-                    SignInTarget::Reconnect(id) => Profile { id },
-                    SignInTarget::First => api
-                        .post_json(
-                            &format!("/api/providers/subscriptions/{kind}/profile"),
-                            Some(&json!({})),
-                        )
-                        .await?,
+                let body = match target {
+                    SignInTarget::Additional(name) => json!({ "provider": kind, "name": name }),
+                    SignInTarget::Reconnect(id) => json!({ "provider": kind, "profile_id": id }),
+                    SignInTarget::First => json!({ "provider": kind }),
                 };
-                let start: Start = api
-                    .post_json(
-                        &format!("/api/providers/{}/connect-oauth/start", profile.id),
-                        Some(&json!({})),
-                    )
-                    .await?;
-                Ok(AccountStart {profile_id: profile.id, start})
+                api.post_json::<AccountStart>("/api/oauth", Some(&body))
+                    .await
             },
             move |view, result, cx| {
                 if view.app_state.read(cx).connection_generation != generation {
@@ -384,16 +364,15 @@ impl SettingsView {
         let generation = self.last_connection_generation;
         let session_id = session.session_id.clone();
         let expected_session = session_id.clone();
-        let profile_id = session.profile_id.clone();
-        let profile = profile_id.clone();
+        let profile = session.profile_id.clone();
         session.busy = true;
         session.error = None;
         self.spawn_api(
             cx,
             async move {
                 api.post_json::<Value>(
-                    &format!("/api/providers/{profile_id}/connect-oauth/complete"),
-                    Some(&json!({"session_id": session_id, "redirect_url": redirect})),
+                    &format!("/api/oauth/{session_id}"),
+                    Some(&json!({ "redirect_url": redirect })),
                 )
                 .await
             },
@@ -461,10 +440,7 @@ impl SettingsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
-        let path = format!(
-            "/api/providers/{}/connect-oauth/status?session_id={session_id}",
-            session.profile_id
-        );
+        let path = format!("/api/oauth/{session_id}");
         self.spawn_api(
             cx,
             async move { api.get::<SignInStatus>(&path).await },
@@ -679,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_that_ended_without_one_says_why() {
+    fn sign_in_end_copy_formats_failure_and_expiry_messages() {
         assert_eq!(sign_in_end_copy("waiting", None), None);
         assert_eq!(sign_in_end_copy("connected", None), None);
         assert_eq!(
@@ -697,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_only_the_selected_providers_authorization_endpoint() {
+    fn valid_auth_url_accepts_only_exact_provider_https_endpoint() {
         assert!(valid_auth_url(
             "openai",
             "https://auth.openai.com/oauth/authorize?state=abc"

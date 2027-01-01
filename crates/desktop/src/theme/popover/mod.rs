@@ -111,7 +111,7 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let popover = self.settle(window, cx);
         #[cfg(target_os = "macos")]
-        if crate::vibrancy::floats_on_glass(cx) {
+        if crate::platform::vibrancy::floats_on_glass(cx) {
             return mac::popover(popover, window, cx);
         }
         let Settled {

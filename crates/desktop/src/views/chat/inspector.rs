@@ -1,6 +1,6 @@
 use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -11,8 +11,8 @@ use crate::models::{
 use crate::theme::TypeScale as _;
 use crate::theme::popover::Popover;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, reveal, secondary_button,
+    ActiveRushTheme as _, DISABLED_OPACITY, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    ghost_button, secondary_button,
 };
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
@@ -21,7 +21,7 @@ use crate::views::chat::telegram::open_telegram_dialog;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 
-/// Bot info column with avatar and name, Task queue, Suggested, and Configuration.
+/// Bot info column with avatar, name, and Configuration.
 /// The chat view decides when it shows, and keeps it while it slides away.
 pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -78,6 +78,29 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                         .on_click(move |_, window, cx| {
                             super::instructions::open(app.clone(), agent.clone(), window, cx);
                         }),
+                )
+                .into_any_element(),
+        );
+    }
+    {
+        let bot_id = active_bot_id.clone();
+        let bot_name = bot_name.clone();
+        settings.push(
+            property_row("Routines", "Schedule recurring work", rush)
+                .child(
+                    secondary_button("inspector-routines")
+                        .label("Manage")
+                        .accessibility_label("Manage routines")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            open_routines_dialog(
+                                this.app_state().clone(),
+                                bot_id.clone(),
+                                bot_name.clone(),
+                                false,
+                                window,
+                                cx,
+                            );
+                        })),
                 )
                 .into_any_element(),
         );
@@ -200,13 +223,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                             )
                         }),
                 )
-                .child(suggested_section(
-                    view.suggested_hidden(),
-                    &active_bot_id,
-                    &bot_name,
-                    rush,
-                    cx,
-                ))
                 .child(inspector_section(
                     "Configuration",
                     v_flex().w_full().children(settings),
@@ -217,60 +233,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
 }
 
 const INSPECTOR_AVATAR_SIZE: f32 = 144.0;
-
-/// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
-fn suggested_section(
-    hidden: bool,
-    bot_id: &str,
-    bot_name: &str,
-    rush: RushTheme,
-    cx: &mut Context<ChatView>,
-) -> AnyElement {
-    let toggle = div()
-        .id("inspector-suggested-toggle")
-        .ml_auto()
-        .px_1()
-        .rounded(RADIUS_MD)
-        .cursor_pointer()
-        .type_size(TYPE_SECONDARY)
-        .text_color(rush.text_subtle)
-        .smooth()
-        .hover_text(rush.text)
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested(cx)))
-        .child(if hidden { "Show" } else { "Hide" });
-    let bot_id = bot_id.to_owned();
-    let bot_name = bot_name.to_owned();
-    let row = property_row("Routine", "Schedule recurring work", rush).child(
-        secondary_button("inspector-suggest-routine")
-            .label("Create")
-            .accessibility_label("Create a routine")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                open_routines_dialog(
-                    this.app_state().clone(),
-                    bot_id.clone(),
-                    bot_name.clone(),
-                    true,
-                    window,
-                    cx,
-                );
-            })),
-    );
-    v_flex()
-        .w_full()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .child(detail_heading("Suggested", &rush).px(px(2.0)))
-                .child(toggle),
-        )
-        .child(reveal(
-            "inspector-suggested",
-            !hidden,
-            div().w_full().pt_2().child(row),
-        ))
-        .into_any_element()
-}
 
 /// Setup rows (web `BotModelSettings`): `Model` and reasoning `Effort` selects that open a
 /// popup menu and save on pick; they are disabled for Dino while its turn runs.

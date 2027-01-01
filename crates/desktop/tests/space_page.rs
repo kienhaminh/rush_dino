@@ -21,13 +21,13 @@ mod native {
     use objc2_foundation::NSData;
     use objc2_pdf_kit::{PDFDisplayBox, PDFDocument};
     use rushdino_desktop::{
-        assets::RushAssets,
-        fonts,
         models::{export::paper, spaces::FileKind},
+        platform::fonts,
+        runtime::sandbox::{self, LookAt, PAPER_WIDTH, PageSource, Seen, Take},
         state::AppState,
         theme,
+        theme::assets::RushAssets,
         views::file_page::snapshot::{file_changed, page, running_page},
-        web_page::{self, LookAt, PAPER_WIDTH, PageSource, Seen, Take},
     };
 
     use crate::my_space::MySpace;
@@ -55,7 +55,7 @@ mod native {
         text: String,
         at: LookAt,
     ) -> Result<Seen, String> {
-        let looking = runtime.spawn(web_page::look(source, text, at));
+        let looking = runtime.spawn(sandbox::look(source, text, at));
         while !looking.is_finished() {
             turn();
         }
@@ -287,7 +287,7 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
             gpui_component::init(app);
             markdown_editor::init(app);
             theme::init_theme(app);
-            app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+            app.bind_keys(rushdino_desktop::platform::menu::key_bindings());
             app.new(|_| {
                 let mut s = AppState::new_idle();
                 s.api = Some(space.api.clone());

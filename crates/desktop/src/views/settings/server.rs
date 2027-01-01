@@ -7,13 +7,13 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::client::ServerKind;
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
+use crate::platform::fonts::MONO_FONT_FAMILY;
+use crate::runtime::updates::ServerWork;
+use crate::runtime::updates::decide::{Action, ServerPlacement, server_offer};
 use crate::state::ServerStatus;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, grouped_rows, kv_row, secondary_button};
-use crate::updates::ServerWork;
-use crate::updates::decide::{Action, ServerPlacement, server_offer};
 
 pub(super) mod devices;
 pub(super) mod export_chats;
@@ -76,7 +76,7 @@ pub fn render_server_section(
     let chat_ready = state.health.as_ref().and_then(|h| h.chat_ready);
     let active_server = state.active_server.clone();
     let api_base_url = state.api.as_ref().map(|a| a.base_url.clone());
-    let can_move_data = state.transfer_servers().len() >= 2;
+    let can_move_data = crate::state::REMOTE_SERVERS_ENABLED && state.transfer_servers().len() >= 2;
     let can_export = state.api.is_some() && matches!(state.server_status, ServerStatus::Ready(_));
 
     // One row names the server and says whether it can chat; the rare actions (reconnect, move
@@ -114,11 +114,13 @@ pub fn render_server_section(
         None => connection_status,
     };
 
-    let switch_server_btn = secondary_button("settings-server-switch")
-        .label("Switch Server")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
-        }));
+    let switch_server_btn = crate::state::REMOTE_SERVERS_ENABLED.then(|| {
+        secondary_button("settings-server-switch")
+            .label("Switch Server")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
+            }))
+    });
     let view_entity = cx.entity();
     let address = api_base_url.clone();
     let server_menu = crate::theme::action_icon("settings-server-more", KitIcon::Ellipsis, "More")
@@ -164,19 +166,36 @@ pub fn render_server_section(
                 .into_any_element(),
         );
     }
-    actions.extend([
-        switch_server_btn.into_any_element(),
-        server_menu.into_any_element(),
-    ]);
+    if let Some(switch_server_btn) = switch_server_btn {
+        actions.push(switch_server_btn.into_any_element());
+    }
+    actions.push(server_menu.into_any_element());
     let mut server_rows = vec![
         settings_row(server_name, Some(connection_status), None, actions, rush).into_any_element(),
     ];
 
+    if !crate::state::REMOTE_SERVERS_ENABLED {
+        server_rows.push(
+            settings_row(
+                "Remote server",
+                None,
+                Some("Connect to RushDino on another computer or VPS.".to_owned()),
+                [
+                    crate::theme::tag("Coming soon", crate::theme::TagTone::Neutral, rush)
+                        .into_any_element(),
+                ],
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
+
     // A move sent to the background keeps a row until its report is read.
-    if let Some((label, status)) = view
-        .move_data
-        .as_ref()
-        .and_then(|data| data.background_status())
+    if crate::state::REMOTE_SERVERS_ENABLED
+        && let Some((label, status)) = view
+            .move_data
+            .as_ref()
+            .and_then(|data| data.background_status())
     {
         server_rows.push(
             settings_row(
@@ -363,7 +382,8 @@ fn render_update_rows(
     let mut actions: Vec<AnyElement> = Vec::new();
     if let Some(spec) = recovery.or_else(|| offer.as_ref().and_then(|o| o.action.clone())) {
         let app_state = view.app_state.clone();
-        let busy = update_busy || !has_api || inputs.app == crate::updates::AppPhase::Working;
+        let busy =
+            update_busy || !has_api || inputs.app == crate::runtime::updates::AppPhase::Working;
         actions.push(
             secondary_button("settings-updates-offer")
                 .label(spec.label)
