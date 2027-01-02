@@ -233,3 +233,55 @@ fn copy_and_key_helpers_format_cleanly() {
     );
     assert_eq!(profile_key_provider("gemini_api_key"), None);
 }
+
+#[test]
+fn dream_model_helpers_format_selection_and_patch_payload() {
+    use std::collections::HashMap;
+
+    use super::server::{dream_model_choice, dream_model_label, dream_model_patch};
+    use crate::models::AvailableModel;
+
+    let profiles = vec![
+        oauth_profile("p1", "OpenRouter", "openrouter", ""),
+        oauth_profile("p2", "Anthropic", "anthropic", ""),
+    ];
+    let mut models = HashMap::new();
+    models.insert(
+        "p1".to_owned(),
+        vec![AvailableModel {
+            id: "anthropic/claude-haiku-4.5".to_owned(),
+            name: Some("Claude Haiku 4.5".to_owned()),
+            ..AvailableModel::default()
+        }],
+    );
+
+    assert_eq!(dream_model_choice(None), None);
+    assert_eq!(dream_model_label(None, &profiles, &models), "Same as Chat");
+
+    let cfg = json!({
+        "dream_model_choice": {
+            "profile_id": "p1",
+            "model": "anthropic/claude-haiku-4.5"
+        }
+    });
+    assert_eq!(
+        dream_model_choice(Some(&cfg)),
+        Some(("p1".to_owned(), "anthropic/claude-haiku-4.5".to_owned()))
+    );
+    assert_eq!(
+        dream_model_label(Some(&cfg), &profiles, &models),
+        "Claude Haiku 4.5 (OpenRouter)"
+    );
+    assert_eq!(
+        dream_model_label(Some(&cfg), &profiles[..1], &models),
+        "Claude Haiku 4.5"
+    );
+    assert_eq!(
+        dream_model_patch(Some(("p1", "m1"))),
+        json!({ "dream_model_choice": { "profile_id": "p1", "model": "m1" } })
+    );
+    assert_eq!(
+        dream_model_patch(None),
+        json!({ "dream_model_choice": null })
+    );
+}

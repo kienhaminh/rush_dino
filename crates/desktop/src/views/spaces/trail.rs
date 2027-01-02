@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{ROOT, SPACE_NAME};
@@ -105,7 +105,7 @@ pub(crate) fn trail(
     for (ix, step) in steps.into_iter().enumerate() {
         if ix > 0 {
             row = row.child(
-                Icon::new(IconName::ChevronRight)
+                Icon::new(KitIcon::ChevronRight)
                     .size(crate::theme::ICON_SM)
                     .flex_shrink_0()
                     .text_color(rush.text_subtle),

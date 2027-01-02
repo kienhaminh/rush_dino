@@ -6,7 +6,8 @@ use std::{
 
 use chrono::Utc;
 use rushdino_agent::{
-    constants::{MEMORY_PROMPT_RULE_LIMIT, ROUTINE_NO_UPDATE_SENTINEL},
+    constants::{BACKGROUND_MAX_TOKENS, MEMORY_PROMPT_RULE_LIMIT, ROUTINE_NO_UPDATE_SENTINEL},
+    guard::ToolGuard,
     memory::format_memory_block,
     plugin::format_skills_block,
     react_loop::LoopConfig,
@@ -159,6 +160,7 @@ pub(crate) async fn run_routine(state: &AppState, routine_id: &str) -> Result<Ro
         None,
         Some(turn_sandbox),
     );
+    let guarded = ToolGuard::for_turn(Arc::new(registry), None, true);
     let trigger = routine.trigger_prompt(last_summary.as_deref());
     let loop_cfg = LoopConfig {
         model: resolved.model_name.clone(),
@@ -166,6 +168,7 @@ pub(crate) async fn run_routine(state: &AppState, routine_id: &str) -> Result<Ro
         compact_threshold: Some(CompactionConfig::threshold_for_window(
             resolved.context_window,
         )),
+        max_total_tokens: Some(BACKGROUND_MAX_TOKENS),
         ..LoopConfig::default()
     };
 
@@ -175,7 +178,7 @@ pub(crate) async fn run_routine(state: &AppState, routine_id: &str) -> Result<Ro
             resolved.provider_label.clone(),
             resolved.model_name.clone(),
         );
-        let traced_tools = t.wrap_tools(registry);
+        let traced_tools = t.wrap_tools(guarded);
         session
             .send(
                 &trigger,
@@ -191,7 +194,7 @@ pub(crate) async fn run_routine(state: &AppState, routine_id: &str) -> Result<Ro
             .send(
                 &trigger,
                 resolved.client.as_ref(),
-                &registry,
+                &guarded,
                 &loop_cfg,
                 Some(&state.shutdown),
                 None,

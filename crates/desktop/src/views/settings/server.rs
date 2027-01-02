@@ -2,11 +2,13 @@ use gpui::{
     Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
     ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{tooltip::Tooltip, v_flex};
+use gpui_component::{Disableable as _, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
-use serde_json::Value;
+use reqwest::Method;
+use serde_json::{Value, json};
 
 use crate::client::ServerKind;
+use crate::models::{AvailableModel, ProviderProfileSummary};
 use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::ServerStatus;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
@@ -14,9 +16,102 @@ use crate::theme::{RushTheme, TYPE_MICRO, grouped_rows, kv_row, secondary_button
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, page_header, settings_group, settings_row, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
 };
 use crate::theme::TypeScale as _;
+
+pub(super) fn dream_model_choice(config: Option<&Value>) -> Option<(String, String)> {
+    let choice = config?.get("dream_model_choice")?;
+    let profile_id = choice.get("profile_id")?.as_str()?.trim();
+    let model = choice.get("model")?.as_str()?.trim();
+    (!profile_id.is_empty() && !model.is_empty()).then(|| (profile_id.to_owned(), model.to_owned()))
+}
+
+pub(super) fn dream_model_label(
+    config: Option<&Value>,
+    profiles: &[ProviderProfileSummary],
+    models: &std::collections::HashMap<String, Vec<AvailableModel>>,
+) -> String {
+    let Some((profile_id, model_id)) = dream_model_choice(config) else {
+        return "Same as Chat".to_owned();
+    };
+    let display = models
+        .get(&profile_id)
+        .and_then(|list| list.iter().find(|m| m.id == model_id))
+        .map(AvailableModel::label)
+        .unwrap_or(model_id);
+    if profiles.len() > 1
+        && let Some(profile) = profiles.iter().find(|p| p.id == profile_id)
+    {
+        return format!("{display} ({})", profile.name);
+    }
+    display
+}
+
+pub(super) fn dream_model_patch(choice: Option<(&str, &str)>) -> Value {
+    match choice {
+        Some((profile_id, model)) => json!({
+            "dream_model_choice": {
+                "profile_id": profile_id,
+                "model": model,
+            }
+        }),
+        None => json!({ "dream_model_choice": Value::Null }),
+    }
+}
+
+impl SettingsView {
+    pub(super) fn save_dream_model(
+        &mut self,
+        choice: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.saving_dream_model {
+            return;
+        }
+        let body = dream_model_patch(
+            choice
+                .as_ref()
+                .map(|(profile_id, model)| (profile_id.as_str(), model.as_str())),
+        );
+        self.saving_dream_model = true;
+        self.dream_model_feedback = None;
+        cx.notify();
+        self.spawn_api(
+            cx,
+            async move {
+                api.send_json::<Value>(Method::PATCH, "/api/config", Some(&body))
+                    .await
+            },
+            move |view, result, cx| {
+                view.saving_dream_model = false;
+                match result {
+                    Ok(updated) => {
+                        view.config = Some(updated.clone());
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.config = Some(updated);
+                        });
+                        view.dream_model_feedback = Some((
+                            if choice.is_some() {
+                                "Dreaming model updated.".to_owned()
+                            } else {
+                                "Dreaming now follows your chat model.".to_owned()
+                            },
+                            false,
+                        ));
+                    }
+                    Err(err) => {
+                        view.dream_model_feedback = Some((err.message, true));
+                    }
+                }
+                view.hide_note_later(|v| Some(&mut v.dream_model_feedback), cx);
+            },
+        );
+    }
+}
 
 /// The server row's second line: whether the app reaches the server and whether it can chat, or
 /// why it can't be reached.
@@ -183,16 +278,103 @@ pub fn render_server_section(
     );
 
     let server_group = grouped_rows(server_rows, rush);
+    let dreaming_group = render_dreaming_group(view, rush, cx);
 
     v_flex()
         .w_full()
         .gap(GROUP_GAP)
         .child(page_header("Server", rush))
         .child(server_group)
+        .child(dreaming_group)
         .when(developer_mode, |this| {
             this.child(render_config_summary_group(view, rush))
         })
         .into_any_element()
+}
+
+fn render_dreaming_group(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Div {
+    let state = view.app_state.read(cx);
+    let profiles = if !state.provider_profiles.is_empty() {
+        state.provider_profiles.clone()
+    } else {
+        view.profiles.clone()
+    };
+    let models = state.provider_models.clone();
+    let active_choice = dream_model_choice(view.config.as_ref());
+    let button_label = dream_model_label(view.config.as_ref(), &profiles, &models);
+    let busy = view.saving_dream_model || state.api.is_none();
+
+    let mut items: Vec<(String, String, String)> = Vec::new();
+    for profile in &profiles {
+        if let Some(list) = models.get(&profile.id) {
+            for model in list {
+                let display = model.label();
+                let label = if profiles.len() > 1 {
+                    format!("{display} ({})", profile.name)
+                } else {
+                    display
+                };
+                items.push((profile.id.clone(), model.id.clone(), label));
+            }
+        }
+    }
+
+    let view_entity = cx.entity();
+    let picker = secondary_button("settings-dream-model-picker")
+        .label(button_label)
+        .disabled(busy)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let mut menu = menu.min_w(gpui::px(220.0));
+            let entity_default = view_entity.clone();
+            menu = menu.item(
+                MenuItem::new("Same as Chat")
+                    .checked(active_choice.is_none())
+                    .on_click(move |_, _, cx| {
+                        entity_default.update(cx, |this, cx| {
+                            this.save_dream_model(None, cx);
+                        });
+                    }),
+            );
+            for (profile_id, model_id, label) in items.clone() {
+                let is_selected = active_choice
+                    .as_ref()
+                    .is_some_and(|(p, m)| p == &profile_id && m == &model_id);
+                let entity = view_entity.clone();
+                menu = menu.item(MenuItem::new(label).checked(is_selected).on_click(
+                    move |_, _, cx| {
+                        let pid = profile_id.clone();
+                        let mid = model_id.clone();
+                        entity.update(cx, |this, cx| {
+                            this.save_dream_model(Some((pid, mid)), cx);
+                        });
+                    },
+                ));
+            }
+            menu
+        });
+
+    let mut rows = vec![
+        settings_row(
+            "Dreaming model",
+            None,
+            Some(
+                "Model used for nightly memory consolidation. Defaults to your chat model."
+                    .to_owned(),
+            ),
+            [picker.into_any_element()],
+            rush,
+        )
+        .into_any_element(),
+    ];
+    if let Some((message, is_error)) = view.dream_model_feedback.as_ref() {
+        rows.push(inline_feedback(message, *is_error, rush).into_any_element());
+    }
+
+    settings_group(Some("Dreaming"), None, None, rows, rush)
 }
 
 /// Read-only summary of the server configuration from GET /api/config.

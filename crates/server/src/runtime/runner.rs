@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rushdino_agent::{
     bootstrap,
     constants::MEMORY_PROMPT_RULE_LIMIT,
+    guard::ToolGuard,
     memory::format_memory_block,
     plugin::PluginContext,
     react_loop::{LoopConfig, LoopEvent, LoopOutcome, ToolExecutor},
@@ -651,7 +652,7 @@ async fn execute_turn(
             run_id: run_id.to_owned(),
             bot_id: bot_id.to_owned(),
             conversation_id: conversation_id.to_owned(),
-            operator_text,
+            operator_text: operator_text.clone(),
             strict_background: !ctx.allow_bootstrap,
         })
         .await?;
@@ -670,7 +671,8 @@ async fn execute_turn(
         })),
         Some(turn_sandbox),
     );
-    let tool_defs = registry.definitions();
+    let guarded = ToolGuard::for_turn(Arc::new(registry), operator_text, !ctx.allow_bootstrap);
+    let tool_defs = guarded.definitions();
 
     let trace = TraceScope::start(
         state.traces.clone(),
@@ -709,7 +711,7 @@ async fn execute_turn(
             resolved.provider_label.clone(),
             resolved.model_name.clone(),
         );
-        let traced_tools = t.wrap_tools(registry);
+        let traced_tools = t.wrap_tools(guarded);
         session
             .respond(
                 &traced_model,
@@ -723,7 +725,7 @@ async fn execute_turn(
         session
             .respond(
                 resolved.client.as_ref(),
-                &registry,
+                &guarded,
                 &loop_cfg,
                 Some(&cancel),
                 Some(&ev_tx),

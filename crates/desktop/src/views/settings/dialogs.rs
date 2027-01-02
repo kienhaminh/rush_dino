@@ -14,10 +14,11 @@ use gpui::{
     Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, IconName, WindowExt as _, h_flex,
+    Disableable as _, WindowExt as _, h_flex,
     input::{Input, InputState},
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::theme::logos::render_provider_logo;
 use crate::theme::{
@@ -397,7 +398,7 @@ impl SettingsView {
         let sign_in_instead = (field == "openrouter_api_key" && !replacing).then(|| {
             ghost_button("dialog-openrouter-oauth")
                 .label("Sign In with OpenRouter")
-                .icon(IconName::ExternalLink)
+                .icon(KitIcon::ExternalLink)
                 .disabled(self.oauth_busy || !server_ready || saving)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.connectors.panel = None;
@@ -803,7 +804,7 @@ impl SettingsView {
             .children(setup_url.map(|url| {
                 ghost_button("dialog-client-setup")
                     .label(setup_label)
-                    .icon(IconName::ExternalLink)
+                    .icon(KitIcon::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app_state.update(cx, |s, _| s.open_external_url(&url));
                     }))

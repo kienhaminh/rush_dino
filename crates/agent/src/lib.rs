@@ -4,6 +4,7 @@
 pub mod bootstrap;
 pub mod constants;
 pub mod dreaming;
+pub mod guard;
 pub mod helpers;
 pub mod memory;
 pub mod plugin;

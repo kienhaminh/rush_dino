@@ -3,6 +3,7 @@ mod catalog;
 mod common;
 mod compaction;
 mod dreaming;
+mod guard;
 mod helpers;
 mod memory_store;
 mod memory_tool;

@@ -4,9 +4,9 @@ use gpui::{
     Styled as _, StyledImage as _, div, img, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, IconName, h_flex, highlighter::HighlightTheme, text::TextViewStyle, tooltip::Tooltip,
-    v_flex,
+    Icon, h_flex, highlighter::HighlightTheme, text::TextViewStyle, tooltip::Tooltip, v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
@@ -176,7 +176,7 @@ fn render_operator_image(
                     .items_center()
                     .justify_center()
                     .child(
-                        Icon::new(gpui_kit_assets::IconName::Image)
+                        Icon::new(KitIcon::Image)
                             .size(crate::theme::ICON_LG)
                             .text_color(rush.icon),
                     )
@@ -465,7 +465,7 @@ pub(crate) fn render_agent_turn(
             if let Some(prompt) = last_user_prompt.cloned() {
                 this.child(
                     ghost_button(retry_element_id)
-                        .icon(IconName::RotateCw)
+                        .icon(KitIcon::RotateCw)
                         .label(crate::theme::TRY_AGAIN)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send_text(prompt.to_string(), cx);
@@ -485,7 +485,7 @@ pub fn trace_button_id(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     crate::theme::icon_button_xs(element_id)
-        .icon(IconName::Search)
+        .icon(KitIcon::Search)
         .tooltip("View message trace")
         .on_click(cx.listener(move |this, _, window, cx| {
             crate::views::chat::trace::open_trace(
@@ -520,7 +520,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                 .items_center()
                 .justify_center()
                 .child(
-                    Icon::new(IconName::CircleAlert)
+                    Icon::new(KitIcon::CircleAlert)
                         .size(crate::theme::ICON_MD)
                         .text_color(rush.danger),
                 ),

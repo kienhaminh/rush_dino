@@ -9,7 +9,8 @@ use std::{
 };
 
 use rushdino_agent::{
-    constants::MEMORY_PROMPT_RULE_LIMIT,
+    constants::{BACKGROUND_MAX_TOKENS, MEMORY_PROMPT_RULE_LIMIT},
+    guard::ToolGuard,
     memory::format_memory_block,
     plugin::format_skills_block,
     react_loop::LoopConfig,
@@ -414,12 +415,14 @@ async fn run_task_session(
         })
         .await?;
     let registry = build_core_registry(state, &bot.id, session_id, None, None, Some(turn_sandbox));
+    let guarded = ToolGuard::for_turn(Arc::new(registry), None, true);
     let loop_cfg = LoopConfig {
         model: resolved.model_name.clone(),
         thinking_level: resolved.thinking_level.clone(),
         compact_threshold: Some(CompactionConfig::threshold_for_window(
             resolved.context_window,
         )),
+        max_total_tokens: Some(BACKGROUND_MAX_TOKENS),
         ..LoopConfig::default()
     };
     let deps = state
@@ -435,7 +438,7 @@ async fn run_task_session(
             resolved.provider_label.clone(),
             resolved.model_name.clone(),
         );
-        let traced_tools = t.wrap_tools(registry);
+        let traced_tools = t.wrap_tools(guarded);
         session
             .send(
                 &prompt,
@@ -451,7 +454,7 @@ async fn run_task_session(
             .send(
                 &prompt,
                 resolved.client.as_ref(),
-                &registry,
+                &guarded,
                 &loop_cfg,
                 Some(cancel),
                 None,

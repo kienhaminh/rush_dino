@@ -3,11 +3,12 @@ use gpui::{
     IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable, Size, ThemeStyled as _,
+    Icon, Sizable, Size, ThemeStyled as _,
     color_picker::{ColorPickerState, ColorSelect},
     h_flex,
     input::{AnyInputState, Input, InputState, Textarea, TextareaState},
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::ThemeButton;
 use super::controls::{secondary_button, sized};
@@ -104,7 +105,7 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .appearance(false)
         .cleanable(true)
         .prefix(
-            Icon::new(IconName::Search)
+            Icon::new(KitIcon::Search)
                 .size(crate::theme::ICON_MD)
                 .text_color(rush.icon),
         )
@@ -113,7 +114,7 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
 /// Says that a button opens a list of choices and shows the one that is on. A button whose menu
 /// only acts has no mark, or the crate's own caret.
 pub fn choice_mark(rush: &RushTheme) -> Icon {
-    Icon::new(gpui_kit_assets::IconName::ChevronsUpDown)
+    Icon::new(KitIcon::ChevronsUpDown)
         .size(ICON_SM)
         .text_color(rush.icon)
 }

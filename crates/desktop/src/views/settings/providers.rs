@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::models::ProviderProfileSummary;
 use crate::theme::logos::render_provider_logo;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
-use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
+use crate::theme::{ICON_TILE, RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
 pub(super) mod subscription_oauth;
 
@@ -374,7 +374,7 @@ fn render_accounts(
                     }));
                 rows.push(
                     settings_row_with_leading(
-                        render_provider_logo(provider.kind, 20.0, cx),
+                        render_provider_logo(provider.kind, f32::from(ICON_TILE), cx),
                         format!("{} subscription", provider.subscription),
                         None,
                         None,
@@ -516,7 +516,7 @@ fn account_row(
     }
 
     settings_row_with_leading(
-        render_provider_logo(&account.logo, 20.0, cx),
+        render_provider_logo(&account.logo, f32::from(ICON_TILE), cx),
         account.name.clone(),
         Some(status_line(tone, label, detail.as_deref(), false, rush)),
         None,
@@ -539,7 +539,7 @@ fn render_services(
         .map(|(idx, (field, title, service, _))| {
             let menu = key_menu(("service-more", idx), field, title, busy, cx);
             settings_row_with_leading(
-                render_provider_logo(field, 20.0, cx),
+                render_provider_logo(field, f32::from(ICON_TILE), cx),
                 title.to_owned(),
                 Some(status_line(
                     DotTone::Ok,

@@ -1,9 +1,13 @@
 //! Tunable defaults, limits, and timeouts for `rushdino-agent` loop, compaction, and tools.
 use std::time::Duration;
 
-// ReAct loop defaults
+// ReAct loop & guardrail defaults
 pub const DEFAULT_MAX_STEPS: usize = 20;
 pub const DEFAULT_TEMPERATURE: f32 = 0.2;
+pub const LOOP_REPEAT_LIMIT: usize = 3;
+/// Default cumulative token cap (`prompt + completion`) for unattended background runs
+/// (`routine`, `task`, and `dream`). Interactive direct chat runs uncapped (`None`).
+pub const BACKGROUND_MAX_TOKENS: u64 = 500_000;
 
 // Context window & compaction defaults
 pub const MAX_CONTEXT_WINDOW_TOKENS: usize = 500_000;

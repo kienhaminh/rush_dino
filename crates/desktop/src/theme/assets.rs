@@ -1,26 +1,12 @@
-//! App asset source: RushDino's own icons (canvas cursors)
-//! layered over the Lucide set from `gpui_kit_assets`.
+//! App asset source: RushDino's app icon and the exact Lucide icons used by
+//! Desktop, layered over the default `gpui-component` widget icons.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use gpui::{AssetSource, Result, SharedString};
-use gpui_kit_assets::AllAssets;
+use gpui_kit_assets::{Assets, icon_assets};
 
-/// Bundled RushDino icons, served at their `assets/` relative path.
-const RUSH_ICONS: &[(&str, &[u8])] = &[
-    (
-        CURSOR_FILL,
-        include_bytes!("../../assets/icons/cursor-fill.svg"),
-    ),
-    (
-        CURSOR_OUTLINE,
-        include_bytes!("../../assets/icons/cursor-outline.svg"),
-    ),
-];
-
-/// A bot's cursor on a canvas: the arrow, and the halo drawn under it.
-pub const CURSOR_FILL: &str = "icons/cursor-fill.svg";
-pub const CURSOR_OUTLINE: &str = "icons/cursor-outline.svg";
 pub const APP_ICON: &str = "app-icon.png";
 
 const RUSH_IMAGES: &[(&str, &[u8])] = &[(
@@ -28,51 +14,188 @@ const RUSH_IMAGES: &[(&str, &[u8])] = &[(
     include_bytes!("../../../../landing/public/app-icon.png"),
 )];
 
+icon_assets!(
+    RushIcons,
+    [
+        AlignCenterHorizontal,
+        AlignCenterVertical,
+        AlignEndHorizontal,
+        AlignEndVertical,
+        AlignHorizontalDistributeCenter,
+        AlignStartHorizontal,
+        AlignStartVertical,
+        AlignVerticalDistributeCenter,
+        AppWindow,
+        ArrowDown,
+        ArrowDownAZ,
+        ArrowDownZA,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        AtSign,
+        AudioLines,
+        BetweenHorizontalStart,
+        BetweenVerticalStart,
+        BookOpen,
+        Bookmark,
+        Bot,
+        Boxes,
+        Brain,
+        ChartPie,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        ChevronsUpDown,
+        Circle,
+        CircleAlert,
+        CircleArrowDown,
+        CircleCheck,
+        CircleX,
+        Code,
+        CodeXml,
+        Columns3,
+        Copy,
+        Cpu,
+        Download,
+        Ellipsis,
+        ExternalLink,
+        Eye,
+        EyeOff,
+        File,
+        FileArchive,
+        FileBraces,
+        FileCode,
+        FileMusic,
+        FileSpreadsheet,
+        FileText,
+        FileVideoCamera,
+        Files,
+        Film,
+        Folder,
+        FolderOpen,
+        Group,
+        Hash,
+        Image,
+        Images,
+        Info,
+        Link,
+        ListFilter,
+        Map,
+        Maximize,
+        Maximize2,
+        MessageSquareText,
+        MessagesSquare,
+        Minus,
+        Monitor,
+        Music,
+        OctagonAlert,
+        PanelLeft,
+        PanelRight,
+        PanelsTopLeft,
+        Paperclip,
+        Pause,
+        Pencil,
+        Play,
+        Plug,
+        Plus,
+        Presentation,
+        Redo2,
+        RefreshCw,
+        RotateCcw,
+        RotateCcwClock,
+        RotateCw,
+        Scan,
+        Search,
+        Server,
+        Settings,
+        ShieldCheck,
+        SlidersHorizontal,
+        Sparkles,
+        Square,
+        SquarePen,
+        SwatchBook,
+        Table,
+        Trash,
+        TriangleAlert,
+        Type,
+        Undo2,
+        Upload,
+        User,
+        Users,
+        Volume2,
+        VolumeX,
+        X,
+    ]
+);
+
 pub struct RushAssets;
 
 impl AssetSource for RushAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match RUSH_ICONS
-            .iter()
-            .chain(RUSH_IMAGES.iter())
-            .find(|(p, _)| *p == path)
-        {
-            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-            None => AllAssets.load(path),
+        if let Some((_, bytes)) = RUSH_IMAGES.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
+        if let Some(bytes) = RushIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut items = AllAssets.list(path)?;
-        items.extend(
-            RUSH_ICONS
-                .iter()
-                .chain(RUSH_IMAGES.iter())
-                .filter(|(p, _)| p.starts_with(path))
-                .map(|(p, _)| SharedString::from(*p)),
-        );
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        for item in Assets
+            .list(path)?
+            .into_iter()
+            .chain(RushIcons.list(path)?)
+            .chain(
+                RUSH_IMAGES
+                    .iter()
+                    .filter(|(p, _)| p.starts_with(path))
+                    .map(|(p, _)| SharedString::from(*p)),
+            )
+        {
+            if seen.insert(item.clone()) {
+                items.push(item);
+            }
+        }
         Ok(items)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit_assets::IconName;
+
     use super::*;
 
     #[test]
-    fn rush_icons_load_and_lucide_still_resolves() {
-        for path in [CURSOR_FILL, CURSOR_OUTLINE] {
-            let bytes = RushAssets.load(path).unwrap().expect(path);
-            assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
-        }
+    fn app_icon_and_declared_lucide_icons_load_without_full_catalog() {
         let icon = RushAssets.load(APP_ICON).unwrap().expect(APP_ICON);
         assert!(
             icon.starts_with(b"\x89PNG\r\n\x1a\n"),
             "{APP_ICON} is not a PNG"
         );
-        for icon in ["house", "brain", "messages-square", "boxes", "plug"] {
-            let path = format!("icons/{icon}.svg");
-            assert!(RushAssets.load(&path).unwrap().is_some(), "{path}");
+        for icon in [
+            IconName::Brain,
+            IconName::MessagesSquare,
+            IconName::Boxes,
+            IconName::Plug,
+            IconName::ShieldCheck,
+        ] {
+            let path = icon.path();
+            let bytes = RushAssets.load(&path).unwrap().expect(&path);
+            assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
         }
+        // Unregistered Lucide icons stay out of the binary.
+        assert!(
+            matches!(
+                RushAssets.load(&IconName::Umbrella.path()),
+                Ok(None) | Err(_)
+            ),
+            "unexpected full-catalog Lucide icon embedded"
+        );
     }
 }

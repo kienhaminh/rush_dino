@@ -7,7 +7,8 @@ use gpui::{
     ParentElement as _, Pixels, SharedString, Stateful, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, h_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::{
     CONTROL_HEIGHT, ICON_LG, ICON_MD, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
@@ -45,7 +46,7 @@ pub fn option_row(
     highlighted: bool,
     rush: &RushTheme,
 ) -> Stateful<Div> {
-    let mark = chosen.then(|| option_mark(IconName::Check, rush).into_any_element());
+    let mark = chosen.then(|| option_mark(KitIcon::Check, rush).into_any_element());
     option_led(id, mark, label, highlighted, rush)
 }
 

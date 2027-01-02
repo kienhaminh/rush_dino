@@ -12,7 +12,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, IconName, WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex,
+    Disableable as _, WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -571,9 +571,9 @@ impl TraceBrowser {
                         let id = s.span_id.clone();
                         let toggle_id = s.span_id.clone();
                         let icon = match s.kind.as_str() {
-                            "llm_call" => IconName::Bot,
-                            "tool_call" => IconName::Settings,
-                            _ => IconName::Map,
+                            "llm_call" => KitIcon::Bot,
+                            "tool_call" => KitIcon::Settings,
+                            _ => KitIcon::Map,
                         };
                         h_flex()
                             .rounded(crate::theme::RADIUS_SM)
@@ -605,9 +605,9 @@ impl TraceBrowser {
                                         "trace-toggle-{i}"
                                     )))
                                     .icon(if collapsed {
-                                        IconName::ChevronRight
+                                        KitIcon::ChevronRight
                                     } else {
-                                        IconName::ChevronDown
+                                        KitIcon::ChevronDown
                                     })
                                     .tooltip(if collapsed {
                                         format!("Expand {}", s.name)

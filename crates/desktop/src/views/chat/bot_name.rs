@@ -197,7 +197,7 @@ pub(super) fn identity_field(
                     )
                     .child(
                         icon_button("identity-cancel")
-                            .icon(IconName::Close)
+                            .icon(IconName::X)
                             .tooltip("Cancel")
                             .disabled(edit.saving)
                             .on_click(cx.listener(|view, _, _, cx| {

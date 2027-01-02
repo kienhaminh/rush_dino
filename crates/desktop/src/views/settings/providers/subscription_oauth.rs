@@ -2,7 +2,7 @@
 //! session, wherever it runs. The browser's result comes back by paste, or, on a server on this
 //! computer that catches the redirect itself, on its own.
 use crate::theme::logos::render_provider_logo;
-use crate::theme::{RushTheme, action_icon, field_control, row_body, secondary_button};
+use crate::theme::{ICON_TILE, RushTheme, action_icon, field_control, row_body, secondary_button};
 use crate::views::settings::{
     SettingsView,
     components::{DotTone, settings_row_with_leading, status_line},
@@ -549,7 +549,7 @@ pub(super) fn render_sign_in_row(
         .into_any_element(),
     );
     let mut row = v_flex().w_full().child(settings_row_with_leading(
-        render_provider_logo(session.provider_kind(), 20.0, cx),
+        render_provider_logo(session.provider_kind(), f32::from(ICON_TILE), cx),
         title,
         Some(status_line(tone, state, None, false, rush)),
         Some(

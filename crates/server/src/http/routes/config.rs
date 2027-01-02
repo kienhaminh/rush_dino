@@ -164,27 +164,10 @@ pub(crate) async fn models(
 
 fn apply_config_patch(cfg: &mut AppConfig, obj: &serde_json::Map<String, Value>) -> Result<()> {
     if let Some(choice_val) = obj.get("chat_model_choice") {
-        if choice_val.is_null() {
-            cfg.chat_model_choice = None;
-        } else {
-            let choice: ChatModelChoice = serde_json::from_value(choice_val.clone())
-                .map_err(|e| AppError::Validation(format!("invalid chat_model_choice: {e}")))?;
-            if !cfg.profiles.iter().any(|p| p.id == choice.profile_id) {
-                return Err(AppError::NotFound(format!(
-                    "profile '{}' not found",
-                    choice.profile_id
-                )));
-            }
-            if choice.model.trim().is_empty() {
-                return Err(AppError::Validation(
-                    "chat_model_choice.model must not be empty".into(),
-                ));
-            }
-            cfg.chat_model_choice = Some(ChatModelChoice {
-                profile_id: choice.profile_id,
-                model: choice.model.trim().to_owned(),
-            });
-        }
+        cfg.chat_model_choice = parse_model_choice(cfg, "chat_model_choice", choice_val)?;
+    }
+    if let Some(choice_val) = obj.get("dream_model_choice") {
+        cfg.dream_model_choice = parse_model_choice(cfg, "dream_model_choice", choice_val)?;
     }
     let level_val = obj
         .get("thinking_level")
@@ -207,6 +190,33 @@ fn apply_config_patch(cfg: &mut AppConfig, obj: &serde_json::Map<String, Value>)
         }
     }
     Ok(())
+}
+
+fn parse_model_choice(
+    cfg: &AppConfig,
+    field: &str,
+    choice_val: &Value,
+) -> Result<Option<ChatModelChoice>> {
+    if choice_val.is_null() {
+        return Ok(None);
+    }
+    let choice: ChatModelChoice = serde_json::from_value(choice_val.clone())
+        .map_err(|e| AppError::Validation(format!("invalid {field}: {e}")))?;
+    if !cfg.profiles.iter().any(|p| p.id == choice.profile_id) {
+        return Err(AppError::NotFound(format!(
+            "profile '{}' not found",
+            choice.profile_id
+        )));
+    }
+    if choice.model.trim().is_empty() {
+        return Err(AppError::Validation(format!(
+            "{field}.model must not be empty"
+        )));
+    }
+    Ok(Some(ChatModelChoice {
+        profile_id: choice.profile_id,
+        model: choice.model.trim().to_owned(),
+    }))
 }
 
 fn apply_credentials_patch(

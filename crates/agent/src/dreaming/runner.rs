@@ -14,7 +14,8 @@ use super::{
     types::{DreamConfig, DreamRun, DreamStatus},
 };
 use crate::{
-    constants::{DREAM_AUTHOR, MEMORY_MAX_SEARCH_LIMIT},
+    constants::{BACKGROUND_MAX_TOKENS, DREAM_AUTHOR, MEMORY_MAX_SEARCH_LIMIT},
+    guard::ToolGuard,
     memory::{MemoryItem, MemoryKind, MemoryStore, MemoryTier},
     react_loop::{self, LoopConfig, ModelClient},
     session::{CompactionConfig, SessionMeta, SessionStore},
@@ -161,9 +162,11 @@ impl DreamRunner {
             compact_threshold: Some(CompactionConfig::threshold_for_window(
                 config.context_window,
             )),
+            max_total_tokens: Some(BACKGROUND_MAX_TOKENS),
             ..LoopConfig::default()
         };
-        let outcome = react_loop::run(model, &registry, messages, &loop_cfg, cancel, None).await?;
+        let guarded = ToolGuard::for_turn(std::sync::Arc::new(registry), None, true);
+        let outcome = react_loop::run(model, &guarded, messages, &loop_cfg, cancel, None).await?;
 
         let rules_upserted = self
             .memory

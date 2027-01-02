@@ -607,6 +607,102 @@ fn desktop_never_gives_gpui_an_http_client() {
     );
 }
 
+fn uses_legacy_component_icon_name(text: &str) -> bool {
+    if text.contains("gpui_component::IconName") {
+        return true;
+    }
+    let mut rest = text;
+    while let Some(idx) = rest.find("gpui_component::{") {
+        let after = &rest[idx + "gpui_component::{".len()..];
+        if let Some(end) = after.find(';') {
+            let block = &after[..end];
+            if block
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == "IconName")
+            {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
+}
+
+fn extract_icon_variants(text: &str, prefix: &str, out: &mut std::collections::BTreeSet<String>) {
+    let mut rest = text;
+    while let Some(idx) = rest.find(prefix) {
+        let after = &rest[idx + prefix.len()..];
+        let len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        if len > 0 && after.as_bytes()[0].is_ascii_uppercase() {
+            out.insert(after[..len].to_owned());
+        }
+        rest = &after[len..];
+    }
+}
+
+fn declared_rush_icons(assets_src: &str) -> std::collections::BTreeSet<String> {
+    let after = assets_src
+        .split_once("icon_assets!(")
+        .and_then(|(_, rest)| rest.split_once('['))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("theme/assets.rs should declare icon_assets!(RushIcons, [...])");
+    after
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|tok| !tok.is_empty() && tok.as_bytes()[0].is_ascii_uppercase())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Desktop standardizes on `gpui_kit_assets::IconName` (`KitIcon`) and embeds only the exact
+/// icons it uses via `icon_assets!(RushIcons, [...])` in `theme/assets.rs`.
+#[test]
+fn desktop_uses_only_declared_lucide_icons() {
+    use std::collections::BTreeSet;
+
+    let files = desktop_src_files();
+    let legacy: Vec<&str> = files
+        .iter()
+        .filter(|(rel, text)| {
+            rel != "crates/desktop/src/design_rules_tests.rs"
+                && uses_legacy_component_icon_name(text)
+        })
+        .map(|(rel, _)| rel.as_str())
+        .collect();
+    assert!(
+        legacy.is_empty(),
+        "use gpui_kit_assets::IconName (KitIcon) instead of legacy gpui_component::IconName: {legacy:?}"
+    );
+
+    let assets_src = files
+        .iter()
+        .find(|(rel, _)| rel == "crates/desktop/src/theme/assets.rs")
+        .map(|(_, text)| text.as_str())
+        .expect("theme/assets.rs present");
+    let declared = declared_rush_icons(assets_src);
+
+    let mut used = BTreeSet::new();
+    for (rel, text) in files {
+        if rel == "crates/desktop/src/theme/assets.rs"
+            || rel == "crates/desktop/src/design_rules_tests.rs"
+        {
+            continue;
+        }
+        extract_icon_variants(text, "KitIcon::", &mut used);
+        extract_icon_variants(text, "IconName::", &mut used);
+    }
+
+    let missing: Vec<&String> = used.difference(&declared).collect();
+    let unused: Vec<&String> = declared.difference(&used).collect();
+    assert!(
+        missing.is_empty() && unused.is_empty(),
+        "RushIcons in theme/assets.rs drifted from desktop usage — missing: {missing:?}, unused: {unused:?}"
+    );
+}
+
 /// The names a design doc cites in backticks: helpers written `name()` and tokens written
 /// `NAME` or `PREFIX_*`.
 fn cited_names(doc: &str) -> (Vec<String>, Vec<String>) {

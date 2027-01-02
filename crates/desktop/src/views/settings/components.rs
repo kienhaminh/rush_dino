@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::platform::fonts::MONO_FONT_FAMILY;
@@ -262,7 +262,7 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
         .gap_1p5()
         .child(
             div().h(px(16.0)).flex().items_center().child(
-                Icon::new(IconName::CircleCheck)
+                Icon::new(KitIcon::CircleCheck)
                     .size(crate::theme::ICON_MD)
                     .text_color(rush.success),
             ),

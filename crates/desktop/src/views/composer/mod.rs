@@ -25,7 +25,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex,
+    Icon, Sizable as _, h_flex,
     input::{
         Enter, Escape, InlineToken, InputContent, InputEvent, InputToken, MoveDown, MoveUp,
         Textarea, TextareaState,
@@ -1890,7 +1890,7 @@ impl Composer {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
             })
-            .child(Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD))
+            .child(Icon::new(KitIcon::ArrowUp).size(crate::theme::ICON_MD))
             .smooth()
             .transition_bg()
             .transition_text()
@@ -1982,7 +1982,7 @@ impl Composer {
                         cx.notify();
                     }
                 }))
-                .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM));
+                .child(Icon::new(KitIcon::X).size(crate::theme::ICON_SM));
 
             if a.is_image() {
                 let preview_tip = format!("{}, click to preview", a.name);
@@ -2662,7 +2662,7 @@ impl Render for Composer {
                         .items_center()
                         .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
+                        .child(Icon::new(KitIcon::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message)),
                 )
             })

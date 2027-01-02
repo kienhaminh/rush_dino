@@ -9,7 +9,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex,
+    Disableable as _, Icon, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -480,7 +480,7 @@ impl PluginsView {
                                 .gap_2()
                                 .items_center()
                                 .child(
-                                    Icon::new(IconName::BookOpen)
+                                    Icon::new(KitIcon::BookOpen)
                                         .size(ICON_SM)
                                         .text_color(rush.icon),
                                 )

@@ -9,9 +9,8 @@ use gpui::{
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex,
-};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::LiveStreamDraft;
 use crate::models::{
@@ -1446,7 +1445,7 @@ pub fn render_transcript_area(
                                     .hover_bg(rush.fill)
                                     .active_bg(rush.selection)
                                     .child(
-                                        Icon::new(IconName::ArrowDown)
+                                        Icon::new(KitIcon::ArrowDown)
                                             .size(crate::theme::ICON_MD)
                                             .text_color(rush.icon),
                                     )

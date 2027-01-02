@@ -385,6 +385,13 @@ impl ProviderHub {
         {
             next_cfg.chat_model_choice = None;
         }
+        if next_cfg
+            .dream_model_choice
+            .as_ref()
+            .is_some_and(|c| c.profile_id == id)
+        {
+            next_cfg.dream_model_choice = None;
+        }
         let mut next_creds = guard.credentials.clone();
         next_creds.profiles.remove(id);
 

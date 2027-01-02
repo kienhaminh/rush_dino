@@ -8,7 +8,7 @@ use gpui::{
     Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName,
+    Icon,
     clipboard::Clipboard,
     h_flex,
     text::{TextView, TextViewStyle},
@@ -1157,7 +1157,7 @@ fn render_image_fallback(source: &str, rush: RushTheme) -> AnyElement {
         .gap_2()
         .items_center()
         .child(
-            Icon::new(IconName::Info)
+            Icon::new(KitIcon::Info)
                 .size(ICON_SM)
                 .text_color(rush.text_muted),
         )
@@ -1270,7 +1270,7 @@ fn render_link_attachment_bubble(
             } else {
                 let copy_id = SharedString::from(format!("{element_id}-link-copy-{ix}"));
                 row.child(
-                    Icon::new(IconName::FileText)
+                    Icon::new(KitIcon::FileText)
                         .size(ICON_SM)
                         .text_color(rush.text_muted),
                 )
@@ -1289,7 +1289,7 @@ fn link_icon(url: &str) -> Icon {
         MessageLink::LocalFile(path) => {
             Icon::new(crate::views::composer::path_icon(&path.to_string_lossy()))
         }
-        _ => Icon::new(IconName::ExternalLink),
+        _ => Icon::new(KitIcon::ExternalLink),
     }
 }
 

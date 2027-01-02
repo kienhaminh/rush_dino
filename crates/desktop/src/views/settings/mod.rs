@@ -26,7 +26,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, h_flex,
+    Icon, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -119,6 +119,8 @@ pub struct SettingsView {
     dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
+    pub(crate) saving_dream_model: bool,
+    pub(crate) dream_model_feedback: Option<(String, bool)>,
 
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
@@ -245,6 +247,8 @@ impl SettingsView {
             dialog_kind: None,
             saving_credentials: false,
             credentials_feedback: None,
+            saving_dream_model: false,
+            dream_model_feedback: None,
             oauth_session: None,
             oauth_busy: false,
             add_subscription: None,
@@ -483,6 +487,8 @@ impl SettingsView {
         self.sandbox = Default::default();
         self.saving_credentials = false;
         self.credentials_feedback = None;
+        self.saving_dream_model = false;
+        self.dream_model_feedback = None;
         self.oauth_session = None;
         self.oauth_busy = false;
         self.add_subscription = None;
@@ -496,7 +502,10 @@ impl SettingsView {
         };
         let conn_gen = self.last_connection_generation;
         self.loading_data = true;
-        self.app_state.update(cx, |s, cx| s.refresh_updates(cx));
+        self.app_state.update(cx, |s, cx| {
+            s.refresh_updates(cx);
+            s.refresh_setup_catalog(cx);
+        });
         self.refresh_connectors(cx);
         self.refresh_sandbox(cx);
 
@@ -877,7 +886,7 @@ impl SettingsView {
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
                 "Providers",
-                Icon::new(IconName::Cpu),
+                Icon::new(KitIcon::Cpu),
                 0,
             ),
             (
@@ -891,7 +900,7 @@ impl SettingsView {
                 SettingsSectionKind::Usage,
                 "settings-nav-usage",
                 "Usage",
-                Icon::new(IconName::ChartPie),
+                Icon::new(KitIcon::ChartPie),
                 0,
             ),
             (
@@ -921,7 +930,7 @@ impl SettingsView {
             .on_click(move |_, _, cx| {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
-            .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
+            .child(Icon::new(KitIcon::ChevronLeft).size(crate::theme::ICON_LG))
             .child("Back to App");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active

@@ -4,9 +4,10 @@
 
 use gpui::{Div, ElementId, Entity, IntoElement, ParentElement, Pixels, Styled, px};
 use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex,
+    Icon, Sizable as _, h_flex,
     input::{Input, InputState},
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::{
     CONTROL_HEIGHT, FIELD_TEXT, ICON_MD, RADIUS_MD, RushTheme, ThemeButton, primary_button,
@@ -69,7 +70,7 @@ pub fn search_field(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .text_size(FIELD_TEXT)
         .cleanable(true)
         .prefix(
-            Icon::new(IconName::Search)
+            Icon::new(KitIcon::Search)
                 .size(ICON_MD)
                 .text_color(rush.icon),
         )

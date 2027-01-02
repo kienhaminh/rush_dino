@@ -122,6 +122,7 @@ pub enum LoopEvent {
 pub enum StopReason {
     Completed,
     MaxSteps,
+    BudgetExceeded,
 }
 
 pub(crate) struct StepCommit {
@@ -144,6 +145,8 @@ pub struct LoopConfig {
     pub prompt_cache_key: Option<String>,
     /// Token threshold for mid-loop overflow compaction (typically 80% of effective window).
     pub compact_threshold: Option<usize>,
+    /// Optional cumulative token budget (`prompt + completion`) for unattended background runs.
+    pub max_total_tokens: Option<u64>,
     pub steering: Option<SteeringInbox>,
 }
 
@@ -157,6 +160,7 @@ impl Default for LoopConfig {
             thinking_level: ThinkingLevel::default(),
             prompt_cache_key: None,
             compact_threshold: Some(CompactionConfig::threshold_for_window(None)),
+            max_total_tokens: None,
             steering: None,
         }
     }
@@ -245,6 +249,21 @@ pub(crate) async fn run_with_commit(
                 step,
                 total_usage,
                 StopReason::Completed,
+            ));
+        }
+
+        if let Some(cap) = config.max_total_tokens
+            && u64::from(total_usage.total_tokens) >= cap
+        {
+            if let Some(inbox) = &config.steering {
+                inbox.force_close();
+            }
+            return Ok(budget_exceeded_outcome(
+                response,
+                messages,
+                step,
+                total_usage,
+                cap,
             ));
         }
 
@@ -482,6 +501,29 @@ fn max_steps_outcome(
         steps,
         usage,
         stop_reason: StopReason::MaxSteps,
+    }
+}
+
+fn budget_exceeded_outcome(
+    mut response: ChatResponse,
+    messages: Vec<Message>,
+    steps: usize,
+    usage: Usage,
+    cap: u64,
+) -> LoopOutcome {
+    if response.content.trim().is_empty() {
+        response.content = format!(
+            "Stopped background run after reaching the {cap}-token budget ({} tokens used).",
+            usage.total_tokens
+        );
+    }
+    response.usage = Some(usage.clone());
+    LoopOutcome {
+        response,
+        messages,
+        steps,
+        usage,
+        stop_reason: StopReason::BudgetExceeded,
     }
 }
 

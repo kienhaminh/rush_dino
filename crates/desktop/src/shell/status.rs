@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
+use gpui_component::{Icon, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, ServerStatus};
@@ -150,7 +150,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .child(if is_starting {
             Spinner::new().small().color(tone).into_any_element()
         } else {
-            Icon::new(IconName::TriangleAlert)
+            Icon::new(KitIcon::TriangleAlert)
                 .size(crate::theme::ICON_MD)
                 .text_color(tone)
                 .into_any_element()

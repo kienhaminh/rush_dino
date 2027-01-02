@@ -81,3 +81,74 @@ async fn main_turn_links_saved_memory_to_session_and_triggers_dream_run() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn dream_model_choice_patches_via_config_runs_dream_and_clears_on_profile_delete() {
+    let model = MockModel::new(vec![text_chunk("Consolidated cleanly.")]);
+    let (app, state, _tmp) = test_app(Some(model.clone())).await;
+
+    // Create a profile so PATCH /api/config accepts it for dream_model_choice.
+    let (status, created) = send_json(
+        &app,
+        signed_request(
+            Method::POST,
+            "/api/profiles",
+            Some(json!({
+                "id": "fast-dream",
+                "name": "Fast Dream",
+                "provider_kind": "openrouter",
+                "api_key": "sk-or-test-key"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["id"], "fast-dream");
+
+    let (status, cfg) = send_json(
+        &app,
+        signed_request(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({
+                "dream_model_choice": {
+                    "profile_id": "fast-dream",
+                    "model": "anthropic/claude-haiku-4.5"
+                }
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cfg["dream_model_choice"]["profile_id"], "fast-dream");
+    assert_eq!(
+        cfg["dream_model_choice"]["model"],
+        "anthropic/claude-haiku-4.5"
+    );
+
+    // Seed an episode so dream actually invokes the model with the overridden model name.
+    state
+        .memory
+        .save(NewMemory::episode(
+            MemoryKind::Fact,
+            "Build note",
+            "Always run fmt",
+        ))
+        .await
+        .unwrap();
+    let (status, run) = send_json(&app, signed_request(Method::POST, "/api/dreams", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "completed");
+    let reqs = model.recorded_requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].model.as_deref(), Some("anthropic/claude-haiku-4.5"));
+
+    // Deleting the profile clears dream_model_choice cleanly.
+    let (status, _) = send_json(
+        &app,
+        signed_request(Method::DELETE, "/api/profiles/fast-dream", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(state.providers.config().dream_model_choice.is_none());
+}

@@ -20,7 +20,14 @@ pub fn is_due(now_local: DateTime<Local>, target_hour: u32, ran_today: bool) -> 
 /// Runs one dream consolidation cycle immediately, serialized by `state.dream_lock`.
 pub async fn run_now(state: &AppState) -> Result<DreamRun> {
     let _guard = state.dream_lock.lock().await;
-    let resolved = state.providers.resolve_for_bot(None, None, None)?;
+    let dream_choice = state.providers.config().dream_model_choice;
+    let resolved = match dream_choice.as_ref() {
+        Some(choice) => state
+            .providers
+            .resolve_for_bot(Some(&choice.profile_id), Some(&choice.model), None)
+            .or_else(|_| state.providers.resolve_for_bot(None, None, None))?,
+        None => state.providers.resolve_for_bot(None, None, None)?,
+    };
     let runner = DreamRunner::new(state.store.clone(), state.memory.clone());
     let config = DreamConfig {
         model: resolved.model_name,

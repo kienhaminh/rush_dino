@@ -37,7 +37,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, WindowExt as _, h_flex,
+    Disableable, Icon, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -962,7 +962,7 @@ impl RoutinesDialog {
                     .items_center()
                     .when(failed, |this| {
                         this.child(
-                            Icon::new(IconName::CircleX)
+                            Icon::new(KitIcon::CircleX)
                                 .size(crate::theme::ICON_SM)
                                 .flex_shrink_0()
                                 .text_color(rush.danger),

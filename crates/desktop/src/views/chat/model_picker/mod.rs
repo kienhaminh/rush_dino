@@ -18,12 +18,13 @@ use gpui::{
     px, uniform_list,
 };
 use gpui_component::{
-    IconName, h_flex,
+    h_flex,
     input::{InputEvent, InputState, MoveDown, MoveUp},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use self::list::{Catalog, Choice, InUse, Place, Row, bots_line, choice_of, models_in_use};
 use crate::models::{
@@ -388,7 +389,7 @@ impl Lines {
             Row::Provider(provider) => {
                 let provider = &catalog.providers[provider];
                 let logo = render_provider_logo(&provider.kind, f32::from(ICON_LG), cx)
-                    .unwrap_or_else(|| option_mark(IconName::Cpu, rush).into_any_element());
+                    .unwrap_or_else(|| option_mark(KitIcon::Cpu, rush).into_any_element());
                 return option_heading(Some(logo), provider.name.clone(), rush)
                     .when_some(self.spent(&provider.id), |line, spent| {
                         line.child(option_note(spent.note.clone(), rush))
@@ -600,7 +601,7 @@ impl Render for ModelPicker {
             .child(
                 option_led(
                     "model-picker-manage",
-                    Some(option_mark(IconName::Settings, &rush).into_any_element()),
+                    Some(option_mark(KitIcon::Settings, &rush).into_any_element()),
                     "Manage Providers",
                     manages,
                     &rush,

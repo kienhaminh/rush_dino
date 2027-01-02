@@ -7,7 +7,8 @@ use gpui::{
     ElementId, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
+use gpui_component::{Icon, Sizable as _, h_flex, spinner::Spinner, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::{
     ICON_MD, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
@@ -502,7 +503,7 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
         .items_start()
         .child(
             div().h(px(16.0)).flex().items_center().child(
-                Icon::new(IconName::CircleX)
+                Icon::new(KitIcon::CircleX)
                     .size(crate::theme::ICON_MD)
                     .text_color(rush.danger),
             ),

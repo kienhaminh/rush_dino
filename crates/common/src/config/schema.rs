@@ -132,6 +132,9 @@ pub struct AppConfig {
     pub profiles: Vec<ProviderProfile>,
     #[serde(default, deserialize_with = "complete_chat_model_choice")]
     pub chat_model_choice: Option<ChatModelChoice>,
+    /// Optional model override used by nightly/manual Dreaming runs (`None` follows default chat).
+    #[serde(default, deserialize_with = "complete_chat_model_choice")]
+    pub dream_model_choice: Option<ChatModelChoice>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     #[serde(default)]
@@ -153,6 +156,7 @@ impl Default for AppConfig {
             log_level: "info".to_owned(),
             profiles: Vec::new(),
             chat_model_choice: None,
+            dream_model_choice: None,
             db_path: home.join("data.db"),
             data_dir: home,
             agent: AgentSection::default(),
