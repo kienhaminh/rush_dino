@@ -308,79 +308,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_url_handles_web_loopback_domains_search_and_blocks_unsafe_schemes() {
-        assert_eq!(
-            normalize_url("https://example.com/path?a=1"),
-            Some("https://example.com/path?a=1".to_owned())
-        );
-        assert_eq!(
-            normalize_url("localhost:3000"),
-            Some("http://localhost:3000/".to_owned())
-        );
-        assert_eq!(
-            normalize_url("127.0.0.1:5173/app"),
-            Some("http://127.0.0.1:5173/app".to_owned())
-        );
-        assert_eq!(
-            normalize_url("rushdino.app"),
-            Some("https://rushdino.app/".to_owned())
-        );
-        assert_eq!(
-            normalize_url("rust gpui native view"),
-            Some("https://www.google.com/search?q=rust+gpui+native+view".to_owned())
-        );
-        for blocked in [
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "data:text/html,hi",
-            "   ",
+    fn url_normalization_page_keys_api_blocking_and_scheme_filtering() {
+        for (input, expected) in [
+            (
+                "https://example.com/path?a=1",
+                Some("https://example.com/path?a=1"),
+            ),
+            ("localhost:3000", Some("http://localhost:3000/")),
+            ("127.0.0.1:5173/app", Some("http://127.0.0.1:5173/app")),
+            ("rushdino.app", Some("https://rushdino.app/")),
+            (
+                "rust gpui native view",
+                Some("https://www.google.com/search?q=rust+gpui+native+view"),
+            ),
+            ("javascript:alert(1)", None),
+            ("file:///etc/passwd", None),
+            ("data:text/html,hi", None),
+            ("   ", None),
         ] {
-            assert_eq!(normalize_url(blocked), None, "should reject {blocked}");
+            assert_eq!(
+                normalize_url(input).as_deref(),
+                expected,
+                "normalize_url({input:?})"
+            );
         }
-    }
 
-    #[test]
-    fn canonical_page_key_strips_hash_query_and_trailing_slash() {
-        assert_eq!(
-            canonical_page_key("https://Example.COM/docs/start/?ref=1#intro"),
-            "https://example.com/docs/start"
-        );
-        assert_eq!(
-            canonical_page_key("http://localhost:3000/"),
-            "http://localhost:3000/"
-        );
-        assert_eq!(
-            canonical_page_key("http://localhost:3000#top"),
-            "http://localhost:3000/"
-        );
-    }
+        for (raw, expected) in [
+            (
+                "https://Example.COM/docs/start/?ref=1#intro",
+                "https://example.com/docs/start",
+            ),
+            ("http://localhost:3000/", "http://localhost:3000/"),
+            ("http://localhost:3000#top", "http://localhost:3000/"),
+        ] {
+            assert_eq!(canonical_page_key(raw), expected);
+        }
 
-    #[test]
-    fn url_is_blocked_api_targets_only_loopback_api_port() {
         let port = loopback_api_port(Some("http://127.0.0.1:4321"));
         assert_eq!(port, Some(4321));
-        assert!(url_is_blocked_api("http://127.0.0.1:4321/api/health", port));
-        assert!(url_is_blocked_api("http://localhost:4321/api/chats", port));
-        assert!(url_is_blocked_api("http://[::1]:4321/", port));
-        assert!(!url_is_blocked_api("http://localhost:5173/", port));
-        assert!(!url_is_blocked_api("https://example.com:4321/", port));
         assert!(loopback_api_port(Some("https://api.rushdino.app")).is_none());
         assert!(loopback_api_port(None).is_none());
-    }
-
-    #[test]
-    fn url_scheme_allowed_accepts_web_and_rejects_local_or_js_schemes() {
-        for ok in [
-            "https://example.com",
-            "http://localhost:3000",
-            "about:blank",
-            "blob:https://example.com/123",
-            "data:text/html,hi",
+        for (url, blocked) in [
+            ("http://127.0.0.1:4321/api/health", true),
+            ("http://localhost:4321/api/chats", true),
+            ("http://[::1]:4321/", true),
+            ("http://localhost:5173/", false),
+            ("https://example.com:4321/", false),
         ] {
-            assert!(url_scheme_allowed(ok), "should allow {ok}");
+            assert_eq!(url_is_blocked_api(url, port), blocked, "{url}");
         }
-        for bad in ["file:///etc/passwd", "javascript:alert(1)", "vbscript:x"] {
-            assert!(!url_scheme_allowed(bad), "should reject {bad}");
+
+        for (url, allowed) in [
+            ("https://example.com", true),
+            ("http://localhost:3000", true),
+            ("about:blank", true),
+            ("blob:https://example.com/123", true),
+            ("data:text/html,hi", true),
+            ("file:///etc/passwd", false),
+            ("javascript:alert(1)", false),
+            ("vbscript:x", false),
+        ] {
+            assert_eq!(url_scheme_allowed(url), allowed, "{url}");
         }
     }
 

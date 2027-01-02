@@ -17,10 +17,9 @@ use super::model;
 use super::shape::{Outline, PANEL_WIDTH, Trail, ground, sheet_origin};
 use crate::models::AgentSummary;
 use crate::platform::menu::{
-    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces, GoTasks,
-    NewConversation, OpenSettings, Quit,
+    CheckForUpdates, CloseWindow, GoBrain, GoHome, GoPlugins, GoSpaces, GoTasks, NewConversation,
+    OpenSettings, Quit,
 };
-use crate::runtime::dictation::DictationPhase;
 use crate::state::{AppState, ServerStatus, SettingsSectionKind};
 use crate::theme::{
     self, ActiveRushTheme as _, DotTone, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
@@ -38,7 +37,7 @@ pub(super) const FIRST_HEIGHT: Pixels = px(320.0);
 /// Where words, faces and buttons start and end.
 const INSET: Pixels = px(16.0);
 /// What a row under the pointer and the chat box keep from the panel's edge.
-const ROW_SIDE: Pixels = px(8.0);
+pub(super) const ROW_SIDE: Pixels = px(8.0);
 /// The face of a line of two rows, and of a line of one.
 const FACE: f32 = 28.0;
 const SMALL_FACE: f32 = 20.0;
@@ -148,8 +147,8 @@ impl PanelView {
                     this.send(message.clone(), cx);
                 }
             }),
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() && !this.asks_for_microphone(cx) {
+            cx.observe_window_activation(window, |_this, window, cx| {
+                if !window.is_window_active() {
                     super::dismiss(cx);
                 }
             }),
@@ -228,21 +227,10 @@ impl PanelView {
         window.focus(&handle, cx);
     }
 
-    /// It goes back into the icon, and nothing goes on listening.
+    /// It goes back into the icon.
     pub(super) fn closes(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         cx.notify();
-        self.composer
-            .update(cx, |composer, cx| composer.cancel_dictation(cx));
-    }
-
-    /// macOS asks whether RushDino may use the microphone in a window of its own, which takes the
-    /// keyboard for a moment.
-    fn asks_for_microphone(&self, cx: &App) -> bool {
-        matches!(
-            self.composer.read(cx).dictation_phase,
-            DictationPhase::Checking | DictationPhase::Connecting
-        )
     }
 
     fn send(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
@@ -614,16 +602,6 @@ impl PanelView {
         )
     }
 
-    /// What is left of each subscription, in one line.
-    fn quota(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
-        let rings = crate::shell::quota::quota_rings(&self.app_state, rush, cx);
-        (!rings.is_empty()).then(|| {
-            aside("Quota", &rush)
-                .child(h_flex().gap(px(2.0)).children(rings))
-                .into_any_element()
-        })
-    }
-
     /// In place of the chat box: why there is nobody to write to, and the way out of it.
     fn way_back(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
         let state = self.app_state.read(cx);
@@ -787,7 +765,6 @@ impl Render for PanelView {
         let resting = brief
             .as_ref()
             .and_then(|brief| self.resting(brief, &rush, cx));
-        let quota = self.quota(rush, cx);
         let talk = way_back.is_none().then(|| {
             v_flex()
                 .w_full()
@@ -844,15 +821,8 @@ impl Render for PanelView {
                         .children(self.board.goes_on(self.on_glass, &rush)),
                 )
             })
-            .when(resting.is_some() || quota.is_some(), |content| {
-                content.child(
-                    v_flex()
-                        .w_full()
-                        .flex_shrink_0()
-                        .gap_1()
-                        .children(resting)
-                        .children(quota),
-                )
+            .when_some(resting, |content, resting| {
+                content.child(v_flex().w_full().flex_shrink_0().gap_1().child(resting))
             })
             .child(
                 // What is left over while the sheet shrinks stands above the chat box.
@@ -892,7 +862,6 @@ impl Render for PanelView {
             .on_action(|action: &CheckForUpdates, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoHome, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoBrain, _, cx| super::in_app(action, cx))
-            .on_action(|action: &GoChannels, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoSpaces, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoPlugins, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoTasks, _, cx| super::in_app(action, cx))

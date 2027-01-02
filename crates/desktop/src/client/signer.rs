@@ -3,7 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
+
+use crate::client::util::sha256_hex;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -52,7 +54,7 @@ impl Signer {
         path: &str,
         body: &[u8],
     ) -> String {
-        let body_hash = hex::encode(Sha256::digest(body));
+        let body_hash = sha256_hex(body);
         format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
     }
 

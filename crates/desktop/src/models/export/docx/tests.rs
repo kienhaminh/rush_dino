@@ -4,7 +4,7 @@ use super::*;
 
 fn picture(name: &str) -> Option<Given> {
     let (width, height, format) = match name {
-        "wide.png" | "icon.svg" => (4_000, 1_000, ImageFormat::Png),
+        "wide.png" | "icon.svg" => (800, 200, ImageFormat::Png),
         "small.webp" => (40, 20, ImageFormat::WebP),
         _ => return None,
     };

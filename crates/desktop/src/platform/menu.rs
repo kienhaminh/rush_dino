@@ -21,7 +21,6 @@ actions!(
         ToggleBrowser,
         GoHome,
         GoBrain,
-        GoChannels,
         GoSpaces,
         GoPlugins,
         GoTasks,
@@ -49,10 +48,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
         KeyBinding::new("cmd-1", GoHome, None),
         KeyBinding::new("cmd-2", GoBrain, None),
-        KeyBinding::new("cmd-3", GoChannels, None),
-        KeyBinding::new("cmd-4", GoSpaces, None),
-        KeyBinding::new("cmd-5", GoPlugins, None),
-        KeyBinding::new("cmd-6", GoTasks, None),
+        KeyBinding::new("cmd-3", GoSpaces, None),
+        KeyBinding::new("cmd-4", GoPlugins, None),
+        KeyBinding::new("cmd-5", GoTasks, None),
     ]
 }
 
@@ -101,11 +99,8 @@ pub fn app_menus(plugins: &crate::models::plugins::PluginsData) -> Vec<Menu> {
                 Some(MenuItem::action("Chat", GoHome)),
                 Some(MenuItem::action("Brain", GoBrain)),
                 plugins
-                    .view_enabled("telegram")
-                    .then(|| MenuItem::action("Channels", GoChannels)),
-                plugins
                     .view_enabled("space")
-                    .then(|| MenuItem::action("My Space", GoSpaces)),
+                    .then(|| MenuItem::action("Space", GoSpaces)),
                 Some(MenuItem::action("Plugins", GoPlugins)),
                 Some(MenuItem::action("Tasks", GoTasks)),
             ]
@@ -181,10 +176,9 @@ mod tests {
         assert_eq!(bound_action("cmd-shift-b"), Some(ToggleBrowser.name()));
         assert_eq!(bound_action("cmd-1"), Some(GoHome.name()));
         assert_eq!(bound_action("cmd-2"), Some(GoBrain.name()));
-        assert_eq!(bound_action("cmd-3"), Some(GoChannels.name()));
-        assert_eq!(bound_action("cmd-4"), Some(GoSpaces.name()));
-        assert_eq!(bound_action("cmd-5"), Some(GoPlugins.name()));
-        assert_eq!(bound_action("cmd-6"), Some(GoTasks.name()));
+        assert_eq!(bound_action("cmd-3"), Some(GoSpaces.name()));
+        assert_eq!(bound_action("cmd-4"), Some(GoPlugins.name()));
+        assert_eq!(bound_action("cmd-5"), Some(GoTasks.name()));
     }
 
     #[test]
@@ -206,7 +200,7 @@ mod tests {
         assert!(actions.contains(&GoPlugins.name()));
         assert!(actions.contains(&GoHome.name()));
         assert!(actions.contains(&GoTasks.name()));
-        for hidden in [GoSpaces.name(), GoChannels.name(), ToggleBrowser.name()] {
+        for hidden in [GoSpaces.name(), ToggleBrowser.name()] {
             assert!(!actions.contains(&hidden));
         }
     }

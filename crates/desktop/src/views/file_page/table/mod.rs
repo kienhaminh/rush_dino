@@ -22,12 +22,10 @@ use gpui::{
 use gpui_component::input::TextareaState;
 
 use super::FilePage;
-use crate::models::cursors::{Change, ChangeVerb};
 use crate::models::sheet::{
     Area, Block, Place, READ_AT_MOST, Results, Sheet, Summary, Value, formula, number::Habits,
 };
 use crate::theme::DOCK_CLEARANCE;
-use crate::views::composer::Picked;
 use layout::{Layout, Lines, ROW};
 
 /// How many edits can be undone.
@@ -146,13 +144,6 @@ impl Held {
         let (rows, cols) = self.size();
         let last = Place::new(rows.checked_sub(1)?, cols.checked_sub(1)?);
         Some(Area::between(Place::default(), last))
-    }
-
-    /// The part of `area` that is in the table.
-    fn within(&self, area: Area) -> Option<Area> {
-        let last = self.area()?.to;
-        let to = Place::new(area.to.row.min(last.row), area.to.col.min(last.col));
-        (area.from.row <= to.row && area.from.col <= to.col).then_some(Area { to, ..area })
     }
 
     /// The column stays as it is when the rows are sorted, so they cannot be sorted by it.
@@ -742,27 +733,6 @@ impl FilePage {
         cx.notify();
     }
 
-    /// The cells the team hears of. A single empty one says nothing.
-    pub(super) fn table_selection(&self) -> Option<Picked> {
-        let table = self.table().filter(|table| table.picked)?;
-        let area = table.selection.area();
-        let empty = area.is_one() && table.held().is_empty(area.from);
-        let area = match table.selection.whole {
-            Whole::No => area,
-            _ => table.held().within(area)?,
-        };
-        (!empty).then(|| Picked {
-            label: area.name(),
-            place: None,
-        })
-    }
-
-    pub(super) fn drop_table_selection(&mut self) {
-        if let Some(table) = self.table_mut() {
-            table.picked = false;
-        }
-    }
-
     /// Shows the text of the file, or its cells again.
     pub(super) fn switch_table_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_cell(cx);
@@ -787,36 +757,10 @@ impl FilePage {
 }
 
 impl TableState {
-    /// The cells of `new` that were others when the file held `old`, for the cursor of the bot
-    /// that changed them.
-    pub(super) fn change(&self, old: &str, new: &Held) -> Option<Change> {
-        let area = if self.now.text == old {
-            self.now.sheet.changed(&new.sheet)?
-        } else {
-            Sheet::read(old).changed(&new.sheet)?
-        };
-        let name = area.name();
-        Some(Change {
-            verb: ChangeVerb::Editing,
-            about: String::new(),
-            spots: vec![format!("{CELLS}{name}")],
-            what: Some(name),
-        })
-    }
-
     /// The first cell in view that scrolls.
     fn first_shown(&self) -> Place {
         let layout = self.layout();
         let row = layout.lines.row(layout.lines_shown().start);
         Place::new(row.unwrap_or(0), layout.cols_shown().start)
     }
-}
-
-const CELLS: &str = "cells-";
-
-/// The cells a mark's key names.
-fn cells_of(key: &str) -> Option<Area> {
-    let name = format!("={}", key.strip_prefix(CELLS)?);
-    let (cells, _) = formula::named_cells(&name).into_iter().next()?;
-    Some(cells.area(usize::MAX))
 }

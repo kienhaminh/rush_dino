@@ -166,7 +166,6 @@ impl FilePage {
                                 .unwrap_or_default(),
                         )
                     })
-                    .children(self.mark(place::note(ix), ""))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pick_note(ix, cx);

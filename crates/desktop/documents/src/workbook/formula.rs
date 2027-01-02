@@ -1,15 +1,10 @@
-//! A formula taken apart as far as it takes to move it, to find the cells it reads, and to write
-//! it so that Excel opens the file.
+//! Formula tokenizer for grouping shared formulas when reading a workbook.
 
 use std::ops::Range;
 
-use super::formulas::{letters, place};
-use super::functions::{arguments_of, fills, mark};
+use super::formulas::place;
 
-pub(super) const MOST_ROWS: u32 = 1_048_576;
-pub(super) const MOST_COLUMNS: u32 = 16_384;
-/// Excel's own limits.
-const MOST_LETTERS: usize = 8192;
+/// Excel's maximum function arguments.
 pub(super) const MOST_ARGUMENTS: usize = 255;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,12 +16,12 @@ pub(super) enum Token<'a> {
     Array,
     Cells(Cells<'a>),
     /// A function, up to its bracket.
-    Function(&'a str),
+    Function,
     /// A name someone gave to cells or to a value.
-    Name(&'a str),
+    Name,
     /// Cells of a table by the names of its columns, or of another file.
     Elsewhere,
-    Sign(&'a str),
+    Sign,
 }
 
 /// Cells a formula names, such as `Bảng!$A$1:B9`, `A:C` or `2:4`.
@@ -46,91 +41,7 @@ pub(super) struct Corner {
     pub column: Option<(u32, bool)>,
 }
 
-/// Rows and columns, from and to, both counted from 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Area {
-    pub rows: (u32, u32),
-    pub columns: (u32, u32),
-}
-
-impl Area {
-    pub(crate) fn has(&self, row: u32, column: u32) -> bool {
-        (self.rows.0..=self.rows.1).contains(&row)
-            && (self.columns.0..=self.columns.1).contains(&column)
-    }
-
-    /// Such as `A1:C9`, or `B2` for one cell.
-    pub(crate) fn name(&self) -> String {
-        let corner = |row, column| format!("{}{row}", letters(column));
-        let from = corner(self.rows.0, self.columns.0);
-        if self.is_one() {
-            return from;
-        }
-        format!("{from}:{}", corner(self.rows.1, self.columns.1))
-    }
-
-    pub(crate) fn is_one(&self) -> bool {
-        self.rows.0 == self.rows.1 && self.columns.0 == self.columns.1
-    }
-}
-
-impl Cells<'_> {
-    pub(crate) fn area(&self) -> Area {
-        let to = self.to.unwrap_or(self.from);
-        let span = |a: Option<(u32, bool)>, b: Option<(u32, bool)>, most: u32| match (a, b) {
-            (Some((a, _)), Some((b, _))) => (a.min(b), a.max(b)),
-            _ => (1, most),
-        };
-        Area {
-            rows: span(self.from.row, to.row, MOST_ROWS),
-            columns: span(self.from.column, to.column, MOST_COLUMNS),
-        }
-    }
-
-    /// The name of the sheet without what quotes do to it.
-    pub(crate) fn sheet_name(&self) -> Option<String> {
-        let name = self.sheet?;
-        let inside = name
-            .strip_prefix('\'')
-            .and_then(|name| name.strip_suffix('\''));
-        Some(inside.map_or_else(|| name.to_owned(), |name| name.replace("''", "'")))
-    }
-
-    /// The cells so many rows and columns on, without the sheet. `None` past the edge.
-    pub(crate) fn moved(&self, rows: i64, columns: i64, fixed_too: bool) -> Option<String> {
-        let corner = |corner: &Corner| {
-            let to = |part: Option<(u32, bool)>, by: i64, most: i64| match part {
-                None => Some(None),
-                Some((at, fixed)) => {
-                    let at = i64::from(at) + if fixed && !fixed_too { 0 } else { by };
-                    (1..=most).contains(&at).then_some(Some((at as u32, fixed)))
-                }
-            };
-            let row = to(corner.row, rows, MOST_ROWS.into())?;
-            // Several sheets side by side are wider than one.
-            let column = to(corner.column, columns, 18_278)?;
-            Some(Corner { row, column }.write())
-        };
-        let from = corner(&self.from)?;
-        Some(match &self.to {
-            Some(to) => format!("{from}:{}", corner(to)?),
-            None => from,
-        })
-    }
-}
-
 impl Corner {
-    pub(crate) fn write(&self) -> String {
-        let fixed = |fixed: bool| if fixed { "$" } else { "" };
-        let column = self.column.map_or(String::new(), |(at, still)| {
-            format!("{}{}", fixed(still), letters(at))
-        });
-        let row = self
-            .row
-            .map_or(String::new(), |(at, still)| format!("{}{at}", fixed(still)));
-        column + &row
-    }
-
     /// The corner `text` begins with, and how long it is.
     fn read(text: &str) -> Option<(Self, usize)> {
         let end = text
@@ -185,9 +96,9 @@ pub(super) fn tokens(formula: &str) -> Option<Vec<(Token<'_>, Range<usize>)>> {
         }
         let sign = SIGNS.iter().find(|sign| rest.starts_with(**sign));
         let (token, long) = if let Some(sign) = sign {
-            (Token::Sign(sign), sign.len())
+            (Token::Sign, sign.len())
         } else if matches!(first, '@' | '#') && !starts_fault(rest) {
-            (Token::Sign(&rest[..1]), 1)
+            (Token::Sign, 1)
         } else if first == '"' {
             (Token::Text, quoted(rest, '"')?)
         } else if first == '#' {
@@ -202,7 +113,6 @@ pub(super) fn tokens(formula: &str) -> Option<Vec<(Token<'_>, Range<usize>)>> {
             let end = bracket_len(rest)?;
             let is_file = rest[end..].starts_with(|letter| is_word(letter) || letter == '!');
             if is_file {
-                // Another file, by its number here.
                 let end = rest.find('!')? + 1;
                 let end = end + cells(&rest[end..]).map_or(0, |(_, long)| long);
                 (Token::Elsewhere, end)
@@ -214,9 +124,9 @@ pub(super) fn tokens(formula: &str) -> Option<Vec<(Token<'_>, Range<usize>)>> {
                 .find(|letter: char| !is_word(letter))
                 .unwrap_or(rest.len());
             match rest[end..].chars().next() {
-                Some('(') => (Token::Function(&rest[..end]), end + 1),
+                Some('(') => (Token::Function, end + 1),
                 Some('[') => (Token::Elsewhere, end + bracket_len(&rest[end..])?),
-                _ => (Token::Name(&rest[..end]), end),
+                _ => (Token::Name, end),
             }
         } else {
             return None;
@@ -238,11 +148,6 @@ fn starts_fault(rest: &str) -> bool {
 fn fault_len(rest: &str) -> usize {
     let fault = FAULTS.iter().find(|fault| rest.starts_with(**fault));
     fault.map_or(0, |fault| fault.len())
-}
-
-/// Whether a cell can hold this as what went wrong.
-pub(super) fn is_fault(text: &str) -> bool {
-    FAULTS.contains(&text)
 }
 
 /// How long the text in quotes is that `rest` begins with. Two quotes are one inside it.
@@ -274,7 +179,6 @@ fn bracket_len(rest: &str) -> Option<usize> {
     let mut letters = rest.char_indices();
     while let Some((at, letter)) = letters.next() {
         match letter {
-            // A bracket in the name of a column comes after this.
             '\'' => drop(letters.next()),
             '[' => open += 1,
             ']' if open == 1 => return Some(at + 1),
@@ -334,287 +238,4 @@ fn cells(rest: &str) -> Option<(Token<'_>, usize)> {
     let ends = is_whole(&from) && !rest[end..].starts_with(['(', '[', '!']);
     let to = None;
     ends.then_some((Token::Cells(Cells { sheet, from, to }), end))
-}
-
-/// The formula so many rows and columns on, as Excel fills it. What then has no cell to name
-/// says so.
-pub(super) fn moved(formula: &str, rows: i64, columns: i64) -> Option<String> {
-    let mut out = String::with_capacity(formula.len());
-    let mut reached = 0;
-    for (token, at) in tokens(formula)? {
-        if let Token::Cells(cells) = token {
-            out.push_str(&formula[reached..at.start]);
-            if let Some(sheet) = cells.sheet {
-                out.push_str(&format!("{sheet}!"));
-            }
-            let moved = cells.moved(rows, columns, false);
-            out.push_str(moved.as_deref().unwrap_or("#REF!"));
-            reached = at.end;
-        }
-    }
-    out.push_str(&formula[reached..]);
-    Some(out)
-}
-
-/// The mark of what `LET` and `LAMBDA` name.
-pub(super) const NAMED: &str = "_xlpm.";
-
-/// A name without the marks it has in a file.
-pub(super) fn unmarked(name: &str) -> &str {
-    let marks = ["_xlfn.", "_xlws.", NAMED];
-    marks
-        .iter()
-        .fold(name, |name, mark| name.trim_start_matches(mark))
-}
-
-/// A formula as a file holds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Checked {
-    pub text: String,
-    /// It counts with whole areas where one value belongs, which Excel does only when told.
-    pub is_array: bool,
-}
-
-/// Reads a formula someone typed, without its `=`. Excel does not open a file with a formula it
-/// cannot read, so whatever is wrong with one is said here.
-pub(super) fn checked(formula: &str) -> Result<Checked, String> {
-    let problem = |why: &str| format!("The formula ={formula} {why}");
-    if formula.chars().count() > MOST_LETTERS {
-        return Err("A formula can have 8192 letters at most".into());
-    }
-    let unread = || problem("cannot be read: check its quotes, commas and brackets");
-    let tokens = tokens(formula).ok_or_else(unread)?;
-    let mut out = String::new();
-    let mut is_array = false;
-    // What `LET` and `LAMBDA` call something by. The file has a mark for those too.
-    let mut names: Vec<String> = Vec::new();
-    // The open brackets: the function each belongs to, and its arguments so far.
-    let mut open: Vec<(Option<String>, usize)> = Vec::new();
-    // Whether a value is what may come next.
-    let mut wants = true;
-    let mut last = None;
-    for (index, (token, at)) in tokens.iter().enumerate() {
-        let text = &formula[at.clone()];
-        let left_out = |open: &[(Option<String>, usize)]| {
-            matches!(open.last(), Some((Some(_), _))) && matches!(last, Some("(" | ","))
-        };
-        match token {
-            // One cell of an area is what a formula takes unless the file says otherwise.
-            Token::Sign("@") if wants => continue,
-            Token::Sign("+" | "-") if wants => {}
-            Token::Sign("(") if wants => open.push((None, 1)),
-            Token::Function(name) if wants => {
-                let name = unmarked(name);
-                if names.contains(&name.to_lowercase()) {
-                    out.push_str(&format!("{NAMED}{name}("));
-                    open.push((None, 1));
-                    last = Some("(");
-                    continue;
-                }
-                let name = name.to_uppercase();
-                if index == 0 && fills(&name) {
-                    return Err(problem(&format!(
-                        "gives many cells, and only Excel can lay those out: write a formula or \
-                         a value for each cell instead of {name}"
-                    )));
-                }
-                is_array |= fills(&name);
-                out.push_str(&format!("{}{name}(", mark(&name)));
-                open.push((Some(name), 1));
-                last = Some("(");
-                continue;
-            }
-            Token::Sign("," | ";") if !wants || left_out(&open) => {
-                let Some(call) = open.last_mut() else {
-                    return Err(unread());
-                };
-                call.1 += 1;
-                out.push(',');
-                (wants, last) = (true, Some(","));
-                continue;
-            }
-            Token::Sign(")") if !wants || left_out(&open) => {
-                let Some((name, count)) = open.pop() else {
-                    return Err(problem("closes a bracket that is not open"));
-                };
-                if let Some(name) = name {
-                    let count = if last == Some("(") { 0 } else { count };
-                    let known = arguments_of(&name);
-                    if known.is_some_and(|(least, most)| !(least..=most).contains(&count)) {
-                        return Err(problem(&format!(
-                            "gives {name} {count} arguments, which it does not take"
-                        )));
-                    }
-                }
-                wants = false;
-            }
-            Token::Sign("%") if !wants => {}
-            Token::Sign("#") if !wants => {
-                let before = index.checked_sub(1).and_then(|before| tokens.get(before));
-                let Some((Token::Cells(_), cells)) = before else {
-                    return Err(unread());
-                };
-                let cells = out.split_off(out.len() - cells.len());
-                out.push_str(&format!("{}ANCHORARRAY({cells})", mark("ANCHORARRAY")));
-                continue;
-            }
-            Token::Sign(
-                "+" | "-" | "*" | "/" | "^" | "&" | "=" | "<>" | "<" | "<=" | ">" | ">=" | ":",
-            ) if !wants => {
-                wants = true;
-            }
-            Token::Sign(_) => return Err(unread()),
-            Token::Cells(cells) if wants => {
-                let sign = |token: Option<&(Token, Range<usize>)>| {
-                    let signs = [
-                        "+", "-", "*", "/", "^", "&", "=", "<>", "<", "<=", ">", ">=",
-                    ];
-                    matches!(token, Some((Token::Sign(sign), _)) if signs.contains(sign))
-                };
-                let before = index.checked_sub(1).and_then(|before| tokens.get(before));
-                let counts = sign(before) || sign(tokens.get(index + 1));
-                let in_sums = open
-                    .iter()
-                    .any(|(name, _)| name.as_deref() == Some("SUMPRODUCT"));
-                is_array |= cells.to.is_some() && counts && !in_sums;
-                wants = false;
-            }
-            Token::Name(name) if wants => {
-                let name = unmarked(name);
-                let is_first = matches!(last, Some("(" | ","));
-                let is_given =
-                    is_first && matches!(tokens.get(index + 1), Some((Token::Sign("," | ";"), _)));
-                match open.last() {
-                    Some((Some(call), count))
-                        if is_given && (call == "LET" && count % 2 == 1 || call == "LAMBDA") =>
-                    {
-                        names.push(name.to_lowercase());
-                    }
-                    _ => {}
-                }
-                let mark = if names.contains(&name.to_lowercase()) {
-                    NAMED
-                } else {
-                    ""
-                };
-                out.push_str(&format!("{mark}{name}"));
-                (wants, last) = (false, None);
-                continue;
-            }
-            _ if wants => wants = false,
-            _ => return Err(unread()),
-        }
-        last = None;
-        let is_reference = matches!(token, Token::Cells(cells) if cells.sheet.is_none());
-        out.push_str(&if is_reference {
-            text.to_uppercase()
-        } else {
-            text.to_owned()
-        });
-    }
-    if wants {
-        return Err(problem("ends before it is whole"));
-    }
-    if !open.is_empty() {
-        return Err(problem("leaves a bracket open"));
-    }
-    Ok(Checked {
-        text: out,
-        is_array,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_formula_moves_as_excel_fills_it() {
-        for (formula, there) in [
-            ("C2*$D2+D$2-$H$1", "D5*$D5+E$2-$H$1"),
-            ("SUM(A1:B$9)", "SUM(B4:C$9)"),
-            ("SUM(A:$B)+SUM(2:$4)", "SUM(B:$B)+SUM(5:$4)"),
-            (
-                "'Năm ''26 A1'!A1&\"A1\"&Bảng!B2",
-                "'Năm ''26 A1'!B4&\"A1\"&Bảng!C5",
-            ),
-            ("LOG10(A1)+Thuế*{1,2}", "LOG10(B4)+Thuế*{1,2}"),
-            ("Table1[A1]+[1]Khác!A1", "Table1[A1]+[1]Khác!A1"),
-        ] {
-            assert_eq!(moved(formula, 3, 1).as_deref(), Some(there));
-        }
-        assert_eq!(moved("A1+B9", -3, 0).as_deref(), Some("#REF!+B6"));
-    }
-
-    // Failure cases: Excel says that the file is damaged because of a comma or a bracket, does not
-    // know a newer function, or takes one cell of an area that was to be counted whole.
-    #[test]
-    fn checked_normalizes_excel_formulas_and_rejects_invalid_syntax() {
-        let text = |formula: &str| checked(formula).map(|checked| checked.text);
-        for (typed, written) in [
-            ("sum(e2:e5; 3)", "SUM(E2:E5,3)"),
-            ("IF(A1>0,,\"a;b\")", "IF(A1>0,,\"a;b\")"),
-            ("XLOOKUP(A1,B:B,C:C)", "_xlfn.XLOOKUP(A1,B:B,C:C)"),
-            (
-                "COUNTA(_xlfn._xlws.FILTER(A1:A9,B1:B9))",
-                "COUNTA(_xlfn._xlws.FILTER(A1:A9,B1:B9))",
-            ),
-            ("-(1+2)%*Bảng!a1", "-(1+2)%*Bảng!a1"),
-            ("TODAY()-3", "TODAY()-3"),
-            ("SUM(b2#)+@C:C", "SUM(_xlfn.ANCHORARRAY(B2))+C:C"),
-            (
-                "LET(x,A1*2,f,LAMBDA(y,y+x),f(x))",
-                "_xlfn.LET(_xlpm.x,A1*2,_xlpm.f,_xlfn.LAMBDA(_xlpm.y,_xlpm.y+_xlpm.x),_xlpm.f(_xlpm.x))",
-            ),
-        ] {
-            assert_eq!(text(typed).as_deref(), Ok(written));
-        }
-        for wrong in [
-            "SUM(A1:A3",
-            "SUM(A1))",
-            "1+",
-            "A1 B1 C",
-            "IF(A1)",
-            "TODAY(1)",
-            "\"a",
-            "1,2",
-            "A1+*2",
-            "",
-        ] {
-            assert!(text(wrong).is_err(), "{wrong}");
-        }
-        assert!(
-            text("FILTER(A1:A9,B1:B9>2)")
-                .unwrap_err()
-                .contains("each cell")
-        );
-        for (formula, is_array) in [
-            ("SUM(IF(A1:A9>2,B1:B9))", true),
-            ("SUM(A1:A9*2)", true),
-            ("SUMPRODUCT((A1:A9>2)*B1:B9)", false),
-            ("SUM(A1:A9)*2", false),
-        ] {
-            assert_eq!(checked(formula).unwrap().is_array, is_array, "{formula}");
-        }
-    }
-
-    #[test]
-    fn tokens_extracts_sheet_qualified_and_column_cell_ranges() {
-        let read = |formula: &str| {
-            let tokens = tokens(formula).unwrap().into_iter();
-            let cells = tokens.filter_map(|(token, _)| match token {
-                Token::Cells(cells) => Some((cells.sheet_name(), cells.area())),
-                _ => None,
-            });
-            cells.collect::<Vec<_>>()
-        };
-        let area = |rows, columns| Area { rows, columns };
-        assert_eq!(
-            read("'Tháng ''1'!B9:$A2*C:C"),
-            [
-                (Some("Tháng '1".into()), area((2, 9), (1, 2))),
-                (None, area((1, MOST_ROWS), (3, 3))),
-            ]
-        );
-    }
 }

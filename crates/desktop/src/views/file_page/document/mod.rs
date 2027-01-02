@@ -2,7 +2,6 @@
 //! Edits save with ⌘S or Save; a change on disk shows when the user has none open.
 
 mod blocks;
-mod changes;
 mod export;
 mod hotkeys;
 mod notion;
@@ -65,7 +64,6 @@ pub(super) struct DocumentState {
     syncing_rich: bool,
     /// The text as last read or saved, to tell the user's edits from it.
     saved: Option<String>,
-    draft: Option<std::sync::Arc<()>>,
     pub(super) buffer: FileBuffer,
     note: Option<String>,
     source_mode: bool,
@@ -115,7 +113,6 @@ impl DocumentState {
             block_menu_id: None,
             syncing_rich: false,
             saved: None,
-            draft: None,
             buffer: FileBuffer::default(),
             note: None,
             source_mode: false,
@@ -150,9 +147,8 @@ impl DocumentState {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
-                |this, _, event: &InputEvent, _, cx| {
+                |_, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change) {
-                        this.track_markdown_draft(cx);
                         cx.notify();
                     }
                 },
@@ -352,7 +348,6 @@ impl DocumentState {
         clear_saved: bool,
         reset_mdx_mode: bool,
     ) {
-        self.draft = None;
         self.buffer.reset_for_retarget(clear_revision);
         self.page = page::PageState::default();
         if clear_saved {
@@ -368,16 +363,6 @@ impl DocumentState {
 }
 
 impl FilePage {
-    pub(super) fn track_markdown_draft(&mut self, cx: &gpui::App) {
-        if self.kind != FileKind::Doc || !self.document.dirty(cx) {
-            self.document.draft = None;
-        } else if self.document.draft.is_none()
-            && let Some(api) = self.api(cx)
-        {
-            self.document.draft = Some(api.mark_markdown_draft(&self.space_id, &self.path));
-        }
-    }
-
     pub(super) fn close_doc_overlays(&mut self, cx: &mut Context<Self>) -> bool {
         if self.document.shortcuts_open
             || self.document.block_menu_id.is_some()
@@ -422,7 +407,6 @@ impl FilePage {
         };
         if let Some(input) = &self.document.input {
             input.update(cx, |input, cx| input.set_value(full, window, cx));
-            self.track_markdown_draft(cx);
         }
     }
 
@@ -888,19 +872,9 @@ impl FilePage {
                             return;
                         }
                         let body = content.file.content.unwrap_or_default();
-                        let changed = text.saved.as_deref().and_then(|old| match this.kind {
-                            FileKind::Table => text.table.as_ref()?.change(old, table.as_ref()?),
-                            kind => changes::change(old, &body, kind == FileKind::Doc),
-                        });
-                        this.cursors.note_changes(
-                            &this.path,
-                            changed.into_iter().collect(),
-                            std::time::Instant::now(),
-                        );
                         text.buffer.take_pending_reload();
                         text.buffer.modified_at = content.file.modified_at;
                         text.saved = Some(body.clone());
-                        text.draft = None;
                         text.buffer.conflict = false;
                         text.buffer.error = None;
                         if this.document.cells().is_some() {
@@ -940,57 +914,6 @@ impl FilePage {
         if let Some(rich) = self.document.rich.clone() {
             self.set_rich_text(&rich, body, cx);
         }
-    }
-
-    /// Marks the lines the bots changed, for their cursors. Laid out after the text it reads.
-    fn line_marks(&self, input: Entity<TextareaState>) -> Option<AnyElement> {
-        let lines: Vec<(String, usize)> = self
-            .cursors
-            .cursors
-            .iter()
-            .filter_map(|cursor| self.cursors.last_change(cursor))
-            .flat_map(|change| &change.spots)
-            .filter_map(|key| Some((key.clone(), changes::line_of(key)?)))
-            .collect();
-        if lines.is_empty() {
-            return None;
-        }
-        let marks = self.marks.clone();
-        Some(
-            gpui::canvas(
-                move |area, window, cx| {
-                    let input = input.read(cx);
-                    let text = input.value();
-                    for (key, line) in lines {
-                        let start: usize =
-                            text.split_inclusive('\n').take(line).map(str::len).sum();
-                        let words = text[start..].lines().next().unwrap_or_default();
-                        let Some(row) = input.range_to_bounds(&(start..start + words.len())) else {
-                            continue;
-                        };
-                        // A wrapped line ends further left than it starts.
-                        let width = if row.size.width > px(0.0) {
-                            row.size.width
-                        } else {
-                            area.right() - row.left()
-                        };
-                        let row = gpui::Bounds::new(row.origin, gpui::size(width, row.size.height));
-                        marks.add(
-                            key,
-                            String::new(),
-                            row,
-                            area.intersect(&window.content_mask().bounds),
-                        );
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .into_any_element(),
-        )
     }
 
     fn set_input_text(
@@ -1123,7 +1046,6 @@ impl FilePage {
                             return;
                         }
                         this.document.saved = Some(saved);
-                        this.track_markdown_draft(cx);
                         this.load_versions(cx);
                         match this
                             .document
@@ -1848,11 +1770,6 @@ impl FilePage {
                                                             .flex_1()
                                                             .min_w_0()
                                                             .children(probe)
-                                                            .children(self.mark(
-                                                                changes::block(ix),
-                                                                outline::heading(&block.markdown)
-                                                                    .unwrap_or_default(),
-                                                            ))
                                                             .when(is_active, |col| {
                                                                 col.prose_size(TYPE_BODY)
                                                                     .text_color(rush.text)
@@ -2310,8 +2227,7 @@ impl FilePage {
                                 .h(relative(1.0))
                                 .rounded(RADIUS_MD),
                             input.clone(),
-                        ))
-                        .children(self.line_marks(input)),
+                        )),
                 )
             })
             .when(is_doc && loaded && self.document.shortcuts_open, |root| {

@@ -734,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn pointed_bills_only_show_one_mouth_during_recovery() {
+    fn closed_features_and_pointed_bills_use_clean_strokes() {
         for species in Species::ALL.into_iter().filter(|s| beak_tip(*s) > 0.) {
             let mut motion = Motion::default();
             motion.advance(State::Blocked, 0., false);
@@ -744,6 +744,20 @@ mod tests {
                 assert!(rig.smile.sy == 0. || rig.seal == 0., "{species:?}");
             }
         }
+        let mut motion = Motion::default();
+        let hello = motion.advance(State::Hello, 0., true);
+        let done = motion.advance(State::Done, 0., true);
+        let waiting = motion.advance(State::Waiting, 0., true);
+        for species in Species::ALL {
+            let wink = pose(species, &hello, false);
+            assert_eq!(wink.lids, [0., 1.]);
+            assert!(wink.eyes[0].is_valid() && !wink.eyes[1].is_valid());
+            let closed = pose(species, &waiting, false);
+            assert!(!closed.smile.is_valid());
+            assert_eq!(closed.seal, 1.);
+        }
+        assert_eq!(pose(Species::Raptor, &done, false).lids, [0., 1.]);
+        assert_eq!(pose(Species::Rex, &done, false).lids, [1., 1.]);
     }
 
     #[test]
@@ -764,10 +778,6 @@ mod tests {
                 assert!(avatar.render(&blocked, 48, None) == active);
             }
         }
-    }
-
-    #[test]
-    fn saved_lids_ease_out_with_the_rest_weight() {
         let mut motion = Motion::default();
         let aperture =
             |frame: Frame| styled_pose(Species::Rex, &frame, false, Expression::Sleepy).eyes[0].sy;
@@ -797,22 +807,43 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_freezes_activity_cues_after_an_interruption() {
-        use crate::portrait::Appearance;
+    fn reduced_motion_and_settling_match_the_still_pose() {
         let mut clock = Motion::default();
         for state in [State::Searching, State::Collaborating, State::Writing] {
             clock.advance(State::Thinking, 2.4, false);
             clock.advance(state, 0.14, false);
             let still = clock.advance(state, 0., true);
+            let reference = Frame::still(state);
             for species in Species::ALL {
-                let mut avatar = Appearance::new(species);
-                avatar.expression = Expression::Sleepy;
-                assert!(
-                    avatar.render(&still, 68, None)
-                        == Appearance::new(species).render(&Frame::still(state), 68, None),
+                assert_eq!(
+                    styled_pose(species, &still, false, Expression::Sleepy),
+                    styled_pose(species, &reference, false, Expression::Happy),
+                    "{species:?} {state:?}"
+                );
+                assert_eq!(
+                    dialogue(species, &still),
+                    dialogue(species, &reference),
                     "{species:?} {state:?}"
                 );
             }
+        }
+        let still = Frame::still(State::Rest);
+        for species in Species::ALL {
+            let mut motion = Motion::default();
+            motion.advance(State::Hello, 0., false);
+            let mut last = motion.advance(State::Hello, 7.3, false);
+            assert!(!motion.settled());
+            let mut frames = 0;
+            while !motion.settled() {
+                last = motion.advance(State::Rest, 1. / 60., false);
+                frames += 1;
+                assert!(frames < 30, "{species:?} never settles");
+            }
+            assert_eq!(
+                pose(species, &last, false),
+                pose(species, &still, false),
+                "{species:?} jumps"
+            );
         }
     }
 
@@ -832,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interruption_blends_from_the_visible_mix() {
+    fn motion_clock_blends_interruptions_and_restarts_one_shot_timers() {
         let mut motion = Motion::default();
         motion.advance(State::Rest, 0., false);
         let halfway = motion.advance(State::Thinking, 0.215, false);
@@ -848,37 +879,16 @@ mod tests {
         let resumed = motion.advance(State::Reading, 0., false);
         assert_eq!(resumed.weights, still.weights);
         assert_eq!(resumed.elapsed, next.elapsed);
-    }
 
-    #[test]
-    fn one_shot_clocks_restart_independently_on_entry() {
-        let mut motion = Motion::default();
-        motion.advance(State::Rest, 2., false);
-        motion.advance(State::Blocked, 0.25, false);
-        let done = motion.advance(State::Done, 0.125, false);
+        let mut timers = Motion::default();
+        timers.advance(State::Rest, 2., false);
+        timers.advance(State::Blocked, 0.25, false);
+        let done = timers.advance(State::Done, 0.125, false);
         assert_eq!((done.blocked_time, done.gesture_time), (0.375, 0.125));
-        let held = motion.advance(State::Done, 1., false);
+        let held = timers.advance(State::Done, 1., false);
         assert_eq!(held.gesture_time, 1.125);
-        let blocked = motion.advance(State::Blocked, 0., false);
+        let blocked = timers.advance(State::Blocked, 0., false);
         assert_eq!((blocked.blocked_time, blocked.gesture_time), (0., 1.125));
-    }
-
-    #[test]
-    fn representative_poses_substitute_strokes_for_closed_features() {
-        let mut motion = Motion::default();
-        let hello = motion.advance(State::Hello, 0., true);
-        let done = motion.advance(State::Done, 0., true);
-        let waiting = motion.advance(State::Waiting, 0., true);
-        for species in Species::ALL {
-            let wink = pose(species, &hello, false);
-            assert_eq!(wink.lids, [0., 1.]);
-            assert!(wink.eyes[0].is_valid() && !wink.eyes[1].is_valid());
-            let closed = pose(species, &waiting, false);
-            assert!(!closed.smile.is_valid());
-            assert_eq!(closed.seal, 1.);
-        }
-        assert_eq!(pose(Species::Raptor, &done, false).lids, [0., 1.]);
-        assert_eq!(pose(Species::Rex, &done, false).lids, [1., 1.]);
     }
 
     #[test]
@@ -898,26 +908,5 @@ mod tests {
             pose(Species::Rex, &start, false).head,
             pose(Species::Rex, &end, false).head
         );
-    }
-
-    #[test]
-    fn a_face_eases_into_its_still_pose() {
-        use crate::portrait::Appearance;
-        let still = Frame::still(State::Rest);
-        for species in Species::ALL {
-            let face = Appearance::new(species);
-            let mut motion = Motion::default();
-            motion.advance(State::Hello, 0., false);
-            let mut last = motion.advance(State::Hello, 7.3, false);
-            assert!(!motion.settled());
-            let mut frames = 0;
-            while !motion.settled() {
-                last = motion.advance(State::Rest, 1. / 60., false);
-                frames += 1;
-                assert!(frames < 30, "{species:?} never settles");
-            }
-            let drawn = face.render(&last, 48, None);
-            assert!(drawn == face.render(&still, 48, None), "{species:?} jumps");
-        }
     }
 }

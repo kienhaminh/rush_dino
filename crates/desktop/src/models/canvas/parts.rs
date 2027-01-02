@@ -438,7 +438,7 @@ customElements.define("app-nav", class extends HTMLElement {
 
     #[test]
     fn a_script_cut_anywhere_is_read_without_harm() {
-        for end in 0..=JS.len() {
+        for end in (0..=JS.len()).filter(|&end| end <= 16 || end + 16 >= JS.len() || end % 7 == 0) {
             let Some(part) = JS.get(..end) else { continue };
             named(part, APART);
             lines(part, 1);

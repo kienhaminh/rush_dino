@@ -1,19 +1,9 @@
-//! Settings › Usage shows bot consumption and cost from `/api/metrics`.
-//! Developer mode adds diagnostics and detailed tabs.
+//! Settings › Usage: displays real aggregated token, cache, latency, and trace statistics from
+//! `GET /api/metrics` (`TraceMetrics`).
 
-mod analysis;
-mod dreaming;
 mod model;
-mod quota;
-mod tabs;
-mod tools;
-mod work_log;
-
 pub(crate) use model::Slot;
-pub(crate) use quota::*;
 
-#[cfg(test)]
-mod analysis_tests;
 #[cfg(test)]
 mod usage_tests;
 
@@ -28,7 +18,7 @@ pub mod snapshot {
         static FIXTURE: RefCell<Option<Value>> = const { RefCell::new(None) };
     }
 
-    /// `{"overview": {...} | "error": "...", "refreshError": "...", "range": "24h"}`;
+    /// `{"overview": {...} | "error": "...", "range": "24h" | "7d" | "30d" | "All"}`;
     /// `None` clears it.
     pub fn set(fixture: Option<Value>) {
         FIXTURE.with(|f| *f.borrow_mut() = fixture);
@@ -40,37 +30,30 @@ pub mod snapshot {
 }
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement, PathBuilder, Render, SharedString, StatefulInteractiveElement as _,
-    Styled, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
-    size,
+    AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{Disableable, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{AgentSummary, agent_display_name};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_TITLE, segmented,
+    ActiveRushTheme as _, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    action_icon, segmented,
 };
 use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::settings::components::{
+    GROUP_GAP, inline_feedback, page_title_row, settings_group,
+};
 
 use self::model::{
-    Kpi, LOAD_ERROR_TITLE, LoadState, MetricsRange, NO_MEASUREMENTS, NO_SERIES, Overview,
-    SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, money, nice_max,
-    number, percent, token_stack, token_tooltip, tz_offset_minutes,
+    BotMetrics, KindMetrics, LOAD_ERROR_TITLE, LoadState, MetricsRange, ModelMetrics,
+    NO_MEASUREMENTS, SERVER_NOT_READY, TraceMetrics, compact, duration, label, metrics_path,
+    number, percent,
 };
-use crate::theme::TypeScale as _;
 
-const CHART_HEIGHT: f32 = 132.0;
-const BAR_MAX_WIDTH: f32 = 28.0;
-const SPARK_HEIGHT: f32 = 22.0;
-const AXIS_WIDTH: f32 = 44.0;
-
-/// Whether `UsagePanel` should reload overview (and force-refresh the active tab once
-/// overview lands) on an `AppState` notification. Reloads when the panel becomes visible
-/// or owes an initial/post-reconnect load, while suppressing duplicate in-flight loads.
 fn should_reload_on_usage_observe(
     visible: bool,
     was_visible: bool,
@@ -84,35 +67,25 @@ pub(super) struct UsagePanel {
     app_state: Entity<AppState>,
     range: MetricsRange,
     load: LoadState,
-    /// A read is owed: set at start and when one was refused because the server was not
-    /// ready, so the page loads by itself once it is.
     needs_load: bool,
     was_visible: bool,
-    /// The Developer-mode tabs, each loaded only while it is shown.
-    tabs: tabs::TabsState,
-    log: work_log::Log,
-    dream: dreaming::DreamState,
-    show_dream: bool,
     last_connection_generation: u64,
     last_server_identity: Option<crate::state::ServerIdentity>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl UsagePanel {
-    fn hydrate_overview_from_cache(
-        &mut self,
-        identity: Option<&crate::state::ServerIdentity>,
-    ) -> bool {
-        let Some(entry) = identity.and_then(crate::client::cache::settings::load_entry) else {
+    fn hydrate_from_cache(&mut self, identity: Option<&crate::state::ServerIdentity>) -> bool {
+        let Some(entry) = identity.map(crate::client::cache::app::load_settings) else {
             return false;
         };
-        let Some(raw) = entry.usage_overviews.get(self.range.as_str()) else {
+        let Some(raw) = entry.usage_overviews.get(self.range.cache_key()) else {
             return false;
         };
-        let Ok(overview) = serde_json::from_value::<Overview>(raw.clone()) else {
+        let Ok(metrics) = serde_json::from_value::<TraceMetrics>(raw.clone()) else {
             return false;
         };
-        self.load.data = Some(overview);
+        self.load.data = Some(metrics);
         self.load.error = None;
         true
     }
@@ -122,7 +95,6 @@ impl UsagePanel {
             let s = app_state.read(cx);
             (s.connection_generation, s.server_identity())
         };
-        // Loads when the section is shown and the server is ready; no polling.
         let sub = cx.observe(&app_state, |this, state, cx| {
             #[cfg(feature = "visual-snapshot")]
             if snapshot::current().is_some() {
@@ -143,16 +115,11 @@ impl UsagePanel {
                     this.last_connection_generation = next_gen;
                     this.load = LoadState::default();
                     this.needs_load = true;
-                    this.tabs = tabs::TabsState::default();
-                    this.log.reset();
-                    this.dream.reset();
-                    this.hydrate_overview_from_cache(next_identity.as_ref());
+                    this.hydrate_from_cache(next_identity.as_ref());
                 }
                 super::ConnectionChange::ReconnectedSameServer => {
                     this.last_connection_generation = next_gen;
                     this.needs_load = true;
-                    this.tabs.mark_stale();
-                    this.dream.mark_stale();
                     if this.load.loading {
                         this.load.generation += 1;
                         this.load.loading = false;
@@ -170,10 +137,6 @@ impl UsagePanel {
             this.was_visible = visible;
             if should_reload {
                 this.reload(cx);
-            } else if visible && !this.load.loading {
-                // A tab shown again (Developer mode turned back on, or sub-tab switched)
-                // loads when its range or filter changed meanwhile or it never loaded.
-                this.ensure_tab(false, cx);
             }
         });
         let mut panel = Self {
@@ -182,10 +145,6 @@ impl UsagePanel {
             load: LoadState::default(),
             needs_load: true,
             was_visible: false,
-            tabs: tabs::TabsState::default(),
-            log: work_log::Log::default(),
-            dream: dreaming::DreamState::default(),
-            show_dream: false,
             last_connection_generation: initial_gen,
             last_server_identity: initial_identity.clone(),
             _subscriptions: vec![sub],
@@ -198,7 +157,7 @@ impl UsagePanel {
                 return panel;
             }
         }
-        panel.hydrate_overview_from_cache(initial_identity.as_ref());
+        panel.hydrate_from_cache(initial_identity.as_ref());
         if panel.visible(cx) {
             panel.was_visible = true;
             panel.reload(cx);
@@ -214,11 +173,9 @@ impl UsagePanel {
         self.range = match fixture.get("range").and_then(|v| v.as_str()) {
             Some("24h") => MetricsRange::Day,
             Some("30d") => MetricsRange::Month,
+            Some("All") => MetricsRange::All,
             _ => MetricsRange::Week,
         };
-        self.log.apply_snapshot(&fixture);
-        self.dream.apply_snapshot(&fixture);
-        self.show_dream = fixture["showDream"].as_bool().unwrap_or(false);
         self.load.data = fixture
             .get("overview")
             .and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -232,7 +189,6 @@ impl UsagePanel {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         self.needs_load = false;
-        self.tabs.apply_snapshot(&fixture);
     }
 
     fn visible(&self, cx: &App) -> bool {
@@ -242,8 +198,6 @@ impl UsagePanel {
             && state.server_status.is_ready()
     }
 
-    /// Always sends a fresh read for the current range; an older one is ignored when it
-    /// lands, and the figures shown stay until the new answer does.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         #[cfg(feature = "visual-snapshot")]
         if snapshot::current().is_some() {
@@ -251,66 +205,57 @@ impl UsagePanel {
             cx.notify();
             return;
         }
-        let state = self.app_state.read(cx);
-        let Some(api) = state.api.clone().filter(|_| state.server_status.is_ready()) else {
-            self.load.error = Some(SERVER_NOT_READY.to_owned());
+        let Some(api) = self.app_state.read(cx).api.clone() else {
             self.needs_load = true;
+            self.load.error = Some(SERVER_NOT_READY.to_owned());
             cx.notify();
             return;
         };
-        let rt = state.runtime().clone();
-        let req_identity = state.server_identity();
-        let range_key = self.range.as_str().to_owned();
         self.needs_load = false;
-        self.tabs.mark_stale();
-        self.dream.mark_stale();
-        if self.show_dream {
-            self.load_dream(true, cx);
-        }
-        if let Some(id) = self.log.agent.clone() {
-            self.show_tasks(id, cx);
-        }
-        let sent = self.load.start();
-        let offset = tz_offset_minutes(chrono::Local::now().offset().local_minus_utc());
-        let path = metrics_path(self.range, offset);
+        let range = self.range;
+        let path = metrics_path(range, chrono::Utc::now());
+        let generation = self.load.start();
+        let conn_gen = self.last_connection_generation;
+        let rt = self.app_state.read(cx).runtime().clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
-            let res = match api.get_json(&path).await {
-                Ok(raw) => serde_json::from_value::<Overview>(raw.clone())
-                    .map(|overview| (overview, raw))
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e.message),
-            };
+            let res = api.get_json(&path).await;
             let _ = tx.send(res);
         });
         cx.spawn(async move |this, cx| {
-            // A dropped request still ends the loading state, with an error.
-            let result = rx
-                .await
-                .unwrap_or_else(|_| Err("The request stopped before it answered.".to_owned()));
+            let Ok(res) = rx.await else {
+                return;
+            };
             let _ = this.update(cx, |panel, cx| {
-                let (parsed, raw_to_cache) = match result {
-                    Ok((overview, raw)) => (Ok(overview), Some(raw)),
-                    Err(err) => (Err(err), None),
-                };
-                // Only an applied, successful answer reloads the shown tab: the tabs read its
-                // `since`, so a stale or failed one would send the old range.
-                let applied = panel.load.generation == sent && parsed.is_ok();
-                panel.load.finish(sent, parsed);
-                if applied {
-                    if let (Some(raw), Some(identity)) = (raw_to_cache, req_identity)
-                        && panel.last_server_identity.as_ref() == Some(&identity)
-                    {
-                        let rt = panel.app_state.read(cx).runtime().clone();
-                        crate::client::cache::settings::update_entry(
-                            &identity,
-                            rt.handle(),
-                            |entry| {
-                                entry.usage_overviews.insert(range_key, raw);
-                            },
-                        );
+                if panel.last_connection_generation != conn_gen {
+                    return;
+                }
+                match res {
+                    Ok(raw) => match serde_json::from_value::<TraceMetrics>(raw.clone()) {
+                        Ok(metrics) => {
+                            let state = panel.app_state.read(cx);
+                            if let Some(identity) = state.server_identity() {
+                                let key = range.cache_key().to_owned();
+                                let rt = state.runtime().clone();
+                                crate::client::cache::app::update_settings(
+                                    &identity,
+                                    rt.handle(),
+                                    |entry| {
+                                        entry.usage_overviews.insert(key, raw);
+                                    },
+                                );
+                            }
+                            panel.load.finish(generation, Ok(metrics));
+                        }
+                        Err(err) => {
+                            panel
+                                .load
+                                .finish(generation, Err(format!("Could not read usage: {err}")));
+                        }
+                    },
+                    Err(err) => {
+                        panel.load.finish(generation, Err(err.message));
                     }
-                    panel.ensure_tab(true, cx);
                 }
                 cx.notify();
             });
@@ -325,794 +270,397 @@ impl UsagePanel {
         }
         self.range = range;
         let identity = self.app_state.read(cx).server_identity();
-        self.hydrate_overview_from_cache(identity.as_ref());
+        self.hydrate_from_cache(identity.as_ref());
         self.reload(cx);
     }
-}
-
-fn heading(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    crate::theme::section_heading(div())
-        .text_color(rush.text)
-        .child(text.into())
-        .into_any_element()
-}
-
-fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div()
-        .type_size(TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(text.into())
-        .into_any_element()
-}
-
-fn series_color(rush: &RushTheme, index: usize) -> Hsla {
-    match index {
-        1 => rush.series.slate,
-        2 => rush.series.mist,
-        3 => rush.series.indigo,
-        4 => rush.series.magenta,
-        5 => rush.series.green,
-        6 => rush.series.amber,
-        7 => rush.series.pink,
-        _ => rush.series.grey,
-    }
-}
-
-fn sparkline(values: &[f64], color: Hsla) -> AnyElement {
-    let max = values
-        .iter()
-        .cloned()
-        .fold(0.0_f64, f64::max)
-        .max(f64::MIN_POSITIVE);
-    h_flex()
-        .h(px(SPARK_HEIGHT))
-        .w_full()
-        .items_end()
-        .gap(px(1.0))
-        .children(values.iter().map(|v| {
-            div()
-                .flex_1()
-                .h(relative((v / max).clamp(0.0, 1.0) as f32))
-                .min_h(px(1.0))
-                .rounded_t(px(1.0))
-                .bg(color.opacity(0.7))
-        }))
-        .into_any_element()
-}
-
-fn kpi_card(kpi: &Kpi, rush: &RushTheme) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .child(muted(kpi.name, rush))
-        .child(
-            div()
-                .type_size(TYPE_TITLE)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rush.text)
-                .child(kpi.value.clone()),
-        )
-        // One line, kept even when empty, so the tiles of a row stay the same height.
-        .child(
-            div()
-                .h(px(16.0))
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_muted)
-                .truncate()
-                .child(kpi.detail.clone().unwrap_or_default()),
-        )
-        .when(!kpi.values.is_empty(), |this| {
-            this.child(sparkline(&kpi.values, series_color(rush, kpi.index)))
-        })
-        .into_any_element()
-}
-
-fn legend(items: &[(&str, Hsla)], rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .flex_wrap()
-        .gap_x_3()
-        .gap_y_1()
-        .children(items.iter().map(|(name, color)| {
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .size(px(8.0))
-                        .rounded(crate::theme::RADIUS_MARK)
-                        .bg(*color),
-                )
-                .child(muted(name.to_string(), rush))
-        }))
-        .into_any_element()
-}
-
-fn x_axis(labels: &[String], rush: &RushTheme) -> AnyElement {
-    if labels.len() == 7 {
-        return h_flex()
-            .children(labels.iter().map(|label| {
-                div()
-                    .flex_1()
-                    .text_center()
-                    .child(muted(label.clone(), rush))
-            }))
-            .into_any_element();
-    }
-    h_flex()
-        .justify_between()
-        .when_some(labels.first(), |this, first| {
-            this.child(muted(first.clone(), rush))
-        })
-        .when(labels.len() > 1, |this| {
-            this.child(muted(labels.last().cloned().unwrap_or_default(), rush))
-        })
-        .into_any_element()
-}
-
-/// Left axis: the rounded top, its half and zero, written with `format`.
-fn y_axis(top: f64, format: fn(Option<f64>) -> String, rush: &RushTheme) -> AnyElement {
-    v_flex()
-        .w(px(AXIS_WIDTH))
-        .h(px(CHART_HEIGHT))
-        .flex_shrink_0()
-        .justify_between()
-        .items_end()
-        .children([top, top / 2.0, 0.0].map(|v| muted(format(Some(v)), rush)))
-        .into_any_element()
-}
-
-/// Hair grid lines at the axis ticks, behind the plot.
-fn grid(rush: &RushTheme) -> AnyElement {
-    v_flex()
-        .absolute()
-        .size_full()
-        .justify_between()
-        .children((0..3).map(|_| div().w_full().h(px(1.0)).bg(rush.hair)))
-        .into_any_element()
-}
-
-/// One hover target per bucket, carrying that bucket's card.
-fn hover_column(id: String, card: String) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .flex_1()
-        .h_full()
-        .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
-}
-
-fn plot(axis: AnyElement, body: AnyElement, labels: &[String], rush: &RushTheme) -> AnyElement {
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex().gap_2().items_start().child(axis).child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .h(px(CHART_HEIGHT))
-                    .child(grid(rush))
-                    .child(body),
-            ),
-        )
-        .child(div().pl(px(AXIS_WIDTH + 8.0)).child(x_axis(labels, rush)))
-        .into_any_element()
-}
-
-/// One column of a chart, `share` of the plot tall: its values stacked from the first at the
-/// foot, in their colours. It is never wider than reads as a bar, and only its top is round.
-fn bar(stack: &[f64], colors: &[Hsla], share: f64) -> gpui::Div {
-    let total: f64 = stack.iter().sum();
-    let parts = stack
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, v)| **v > 0.0)
-        .enumerate()
-        .map(|(nth, (i, v))| {
-            div()
-                .w_full()
-                .h(relative((v / total) as f32))
-                .when(nth == 0, |part| part.rounded_t(crate::theme::RADIUS_SM))
-                .bg(colors[i % colors.len()])
-        });
-    v_flex()
-        .w_full()
-        .max_w(px(BAR_MAX_WIDTH))
-        .mx_auto()
-        .h(relative(share as f32))
-        .children(parts)
-}
-
-fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
-    let colors = [
-        rush.series.magenta.opacity(0.55),
-        rush.series.mist,
-        rush.series.indigo,
-    ];
-    let labels = data.bucket_labels();
-    let stacks: Vec<[f64; 3]> = data.timeline.iter().map(token_stack).collect();
-    let top = nice_max(
-        stacks
-            .iter()
-            .map(|s| s.iter().sum::<f64>())
-            .fold(0.0_f64, f64::max),
-    );
-    let columns = h_flex()
-        .absolute()
-        .size_full()
-        .items_end()
-        .gap(px(2.0))
-        .children(
-            data.timeline
-                .iter()
-                .zip(stacks)
-                .enumerate()
-                .map(|(i, (bucket, stack))| {
-                    let total: f64 = stack.iter().sum();
-                    let label = labels.get(i).cloned().unwrap_or_default();
-                    let tip = if developer {
-                        token_tooltip(&label, bucket)
-                    } else {
-                        format!("{label}, {} tokens", number(Some(total)))
-                    };
-                    let stack = if developer { stack } else { [0., 0., total] };
-                    hover_column(format!("metrics-token-{i}"), tip)
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .when(total > 0.0, |column| {
-                            column.child(bar(&stack, &colors, total / top))
-                        })
-                }),
-        );
-    v_flex()
-        .gap_1p5()
-        .when(developer, |this| {
-            this.child(legend(
-                &[
-                    ("Cached input", colors[0]),
-                    ("Input", colors[1]),
-                    ("Output", colors[2]),
-                ],
-                rush,
-            ))
-        })
-        .child(plot(
-            y_axis(top, compact, rush),
-            columns.into_any_element(),
-            &labels,
-            rush,
-        ))
-        .into_any_element()
-}
-
-/// Latency as two lines (web `MetricChart lines`); an unmeasured bucket breaks the line.
-fn latency_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
-    let colors = [rush.series.slate, rush.series.mist];
-    let labels = data.bucket_labels();
-    let series: [Vec<Option<f64>>; 2] = [
-        data.timeline.iter().map(|b| b.avg_latency_ms).collect(),
-        data.timeline.iter().map(|b| b.avg_ttft_ms).collect(),
-    ];
-    let top = nice_max(
-        series
-            .iter()
-            .flatten()
-            .flatten()
-            .cloned()
-            .fold(0.0_f64, f64::max),
-    );
-    let count = data.timeline.len().max(1);
-    let lines = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            let at = |i: usize, v: f64| {
-                point(
-                    bounds.origin.x + px((i as f32 + 0.5) / count as f32 * w),
-                    bounds.origin.y + px(h - (v / top) as f32 * h),
-                )
-            };
-            for (values, color) in series.iter().zip(colors) {
-                let mut path: Option<PathBuilder> = None;
-                let mut flush = |path: &mut Option<PathBuilder>| {
-                    if let Some(b) = path.take()
-                        && let Ok(built) = b.build()
-                    {
-                        window.paint_path(built, color);
-                    }
-                };
-                for (i, v) in values.iter().enumerate() {
-                    match v {
-                        Some(v) => {
-                            let p = at(i, *v);
-                            match path.as_mut() {
-                                Some(b) => b.line_to(p),
-                                None => {
-                                    let mut b = PathBuilder::stroke(px(1.75));
-                                    b.move_to(p);
-                                    path = Some(b);
-                                }
-                            }
-                        }
-                        None => flush(&mut path),
-                    }
-                }
-                flush(&mut path);
-                // A dot on every measured point, so a lone bucket between gaps still shows.
-                for (i, v) in values.iter().enumerate() {
-                    if let Some(v) = v {
-                        let c = at(i, *v);
-                        window.paint_quad(
-                            gpui::fill(
-                                Bounds::new(
-                                    point(c.x - px(2.5), c.y - px(2.5)),
-                                    size(px(5.0), px(5.0)),
-                                ),
-                                color,
-                            )
-                            .corner_radii(px(2.5)),
-                        );
-                    }
-                }
-            }
-        },
-    )
-    .absolute()
-    .size_full();
-    let hovers = h_flex()
-        .absolute()
-        .size_full()
-        .children(data.timeline.iter().enumerate().map(|(i, b)| {
-            let label = labels.get(i).cloned().unwrap_or_default();
-            hover_column(format!("metrics-latency-{i}"), latency_tooltip(&label, b))
-        }));
-    v_flex()
-        .gap_1p5()
-        .child(legend(
-            &[("Full response", colors[0]), ("First token", colors[1])],
-            rush,
-        ))
-        .child(plot(
-            y_axis(top, duration, rush),
-            div()
-                .absolute()
-                .size_full()
-                .child(lines)
-                .child(hovers)
-                .into_any_element(),
-            &labels,
-            rush,
-        ))
-        .into_any_element()
-}
-
-fn chart_section(title: &'static str, chart: Option<AnyElement>, rush: &RushTheme) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .child(heading(title, rush))
-        .child(chart.unwrap_or_else(|| {
-            div()
-                .h(px(CHART_HEIGHT))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(muted(NO_SERIES, rush))
-                .into_any_element()
-        }))
-        .into_any_element()
-}
-
-fn bot_usage(
-    data: &Overview,
-    agents: &[AgentSummary],
-    rush: &RushTheme,
-    cx: &Context<UsagePanel>,
-) -> AnyElement {
-    let total = data.totals.total_tokens.unwrap_or_default();
-    let cell = |text: String, header: bool| {
-        div()
-            .w(px(94.))
-            .flex_shrink_0()
-            .text_right()
-            .type_size(if header { TYPE_MICRO } else { TYPE_BODY })
-            .text_color(if header { rush.text_muted } else { rush.text })
-            .truncate()
-            .child(text)
-    };
-    v_flex()
-        .w_full()
-        .child(
-            h_flex()
-                .items_center()
-                .pb_2()
-                .border_b_1()
-                .border_color(rush.hair)
-                .child(div().flex_1().child(heading("Model Usage by Bot", rush)))
-                .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
-                .child(div().w(px(28.)).flex_shrink_0()),
-        )
-        // Rows reach past the table by their inset, so their cells line up with its header.
-        .child(
-            v_flex().mx(px(-8.0)).pt_1().children(
-                data.by_consumption()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, bot)| {
-                        let id = &bot.agent_id;
-                        let agent = agents.iter().find(|a| a.id == *id);
-                        let name = if id.is_empty() {
-                            "Unassigned"
-                        } else {
-                            agent_display_name(id, agents)
-                        };
-                        let share = (total > 0.).then(|| (bot.total_tokens / total).clamp(0., 1.));
-                        let mut tip = format!("{name}, {} tokens", number(Some(bot.total_tokens)));
-                        if share.is_some() {
-                            tip.push_str(&format!(" ({})", percent(share)));
-                        }
-                        if let Some(turns) = bot.turns {
-                            tip.push_str(&format!(
-                                ", {turns} {}",
-                                if turns == 1 { "turn" } else { "turns" }
-                            ));
-                        } else {
-                            tip.push_str(", turn count unavailable");
-                        }
-                        if bot.cost_usd.is_none() {
-                            tip.push_str(", incomplete pricing");
-                        }
-                        let selected = id.clone();
-                        h_flex()
-                            .id(SharedString::from(format!("usage-bot-{i}")))
-                            .px_2()
-                            .rounded(crate::theme::RADIUS_MD)
-                            .smooth()
-                            .when(!id.is_empty(), |row| {
-                                row.cursor_pointer()
-                                    .hover_bg(rush.item)
-                                    .active_bg(rush.selection)
-                                    .on_click(cx.listener(move |panel, _, _, cx| {
-                                        panel.show_tasks(selected.clone(), cx)
-                                    }))
-                            })
-                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                            .w_full()
-                            .items_center()
-                            .py_2()
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .items_center()
-                                    .when(!id.is_empty(), |row| {
-                                        row.child(render_bot_avatar(agent, id, 24., cx))
-                                    })
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .type_size(TYPE_BODY)
-                                            .text_color(rush.text)
-                                            .child(name.to_owned()),
-                                    ),
-                            )
-                            .when_some(share, |row, fraction| {
-                                row.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h(px(4.))
-                                        .rounded(RADIUS_PILL)
-                                        .bg(rush.fill)
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .rounded(RADIUS_PILL)
-                                                .w(relative(fraction as f32))
-                                                .bg(rush.series.indigo),
-                                        ),
-                                )
-                            })
-                            .child(cell(compact(Some(bot.total_tokens)), false))
-                            .child(cell(compact(bot.tokens_per_turn()), false))
-                            .child(cell(money(bot.cost_usd), false))
-                            .child(div().w(px(28.)).flex_shrink_0().flex().justify_end().when(
-                                !id.is_empty(),
-                                |row| {
-                                    row.child(
-                                        gpui_component::Icon::new(KitIcon::ChevronRight)
-                                            .size(crate::theme::ICON_MD)
-                                            .text_color(rush.icon),
-                                    )
-                                },
-                            ))
-                    }),
-            ),
-        )
-        .into_any_element()
-}
-
-fn overview(
-    data: &Overview,
-    developer: bool,
-    agents: &[AgentSummary],
-    rush: &RushTheme,
-    cx: &Context<UsagePanel>,
-) -> AnyElement {
-    let kpis = if developer {
-        data.kpis()
-    } else {
-        data.plain_kpis()
-    };
-    let secondary = if developer {
-        data.secondary()
-    } else {
-        Vec::new()
-    };
-    let (tokens, latency) = (
-        data.has_token_measurements(),
-        developer && data.has_latency_measurements(),
-    );
-    let top = if developer || data.bots.is_empty() {
-        data.top_models()
-    } else {
-        Vec::new()
-    };
-    let groups = if developer {
-        data.state_groups()
-    } else {
-        Vec::new()
-    };
-
-    let charts = if tokens || latency {
-        h_flex()
-            .gap_6()
-            .items_start()
-            .when(tokens, |this| {
-                this.child(chart_section(
-                    "Token Usage",
-                    data.has_token_timeline()
-                        .then(|| token_chart(data, developer, rush)),
-                    rush,
-                ))
-            })
-            .when(latency, |this| {
-                this.child(chart_section(
-                    "Latency",
-                    data.has_latency_timeline()
-                        .then(|| latency_chart(data, rush)),
-                    rush,
-                ))
-            })
-            .into_any_element()
-    } else if developer {
-        muted(NO_MEASUREMENTS, rush)
-    } else {
-        muted("No tokens used in this range.", rush)
-    };
-
-    v_flex()
-        .w_full()
-        .gap_6()
-        .child(
-            h_flex()
-                .gap_6()
-                .items_start()
-                .children(kpis.iter().map(|k| kpi_card(k, rush))),
-        )
-        .when(!data.bots.is_empty(), |this| {
-            this.child(bot_usage(data, agents, rush, cx))
-        })
-        .when(!secondary.is_empty(), |this| {
-            this.child(
-                h_flex()
-                    .gap_6()
-                    .items_start()
-                    .children(secondary.into_iter().map(|(name, value, detail)| {
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(muted(name, rush))
-                            .child(
-                                div()
-                                    .type_size(TYPE_BODY)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rush.text)
-                                    .child(value),
-                            )
-                            .when_some(detail, |this, d| this.child(muted(d, rush)))
-                    })),
-            )
-        })
-        .child(charts)
-        .when(!top.is_empty() || !groups.is_empty(), |this| {
-            this.child(
-                h_flex()
-                    .gap_6()
-                    .items_start()
-                    .when(!top.is_empty(), |this| {
-                        this.child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_2()
-                                .child(heading("Tokens by Model", rush))
-                                .children(top.iter().enumerate().map(|(i, (m, share))| {
-                                    let card = format!("{}: {}", m.provider, m.model);
-                                    h_flex()
-                                        .id(SharedString::from(format!("metrics-model-{i}")))
-                                        .pt_1()
-                                        .tooltip(move |window, cx| {
-                                            Tooltip::new(card.clone()).build(window, cx)
-                                        })
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .w(px(120.0))
-                                                .truncate()
-                                                .type_size(TYPE_MICRO)
-                                                .text_color(rush.text)
-                                                .child(m.model.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .h(px(4.0))
-                                                .rounded(RADIUS_PILL)
-                                                .bg(rush.fill)
-                                                .child(
-                                                    div()
-                                                        .h_full()
-                                                        .rounded(RADIUS_PILL)
-                                                        .w(relative(share.unwrap_or(0.0) as f32))
-                                                        .bg(series_color(rush, i % 4 + 1)),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .w(px(44.0))
-                                                .text_right()
-                                                .type_size(TYPE_MICRO)
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rush.text)
-                                                .child(compact(Some(m.total_tokens))),
-                                        )
-                                        .child(
-                                            div()
-                                                .w(px(48.0))
-                                                .text_right()
-                                                .flex_shrink_0()
-                                                .whitespace_nowrap()
-                                                .child(muted(percent(*share), rush)),
-                                        )
-                                })),
-                        )
-                    })
-                    .when(!groups.is_empty(), |this| {
-                        this.child(
-                            v_flex()
-                                .w(px(220.0))
-                                .gap_4()
-                                .children(groups.into_iter().map(|(title, items)| {
-                                    v_flex().gap_1().child(heading(title, rush)).children(
-                                        items.into_iter().map(|item| {
-                                            h_flex()
-                                                .pt_1()
-                                                .justify_between()
-                                                .child(muted(label(&item.label), rush))
-                                                .child(
-                                                    div()
-                                                        .type_size(TYPE_MICRO)
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(rush.text)
-                                                        .child(number(Some(item.count))),
-                                                )
-                                        }),
-                                    )
-                                })),
-                        )
-                    }),
-            )
-        })
-        .into_any_element()
 }
 
 impl Render for UsagePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let ready = self.app_state.read(cx).server_status.is_ready();
-        let range = self.range;
-        let entity = cx.entity();
-        let range_control = segmented(
-            "metrics-range",
-            &MetricsRange::ALL.map(|r| (r, r.as_str())),
-            range,
+        let (server_ready, agents) = {
+            let s = self.app_state.read(cx);
+            (s.server_status.is_ready(), s.agents.clone())
+        };
+
+        let range_options: Vec<(MetricsRange, &'static str)> = MetricsRange::ALL
+            .into_iter()
+            .map(|r| (r, r.as_str()))
+            .collect();
+        let panel_entity = cx.entity();
+        let range_picker = segmented(
+            "usage-range",
+            &range_options,
+            self.range,
             &rush,
-            move |next, _, cx| entity.update(cx, |panel, cx| panel.set_range(next, cx)),
-        )
-        .toolbar()
-        .disabled(!ready);
-        let refresh =
-            crate::theme::action_icon("metrics-refresh", KitIcon::RotateCw, "Refresh usage")
-                .loading(self.load.loading)
-                .disabled(!ready || self.load.loading)
-                .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
-
-        let header = crate::shell::window_drag(h_flex().id("metrics-header"))
-            .w_full()
-            .justify_between()
-            .items_center()
-            .gap_4()
-            .child(
-                crate::theme::page_title(div())
-                    .text_color(rush.text)
-                    .child("Usage"),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(range_control)
-                    .child(crate::theme::toolbar_group([refresh])),
-            );
-
-        // Without data the page is the failure: the shared notice with Try again. With older
-        // data still shown, a failed refresh is one error line above it.
-        let error_block = |message: String, retry: bool, cx: &mut Context<Self>| {
-            if retry {
-                crate::theme::notice(
-                    LOAD_ERROR_TITLE,
-                    crate::theme::plain_reason(&message),
-                    Some(
-                        crate::theme::retry_button("metrics-retry")
-                            .disabled(!ready || self.load.loading)
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
-                            .into_any_element(),
-                    ),
-                    &rush,
-                )
-                .py_6()
-                .into_any_element()
+            move |range, _, cx| {
+                panel_entity.update(cx, |this, cx| this.set_range(range, cx));
+            },
+        );
+        let refresh = action_icon(
+            "usage-refresh",
+            KitIcon::RotateCw,
+            if self.load.loading {
+                "Refreshing usage…"
             } else {
-                crate::theme::error_line(
-                    &format!(
-                        "{LOAD_ERROR_TITLE}. {}",
-                        crate::theme::plain_reason(&message)
-                    ),
-                    &rush,
+                "Refresh usage"
+            },
+        )
+        .loading(self.load.loading)
+        .disabled(self.load.loading || !server_ready)
+        .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
+
+        let header = page_title_row(
+            "Usage",
+            [
+                range_picker.into_any_element(),
+                crate::theme::toolbar_group([refresh]).into_any_element(),
+            ],
+            &rush,
+        );
+
+        let mut root = v_flex().w_full().gap(GROUP_GAP).child(header);
+
+        if let Some(error) = self.load.error.as_deref() {
+            if self.load.data.is_none() {
+                let entity = cx.entity();
+                root = root.child(
+                    crate::theme::load_failed(
+                        "usage-retry",
+                        LOAD_ERROR_TITLE,
+                        error,
+                        move |_, _, cx| entity.update(cx, |this, cx| this.reload(cx)),
+                        &rush,
+                    )
+                    .py_6(),
+                );
+                return root;
+            }
+            root = root.child(inline_feedback(error, true, &rush));
+        }
+
+        let Some(metrics) = self.load.data.as_ref() else {
+            root = root.child(
+                div()
+                    .py_4()
+                    .child(crate::theme::loading_line("Loading usage…", &rush)),
+            );
+            return root;
+        };
+
+        if metrics.is_empty() {
+            root = root
+                .child(crate::theme::notice("No usage yet", NO_MEASUREMENTS, None, &rush).py_6());
+            return root;
+        }
+
+        root = root.child(render_summary_cards(metrics, &rush));
+        root = root.child(render_token_breakdown(metrics, &rush));
+
+        if !metrics.by_bot.is_empty() {
+            root = root.child(render_by_bot(&metrics.by_bot, &agents, &rush, cx));
+        }
+        if !metrics.by_model.is_empty() {
+            root = root.child(render_by_model(&metrics.by_model, &rush));
+        }
+        if !metrics.by_kind.is_empty() {
+            root = root.child(render_by_kind(&metrics.by_kind, &rush));
+        }
+
+        root
+    }
+}
+
+fn render_summary_cards(metrics: &TraceMetrics, rush: &RushTheme) -> AnyElement {
+    let cards = [
+        (
+            "Total tokens",
+            compact(metrics.total_tokens()),
+            format!(
+                "{} in, {} out",
+                compact(metrics.prompt_tokens),
+                compact(metrics.completion_tokens)
+            ),
+        ),
+        (
+            "Prompt cache",
+            percent(metrics.cache_hit_rate),
+            format!("{} cached read", compact(metrics.cache_read_tokens)),
+        ),
+        (
+            "Traces",
+            number(Some(metrics.traces as f64)),
+            if metrics.failed_traces > 0 {
+                format!("{} failed", number(Some(metrics.failed_traces as f64)))
+            } else {
+                format!("{} LLM calls", number(Some(metrics.llm_calls as f64)))
+            },
+        ),
+        (
+            "Avg latency",
+            duration(metrics.avg_duration_ms),
+            format!("TTFT {}", duration(metrics.avg_ttft_ms)),
+        ),
+    ];
+
+    h_flex()
+        .w_full()
+        .gap_3()
+        .flex_wrap()
+        .children(cards.into_iter().map(|(title, value, sub)| {
+            v_flex()
+                .flex_1()
+                .min_w(px(140.0))
+                .p_3()
+                .gap_1()
+                .rounded(crate::theme::RADIUS_MD)
+                .bg(rush.surface)
+                .border_1()
+                .border_color(rush.hair)
+                .child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .type_size(TYPE_TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums()
+                        .text_color(rush.text)
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .tabular_nums()
+                        .text_color(rush.text_muted)
+                        .child(sub),
+                )
+        }))
+        .into_any_element()
+}
+
+fn render_token_breakdown(metrics: &TraceMetrics, rush: &RushTheme) -> AnyElement {
+    let rows = vec![
+        crate::theme::kv_row("Prompt tokens", compact(metrics.prompt_tokens), rush)
+            .into_any_element(),
+        crate::theme::kv_row(
+            "Completion tokens",
+            compact(metrics.completion_tokens),
+            rush,
+        )
+        .into_any_element(),
+        crate::theme::kv_row(
+            "Cache read tokens",
+            compact(metrics.cache_read_tokens),
+            rush,
+        )
+        .into_any_element(),
+        crate::theme::kv_row(
+            "Cache write tokens",
+            compact(metrics.cache_write_tokens),
+            rush,
+        )
+        .into_any_element(),
+        crate::theme::kv_row(
+            "Tool calls",
+            if metrics.tool_errors > 0 {
+                format!(
+                    "{} ({} errors)",
+                    number(Some(metrics.tool_calls as f64)),
+                    number(Some(metrics.tool_errors as f64))
+                )
+            } else {
+                number(Some(metrics.tool_calls as f64))
+            },
+            rush,
+        )
+        .into_any_element(),
+    ];
+    settings_group(Some("Overview"), None, None, rows, rush).into_any_element()
+}
+
+fn render_by_bot(
+    bots: &[BotMetrics],
+    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &App,
+) -> AnyElement {
+    let mut sorted: Vec<&BotMetrics> = bots.iter().collect();
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.total_tokens()));
+
+    let rows: Vec<AnyElement> = sorted
+        .into_iter()
+        .map(|bot| {
+            let agent = agents.iter().find(|a| a.matches_id(&bot.bot_id));
+            let name = agent_display_name(&bot.bot_id, agents).to_owned();
+            let avatar = render_bot_avatar(agent, &bot.bot_id, 24.0, cx);
+            let mut detail = format!(
+                "{} traces, {} LLM calls",
+                number(Some(bot.traces as f64)),
+                number(Some(bot.llm_calls as f64))
+            );
+            if let Some(hit) = bot.cache_hit_rate {
+                detail.push_str(&format!(", {} cache hit", percent(Some(hit))));
+            }
+            h_flex()
+                .w_full()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .child(avatar)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .type_size(TYPE_BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .tabular_nums()
+                                .text_color(rush.text_muted)
+                                .child(detail),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums()
+                        .text_color(rush.text)
+                        .child(format!("{} tok", compact(bot.total_tokens()))),
                 )
                 .into_any_element()
+        })
+        .collect();
+
+    settings_group(Some("By Bot"), None, None, rows, rush).into_any_element()
+}
+
+fn render_by_model(models: &[ModelMetrics], rush: &RushTheme) -> AnyElement {
+    let mut sorted: Vec<&ModelMetrics> = models.iter().collect();
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.total_tokens()));
+
+    let rows: Vec<AnyElement> = sorted
+        .into_iter()
+        .map(|entry| {
+            let title = if entry.provider.is_empty() {
+                entry.model.clone()
+            } else {
+                format!("{} / {}", entry.provider, entry.model)
+            };
+            let mut detail = format!("{} calls", number(Some(entry.llm_calls as f64)));
+            if let Some(hit) = entry.cache_hit_rate {
+                detail.push_str(&format!(", {} cache hit", percent(Some(hit))));
             }
-        };
+            if let Some(ms) = entry.avg_duration_ms {
+                detail.push_str(&format!(", avg {}", duration(Some(ms))));
+            }
+            h_flex()
+                .w_full()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .type_size(TYPE_BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .tabular_nums()
+                                .text_color(rush.text_muted)
+                                .child(detail),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums()
+                        .text_color(rush.text)
+                        .child(format!("{} tok", compact(entry.total_tokens()))),
+                )
+                .into_any_element()
+        })
+        .collect();
 
-        let tab = self.shown_tab(cx);
-        let developer = self.app_state.read(cx).developer_mode;
-        let data = self.load.data.clone();
-        let body = match (&data, self.load.error.clone()) {
-            (Some(data), err) => v_flex()
-                .gap_4()
-                .when_some(err, |this, e| this.child(error_block(e, false, cx)))
-                .child(self.view_control(tab, developer, &rush, cx))
-                .child(if self.show_dream {
-                    self.dream_view(&rush, cx)
-                } else if tab == analysis::UsageTab::Overview && self.log.agent.is_some() {
-                    self.task_history(&rush, cx)
-                } else if tab == analysis::UsageTab::Overview {
-                    overview(data, developer, &self.app_state.read(cx).agents, &rush, cx)
-                } else {
-                    self.render_tab(tab, data, &rush, cx)
+    settings_group(Some("By Model"), None, None, rows, rush).into_any_element()
+}
+
+fn render_by_kind(kinds: &[KindMetrics], rush: &RushTheme) -> AnyElement {
+    let mut sorted: Vec<&KindMetrics> = kinds.iter().collect();
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.traces));
+
+    let rows: Vec<AnyElement> = sorted
+        .into_iter()
+        .map(|entry| {
+            let mut detail = format!("{} traces", number(Some(entry.traces as f64)));
+            if entry.failed_traces > 0 {
+                detail.push_str(&format!(
+                    ", {} failed",
+                    number(Some(entry.failed_traces as f64))
+                ));
+            }
+            h_flex()
+                .w_full()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .type_size(TYPE_BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(label(&entry.kind)),
+                        )
+                        .child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .tabular_nums()
+                                .text_color(rush.text_muted)
+                                .child(detail),
+                        ),
+                )
+                .when_some(entry.avg_duration_ms, |this, ms| {
+                    this.child(
+                        div()
+                            .flex_shrink_0()
+                            .type_size(TYPE_SECONDARY)
+                            .tabular_nums()
+                            .text_color(rush.text_muted)
+                            .child(duration(Some(ms))),
+                    )
                 })
-                .into_any_element(),
-            (None, Some(err)) => error_block(err, true, cx),
-            (None, None) => crate::theme::loading_line("Loading usage…", &rush).into_any_element(),
-        };
+                .into_any_element()
+        })
+        .collect();
 
-        v_flex().w_full().gap_6().child(header).child(body)
-    }
+    settings_group(Some("By Activity"), None, None, rows, rush).into_any_element()
 }

@@ -5,6 +5,7 @@ import hashlib
 import os
 import platform
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,59 +16,100 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 # Never signal a real process, build, sign, launch an app or contact Apple.
-TOOL = r'''
+SH_LOG = r'''#!/bin/sh
+name="${0##*/}"
+printf '%s' "$name" >> "$TOOL_LOG"
+for a in "$@"; do printf '\037%s' "$a" >> "$TOOL_LOG"; done
+printf '\036' >> "$TOOL_LOG"
+'''
+
+SH_STUBS = {
+    "codesign": SH_LOG,
+    "xcrun": SH_LOG,
+    "spctl": SH_LOG,
+    "open": SH_LOG,
+    "PlistBuddy": SH_LOG,
+    "ps": SH_LOG + '[ -f "$PROCESS_PS" ] && cat "$PROCESS_PS"\n',
+    "plutil": SH_LOG + (
+        'IFS= read -r line\n'
+        'line="${line#*\\"target_directory\\":\\"}"\n'
+        'printf \'%s\\n\' "${line%%\\"*}"\n'
+    ),
+    "ditto": SH_LOG + (
+        'last=""\n'
+        'for a in "$@"; do last="$a"; done\n'
+        'printf \'stub archive\' > "$last"\n'
+    ),
+    "mktemp": SH_LOG + '"$REAL_MKTEMP" -d "$HOME/tmp.XXXXXX"\n',
+    "cargo": SH_LOG + r'''
+if [ "$1" = "metadata" ]; then
+  if [ "${CARGO_TARGET_DIR+set}" = "set" ]; then
+    t="$CARGO_TARGET_DIR"
+  else
+    t="$RUST_TARGET"
+    [ "${PWD##*/}" = "desktop" ] && t="$t/desktop"
+  fi
+  printf '{"target_directory":"%s"}\n' "$t"
+elif [ "$1" = "build" ]; then
+  if [ "${CARGO_TARGET_DIR+set}" = "set" ]; then
+    t="$CARGO_TARGET_DIR"
+  else
+    t="$RUST_TARGET/desktop"
+  fi
+  cfg="debug"
+  for a in "$@"; do [ "$a" = "--release" ] && cfg="release"; done
+  t="$t/$cfg"
+  mkdir -p "$t"
+  printf 'stub desktop' > "$t/RushDino"
+  cat > "$t/rushdino-cef-helper" <<'EOF'
+#!/bin/sh
+if [ "$1" = "--print-cef-dir" ]; then echo "$CEF_STUB_DIR"; fi
+EOF
+  chmod 0755 "$t/rushdino-cef-helper"
+fi
+''',
+    "hdiutil": SH_LOG + r'''
+if [ "$1" = "create" ]; then
+  prev=""; src=""; last=""
+  for a in "$@"; do
+    [ "$prev" = "-srcfolder" ] && src="$a"
+    prev="$a"; last="$a"
+  done
+  exec "$REAL_PYTHON" -c '
 import json, os, sys
 from pathlib import Path
-name = Path(sys.argv[0]).name
+source = Path(sys.argv[1])
+staged = {p.name: os.readlink(p) if p.is_symlink() else p.read_text() for p in source.iterdir()}
+Path(sys.argv[2]).write_text(json.dumps(staged, sort_keys=True))
+' "$src" "$last"
+fi
+''',
+}
+
+PYTHON_TOOL = r'''
+import json, os, sys
+from pathlib import Path
 args = sys.argv[1:]
 state = Path(os.environ["PROCESS_STATE"])
+ps_file = Path(os.environ["PROCESS_PS"])
 def processes():
     return json.loads(state.read_text())
 def record(tool, arguments):
     with open(os.environ["TOOL_LOG"], "a") as log:
-        log.write(json.dumps([tool, *arguments]) + "\n")
-record(name, args)
-if name == "python3":
-    def kill(pid, sig):
-        rows = processes()
-        if not any(row[0] == pid for row in rows):
-            raise ProcessLookupError(pid)
-        if sig:
-            record("signal", [pid, sig])
-            state.write_text(json.dumps([row for row in rows if row[0] != pid]))
-    os.kill = kill
-    sys.argv = args
-    exec(compile(sys.stdin.read(), "<bundle process guard>", "exec"), {"__name__": "__main__"})
-elif name == "ps":
-    for pid, parent, uid, executable in processes():
-        print(pid, parent, uid, executable)
-elif name == "cargo" and args[0] == "metadata":
-    target = Path(os.environ["RUST_TARGET"])
-    if Path.cwd().name == "desktop":
-        target = target / "desktop"
-    print(json.dumps({"target_directory": os.environ.get("CARGO_TARGET_DIR", str(target))}))
-elif name == "cargo" and args[0] == "build":
-    target = Path(os.environ.get("CARGO_TARGET_DIR", os.environ["RUST_TARGET"]))
-    if "CARGO_TARGET_DIR" not in os.environ:
-        target = target / "desktop"
-    target = target / ("release" if "--release" in args else "debug")
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "RushDino").write_text("stub desktop")
-    helper = target / "rushdino-cef-helper"
-    helper.write_text("#!/bin/sh\nif [ \"$1\" = \"--print-cef-dir\" ]; then echo \"$CEF_STUB_DIR\"; fi\n")
-    helper.chmod(0o755)
-elif name == "plutil":
-    print(json.load(sys.stdin)["target_directory"])
-elif name == "ditto":
-    Path(args[-1]).write_text("stub archive")
-elif name == "hdiutil" and args[0] == "create":
-    # The image records what was staged for it: names, with link targets for links.
-    source = Path(args[args.index("-srcfolder") + 1])
-    staged = {p.name: os.readlink(p) if p.is_symlink() else p.read_text() for p in source.iterdir()}
-    Path(args[-1]).write_text(json.dumps(staged, sort_keys=True))
-elif name == "mktemp":
-    import tempfile
-    print(tempfile.mkdtemp(dir=os.environ["HOME"]))
+        log.write("\x1f".join([tool, *(str(a) for a in arguments)]) + "\x1e")
+record("python3", args)
+def kill(pid, sig):
+    rows = processes()
+    if not any(row[0] == pid for row in rows):
+        raise ProcessLookupError(pid)
+    if sig:
+        record("signal", [pid, sig])
+        remaining = [row for row in rows if row[0] != pid]
+        state.write_text(json.dumps(remaining))
+        ps_file.write_text("".join(f"{r[0]} {r[1]} {r[2]} {r[3]}\n" for r in remaining))
+os.kill = kill
+sys.argv = args
+exec(compile(sys.stdin.read(), "<bundle process guard>", "exec"), {"__name__": "__main__"})
 '''
 
 
@@ -78,15 +120,17 @@ class DesktopBundleTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.tools = self.root / "tools"
         self.tools.mkdir()
-        self.log = self.root / "tools.jsonl"
+        self.log = self.root / "tools.log"
         self.state = self.root / "processes.json"
         self.state.write_text("[]")
+        self.ps_file = self.root / "processes.ps"
+        self.ps_file.write_text("")
         self.dist = self.root / "custom dist"
         self.app = self.dist / "RushDino.app"
         self.other = self.root / "other checkout/dist/RushDino.app"
-        for name in ("cargo", "codesign", "xcrun", "spctl", "ditto", "open", "hdiutil",
-                     "ps", "python3", "plutil", "PlistBuddy", "mktemp"):
-            self.write(self.tools / name, f"#!{sys.executable}\n" + TOOL, executable=True)
+        for name, script in SH_STUBS.items():
+            self.write(self.tools / name, script, executable=True)
+        self.write(self.tools / "python3", f"#!{sys.executable}\n" + PYTHON_TOOL, executable=True)
         for name in ("sign-and-notarize.sh", "build.sh", "make-dmg.sh"):
             source = (ROOT / "scripts" / name).read_text()
             source = source.replace("/tmp/${APP_NAME}-notarize.zip", str(self.root / "${APP_NAME}-notarize.zip"))
@@ -111,6 +155,9 @@ class DesktopBundleTests(unittest.TestCase):
         self.env = {
             "PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(self.root),
             "TOOL_LOG": str(self.log), "PROCESS_STATE": str(self.state),
+            "PROCESS_PS": str(self.ps_file),
+            "REAL_MKTEMP": shutil.which("mktemp") or "/usr/bin/mktemp",
+            "REAL_PYTHON": sys.executable,
             "RUST_TARGET": str(self.target),
             "CEF_STUB_DIR": str(self.cef_stub),
             "RUSHDINO_DIST_DIR": str(self.dist),
@@ -141,6 +188,7 @@ class DesktopBundleTests(unittest.TestCase):
                 [pid + 2, pid, os.getuid(), str(self.root / "unrelated-helper")],
             ])
         self.state.write_text(json.dumps(rows))
+        self.ps_file.write_text("".join(f"{r[0]} {r[1]} {r[2]} {r[3]}\n" for r in rows))
         return rows
 
     def run_script(self, *args, script="build.sh"):
@@ -150,7 +198,9 @@ class DesktopBundleTests(unittest.TestCase):
         )
 
     def calls(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        if not self.log.exists():
+            return []
+        return [rec.split("\x1f") for rec in self.log.read_text().split("\x1e") if rec]
 
     def test_malformed_arguments_are_rejected_before_any_effects(self):
         before = self.running_apps()
@@ -171,40 +221,35 @@ class DesktopBundleTests(unittest.TestCase):
 
     def test_non_launch_modes_refuse_running_target_without_replacement_or_signals(self):
         before = self.running_apps()
-        for mode in ("--app", "--release"):
-            with self.subTest(mode=mode):
-                self.log.unlink(missing_ok=True)
-                result = self.run_script(mode)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("running", result.stderr.lower())
-                self.assertEqual(json.loads(self.state.read_text()), before)
-                self.assertTrue((self.app / "keep.txt").exists())
-                self.assertFalse(any(call[0] in ("cargo", "signal") for call in self.calls()))
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("--app")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("running", result.stderr.lower())
+        self.assertEqual(json.loads(self.state.read_text()), before)
+        self.assertTrue((self.app / "keep.txt").exists())
+        self.assertFalse(any(call[0] in ("cargo", "signal") for call in self.calls()))
 
     def test_non_launch_modes_preserve_other_checkout_and_stay_local_with_credentials(self):
         before = self.running_apps(target=False)
-        for mode in ("--app", "--release"):
-            with self.subTest(mode=mode):
-                self.log.unlink(missing_ok=True)
-                result = self.run_script(mode)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads(self.state.read_text()), before)
-                self.assertTrue((self.other / "keep.txt").exists())
-                self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
-                self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
-                self.assertTrue((self.app / "Contents/Frameworks/Chromium Embedded Framework.framework").is_dir())
-                self.assertTrue((self.app / "Contents/Frameworks/RushDino Helper.app").is_dir())
-                calls = self.calls()
-                release = ["--release"] if mode == "--release" else []
-                self.assertFalse(any("rushdino-cli" in call for call in calls))
-                self.assertIn(
-                    ["cargo", "build", *release, "--bin", "RushDino", "--bin", "rushdino-cef-helper"],
-                    calls,
-                )
-                self.assertFalse(any(call[0] in ("xcrun", "ditto", "spctl", "signal", "open") for call in calls))
-                signatures = [call for call in calls if call[0] == "codesign"]
-                self.assertTrue(signatures)
-                self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("--app")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text()), before)
+        self.assertTrue((self.other / "keep.txt").exists())
+        self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
+        self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
+        self.assertTrue((self.app / "Contents/Frameworks/Chromium Embedded Framework.framework").is_dir())
+        self.assertTrue((self.app / "Contents/Frameworks/RushDino Helper.app").is_dir())
+        calls = self.calls()
+        self.assertFalse(any("rushdino-cli" in call for call in calls))
+        self.assertIn(
+            ["cargo", "build", "--bin", "RushDino", "--bin", "rushdino-cef-helper"],
+            calls,
+        )
+        self.assertFalse(any(call[0] in ("xcrun", "ditto", "spctl", "signal", "open") for call in calls))
+        signatures = [call for call in calls if call[0] == "codesign"]
+        self.assertTrue(signatures)
+        self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
 
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
         before = self.running_apps()

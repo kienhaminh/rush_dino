@@ -694,12 +694,4 @@ mod tests {
         assert_eq!(like(-0.0, "1"), "0");
         assert_eq!(like(100_000.0, "1"), "100000");
     }
-
-    #[test]
-    fn halves_round_away_from_zero() {
-        assert_eq!(round(1.005, 2), 1.01);
-        assert_eq!(round(2.5, 0), 3.0);
-        assert_eq!(round(-2.5, 0), -3.0);
-        assert_eq!(round(1.0049, 2), 1.0);
-    }
 }

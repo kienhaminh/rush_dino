@@ -43,6 +43,21 @@ impl Fence {
         let width = rest.bytes().take_while(|b| *b == self.marker).count();
         width >= self.width && rest[width..].trim().is_empty()
     }
+
+    /// Shortest backtick fence that will not collide with any backtick run in `code`.
+    pub(crate) fn for_code(code: &str) -> String {
+        let mut max_run = 2usize;
+        let mut current = 0usize;
+        for ch in code.chars() {
+            if ch == '`' {
+                current += 1;
+                max_run = max_run.max(current);
+            } else {
+                current = 0;
+            }
+        }
+        "`".repeat(max_run + 1)
+    }
 }
 
 /// Tracks fenced lines for passes that only process prose.
@@ -152,6 +167,126 @@ pub fn scan_links_in_line(line: &str) -> impl Iterator<Item = InlineLink<'_>> {
     .fuse()
 }
 
+/// Append `line` into `out`, replacing each inline link for which `strip` returns `true`
+/// with its label text. Returns `true` when at least one link was stripped.
+pub(crate) fn strip_links_where(
+    line: &str,
+    out: &mut String,
+    mut strip: impl FnMut(InlineLink<'_>) -> bool,
+) -> bool {
+    let mut copied = 0;
+    for link in scan_links_in_line(line) {
+        if strip(link) {
+            out.push_str(&line[copied..link.start]);
+            out.push_str(link.label);
+            copied = link.end;
+        }
+    }
+    out.push_str(&line[copied..]);
+    copied != 0
+}
+
+/// Replace all inline `[label](target)` links in `line` with their label text.
+pub(crate) fn strip_markdown_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    strip_links_where(line, &mut out, |_| true);
+    out
+}
+
+/// Parse a whole `[label](target)` span with balanced nested brackets in the label
+/// and balanced parentheses in the target.
+pub(crate) fn parse_bracket_link(s: &str) -> Option<(&str, &str)> {
+    if !s.starts_with('[') || !s.ends_with(')') {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 1;
+    let mut bracket_depth = 1usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'[' => bracket_depth += 1,
+            b']' => {
+                bracket_depth -= 1;
+                if bracket_depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if bracket_depth != 0 || i + 1 >= bytes.len() || bytes[i + 1] != b'(' {
+        return None;
+    }
+
+    let label = &s[1..i];
+    let target = &s[i + 2..s.len() - 1];
+    if !has_balanced_parens(target) {
+        return None;
+    }
+    Some((label, target))
+}
+
+fn has_balanced_parens(s: &str) -> bool {
+    let mut depth = 0i32;
+    let mut escaped = false;
+    for ch in s.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+fn is_quoted_title(s: &str) -> bool {
+    (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+}
+
+/// Extract the destination from a Markdown link/image target (`<path> "title"` or `url "title"`).
+pub(crate) fn extract_link_target(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(inner) = trimmed.strip_prefix('<') {
+        let end = inner.find('>')?;
+        let path = inner[..end].trim();
+        let trailing = inner[end + 1..].trim();
+        if path.is_empty() || (!trailing.is_empty() && !is_quoted_title(trailing)) {
+            return None;
+        }
+        return Some(path.to_owned());
+    }
+    if let Some((first, rest)) = trimmed.split_once(char::is_whitespace) {
+        let trailing = rest.trim();
+        if !trailing.is_empty() && !is_quoted_title(trailing) {
+            return None;
+        }
+        return (!first.is_empty()).then(|| first.to_owned());
+    }
+    Some(trimmed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +340,31 @@ mod tests {
         assert!(!tracker.is_fenced("prose"));
         assert!(tracker.is_fenced("~~~"));
         assert!(tracker.is_fenced("unfinished"));
+    }
+
+    #[test]
+    fn bracket_link_target_strip_and_code_fence_helpers() {
+        assert_eq!(
+            strip_markdown_links(
+                "See [Rust](https://en.wikipedia.org/wiki/Rust_(lang)) & [docs](https://a.b)"
+            ),
+            "See Rust & docs"
+        );
+        assert_eq!(
+            parse_bracket_link("[a [b]](https://x.y/f(1))"),
+            Some(("a [b]", "https://x.y/f(1)"))
+        );
+        assert_eq!(parse_bracket_link("[unbalanced](https://x.y/(1)"), None);
+        assert_eq!(
+            extract_link_target("<path with spaces.png> \"caption\""),
+            Some("path with spaces.png".to_owned())
+        );
+        assert_eq!(
+            extract_link_target("https://example.com/a.png 'title'"),
+            Some("https://example.com/a.png".to_owned())
+        );
+        assert_eq!(extract_link_target("https://example.com/a.png bad"), None);
+        assert_eq!(Fence::for_code("let x = 1;"), "```");
+        assert_eq!(Fence::for_code("```rust\n```"), "````");
     }
 }

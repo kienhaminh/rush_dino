@@ -4,10 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
 use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
-use rushdino_desktop::models::{
-    ConversationSelection, ConversationSummary, ConversationUpdates, InputRequest, QuotaCredits,
-    QuotaWindow, SubscriptionMetrics,
-};
+use rushdino_desktop::models::{ConversationSelection, ConversationSummary};
 
 #[cfg(feature = "visual-snapshot")]
 #[gpui::test]
@@ -110,195 +107,39 @@ fn signer_canonical_covers_query_and_matches_expected_hmac() {
     assert_ne!(h1, h2);
     assert!(h1.starts_with("HMAC-SHA256 1700000000.nonce123."));
     assert!(!h1.contains('='));
-}
 
-#[test]
-fn signer_decode_hex_rejects_empty_odd_and_non_hex() {
-    assert!(Signer::decode_hex("").is_err());
-    assert!(Signer::decode_hex("abc").is_err());
-    assert!(Signer::decode_hex("zzzz").is_err());
-}
-
-#[test]
-fn signer_random_secret_hex_is_64_lowercase_hex_chars() {
-    let a = Signer::random_secret_hex();
-    let b = Signer::random_secret_hex();
-    assert_eq!(a.len(), 64);
-    assert_ne!(a, b);
-    assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-}
-
-#[test]
-fn subscription_metrics_deserializes_credits_and_computes_is_using_credits() {
-    let payload = r#"{
-        "profileId": "prof-1",
-        "profileName": "Claude Max",
-        "provider": "anthropic",
-        "planType": "max",
-        "status": "available",
-        "windows": [
-            {
-                "id": "anthropic.five_hour",
-                "label": "5-hour",
-                "usedPercent": 45.0,
-                "windowDurationMins": 300,
-                "resetsAt": "2026-11-29T15:00:00Z"
-            },
-            {
-                "id": "anthropic.seven_day",
-                "label": "7-day",
-                "usedPercent": 100.0,
-                "windowDurationMins": 10080,
-                "resetsAt": "2026-12-03T00:00:00Z"
-            }
-        ],
-        "credits": {
-            "hasCredits": true,
-            "unlimited": false,
-            "balance": 12.5,
-            "used": 7.5,
-            "limit": 20.0,
-            "unit": "usd"
-        }
-    }"#;
-
-    let sub: SubscriptionMetrics =
-        serde_json::from_str(payload).expect("valid SubscriptionMetrics");
-    assert!(sub.is_using_credits());
-    assert_eq!(sub.min_remaining_percent(), Some(0.0));
-    assert_eq!(sub.split_quota(), Some((55.0, 0.0)));
-    assert_eq!(
-        sub.credits.as_ref().and_then(|c| c.remaining_percent()),
-        Some(62.5)
-    );
-
-    let not_exhausted = SubscriptionMetrics {
-        windows: vec![QuotaWindow {
-            id: "anthropic.seven_day".to_owned(),
-            label: "7-day".to_owned(),
-            used_percent: 80.0,
-            window_duration_mins: Some(10080),
-            resets_at: None,
-        }],
-        ..sub.clone()
-    };
-    assert!(!not_exhausted.is_using_credits());
-
-    let no_credits = SubscriptionMetrics {
-        credits: Some(QuotaCredits {
-            has_credits: false,
-            unlimited: false,
-            balance: Some(0.0),
-            used: Some(20.0),
-            limit: Some(20.0),
-            unit: Some("usd".to_owned()),
-        }),
-        ..sub
-    };
-    assert!(!no_credits.is_using_credits());
-}
-
-#[test]
-fn conversation_updates_and_input_requests_deserialize() {
-    let snap = r#"{
-        "kind": "snapshot",
-        "id": "desktop",
-        "cursor": "cur-1",
-        "messages": [
-            {
-                "message": {
-                    "id": "m1",
-                    "role": "assistant",
-                    "content": "hello",
-                    "created_at": "2026-11-29T12:00:00Z"
-                },
-                "order": {
-                    "createdAtText": "2026-11-29T12:00:00Z",
-                    "stream": 0,
-                    "position": "42"
-                }
-            }
-        ],
-        "olderCursor": null,
-        "state": {
-            "activeRun": null,
-            "pendingInputRequests": [],
-            "epochId": "epoch-1"
-        }
-    }"#;
-
-    let updates: ConversationUpdates = serde_json::from_str(snap).expect("valid snapshot");
-    match updates {
-        ConversationUpdates::Snapshot {
-            cursor,
-            messages,
-            state,
-            ..
-        } => {
-            assert_eq!(cursor, "cur-1");
-            assert_eq!(messages.len(), 1);
-            assert_eq!(messages[0].order.row_id(), 42);
-            assert_eq!(state.unwrap().epoch_id.as_deref(), Some("epoch-1"));
-        }
-        ConversationUpdates::Delta { .. } => panic!("expected snapshot"),
+    for bad in ["", "abc", "zzzz"] {
+        assert!(Signer::decode_hex(bad).is_err(), "{bad:?}");
     }
-
-    let input_req_json = r#"{
-        "requestId": "req-1",
-        "sessionId": "sess-1",
-        "conversationId": "desktop",
-        "payload": {
-            "spec": {
-                "title": "Choose a target",
-                "fields": []
-            }
-        }
-    }"#;
-    let req: InputRequest = serde_json::from_str(input_req_json).expect("valid InputRequest");
-    assert_eq!(req.request_id, "req-1");
-    assert_eq!(req.payload.spec.title, "Choose a target");
-
-    let convs = vec![ConversationSummary {
-        id: "desktop".to_owned(),
-        title: None,
-        owner_id: None,
-        source: "desktop".to_owned(),
-        kind: "user".to_owned(),
-        created_at: None,
-        updated_at: None,
-        parent_id: None,
-    }];
-    assert_eq!(ConversationSelection::resolve(None, &convs), "desktop");
-    assert_eq!(
-        ConversationSelection::resolve(Some("missing"), &convs),
-        "desktop"
-    );
 }
 
 #[test]
-fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
+fn backend_binary_discovery_resolves_override_bundled_sibling_path_and_install_dirs() {
     let dir = tempfile_dir("rushdino-desktop-backend-test");
     let app_dir = dir.join("App.app").join("Contents");
     let macos_dir = app_dir.join("MacOS");
     let resources_dir = app_dir.join("Resources");
     let path_dir = dir.join("bin");
-    fs::create_dir_all(&macos_dir).unwrap();
-    fs::create_dir_all(&resources_dir).unwrap();
-    fs::create_dir_all(&path_dir).unwrap();
+    let sibling_dir = dir.join("sibling");
+    for folder in [&macos_dir, &resources_dir, &path_dir, &sibling_dir] {
+        fs::create_dir_all(folder).unwrap();
+    }
+
+    let make_exec = |path: &std::path::Path| {
+        fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            let mut perms = fs::metadata(path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(path, perms).unwrap();
+        }
+    };
 
     let own_exe = macos_dir.join("RushDino");
     let path_bin = path_dir.join(SERVER_BINARY_NAME);
     let override_bin = dir.join("custom-rushdino");
-
-    fs::write(&own_exe, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::write(&path_bin, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::write(&override_bin, "#!/bin/sh\nexit 0\n").unwrap();
-
-    #[cfg(unix)]
     for file in [&own_exe, &path_bin, &override_bin] {
-        let mut perms = fs::metadata(file).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(file, perms).unwrap();
+        make_exec(file);
     }
 
     // Without Resources/rushdino, MacOS/rushdino resolves to own_exe on case-insensitive APFS
@@ -324,13 +165,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
 
     // Resources/rushdino wins over PATH.
     let res_bin = resources_dir.join(SERVER_BINARY_NAME);
-    fs::write(&res_bin, "#!/bin/sh\nexit 0\n").unwrap();
-    #[cfg(unix)]
-    {
-        let mut perms = fs::metadata(&res_bin).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&res_bin, perms).unwrap();
-    }
+    make_exec(&res_bin);
     let bundled = BackendProcess::resolve_server_binary_from(
         None,
         Some(&own_exe),
@@ -340,83 +175,59 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
     .expect("bundled Resources/rushdino should resolve");
     assert_eq!(bundled, res_bin);
 
-    let _ = fs::remove_dir_all(&dir);
-    assert!(BackendProcess::free_port().unwrap() > 0);
-}
-
-/// The Windows package: `rushdino-desktop.exe` with the server beside it, no PATH install.
-#[test]
-fn backend_binary_discovery_finds_the_server_beside_the_desktop_executable() {
-    let dir = tempfile_dir("rushdino-desktop-sibling-test");
-    fs::create_dir_all(&dir).unwrap();
-    let own_exe = dir.join(if cfg!(windows) {
+    // Sibling layout (e.g. Windows package): server beside desktop executable, no PATH install.
+    let sibling_exe = sibling_dir.join(if cfg!(windows) {
         "rushdino-desktop.exe"
     } else {
         "rushdino-desktop"
     });
-    let sibling = dir.join(SERVER_BINARY_NAME);
-    for file in [&own_exe, &sibling] {
-        fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
-        #[cfg(unix)]
-        {
-            let mut perms = fs::metadata(file).unwrap().permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(file, perms).unwrap();
-        }
-    }
-    let found = BackendProcess::resolve_server_binary_from(None, Some(&own_exe), None, &[])
+    let sibling_bin = sibling_dir.join(SERVER_BINARY_NAME);
+    make_exec(&sibling_exe);
+    make_exec(&sibling_bin);
+    let found = BackendProcess::resolve_server_binary_from(None, Some(&sibling_exe), None, &[])
         .expect("the sibling server resolves");
-    assert_eq!(found, sibling);
-    let _ = fs::remove_dir_all(&dir);
-}
+    assert_eq!(found, sibling_bin);
 
-/// An app opened from the Finder gets launchd's short PATH: the CLI that `install.sh` put in
-/// `~/.local/bin` is still found there, after PATH.
-#[cfg(unix)]
-#[test]
-fn backend_binary_discovery_finds_the_cli_in_the_usual_install_folders() {
-    use rushdino_desktop::client::backend::usual_install_dirs;
+    // Usual install dirs fallback after PATH (Finder / launchd short PATH on Unix).
+    #[cfg(unix)]
+    {
+        use rushdino_desktop::client::backend::usual_install_dirs;
 
-    let dir = tempfile_dir("rushdino-desktop-install-dirs-test");
-    let home = dir.join("home");
-    let local_bin = home.join(".local/bin");
-    let path_dir = dir.join("path");
-    let app_macos = dir.join("RushDino.app/Contents/MacOS");
-    for folder in [&local_bin, &path_dir, &app_macos] {
-        fs::create_dir_all(folder).unwrap();
+        let home = dir.join("home");
+        let local_bin = home.join(".local/bin");
+        let install_app_macos = dir.join("InstallApp.app/Contents/MacOS");
+        fs::create_dir_all(&local_bin).unwrap();
+        fs::create_dir_all(&install_app_macos).unwrap();
+        let install_own = install_app_macos.join("RushDino");
+        let installed = local_bin.join(SERVER_BINARY_NAME);
+        make_exec(&install_own);
+        make_exec(&installed);
+
+        let install_dirs = usual_install_dirs(Some(&home));
+        assert_eq!(install_dirs[0], local_bin);
+        assert!(install_dirs.contains(&std::path::PathBuf::from("/opt/homebrew/bin")));
+        let found = BackendProcess::resolve_server_binary_from(
+            None,
+            Some(&install_own),
+            Some(std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            &install_dirs[..1],
+        )
+        .expect("the CLI in ~/.local/bin resolves");
+        assert_eq!(found, installed);
+
+        // PATH still takes precedence over usual install dirs.
+        let found = BackendProcess::resolve_server_binary_from(
+            None,
+            Some(&install_own),
+            Some(path_dir.as_os_str()),
+            &install_dirs[..1],
+        )
+        .expect("PATH resolves");
+        assert_eq!(found, path_bin);
     }
-    let own_exe = app_macos.join("RushDino");
-    let installed = local_bin.join(SERVER_BINARY_NAME);
-    for file in [&own_exe, &installed] {
-        fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
-    }
 
-    let install_dirs = usual_install_dirs(Some(&home));
-    assert_eq!(install_dirs[0], local_bin);
-    assert!(install_dirs.contains(&std::path::PathBuf::from("/opt/homebrew/bin")));
-    let found = BackendProcess::resolve_server_binary_from(
-        None,
-        Some(&own_exe),
-        Some(std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
-        &install_dirs[..1],
-    )
-    .expect("the CLI in ~/.local/bin resolves");
-    assert_eq!(found, installed);
-
-    // A rushdino on PATH still comes first.
-    let on_path = path_dir.join(SERVER_BINARY_NAME);
-    fs::write(&on_path, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&on_path, fs::Permissions::from_mode(0o755)).unwrap();
-    let found = BackendProcess::resolve_server_binary_from(
-        None,
-        Some(&own_exe),
-        Some(path_dir.as_os_str()),
-        &install_dirs[..1],
-    )
-    .expect("PATH resolves");
-    assert_eq!(found, on_path);
     let _ = fs::remove_dir_all(&dir);
+    assert!(BackendProcess::free_port().unwrap() > 0);
 }
 
 /// The launched server's lifeline: the desktop opts it in and holds stdin open, so the
@@ -466,7 +277,26 @@ fn server_command_exits_when_desktop_lifeline_stdin_closes() {
 }
 
 #[test]
-fn conversation_selection_prefers_first_existing_when_desktop_absent() {
+fn conversation_selection_prefers_desktop_or_first_existing_when_absent() {
+    let desktop_only = vec![ConversationSummary {
+        id: "desktop".to_owned(),
+        title: None,
+        owner_id: None,
+        source: "desktop".to_owned(),
+        kind: "user".to_owned(),
+        created_at: None,
+        updated_at: None,
+        parent_id: None,
+    }];
+    assert_eq!(
+        ConversationSelection::resolve(None, &desktop_only),
+        "desktop"
+    );
+    assert_eq!(
+        ConversationSelection::resolve(Some("missing"), &desktop_only),
+        "desktop"
+    );
+
     let existing = vec![
         ConversationSummary {
             id: "web-conv-1".to_owned(),
@@ -662,10 +492,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");
-        let _usage = api
-            .get_provider_usage()
-            .await
-            .expect("GET /api/providers/usage");
+        let _metrics = api.get_json("/api/metrics").await.expect("GET /api/metrics");
         let convs = api
             .list_conversations()
             .await

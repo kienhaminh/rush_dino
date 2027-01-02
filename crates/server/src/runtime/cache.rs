@@ -246,7 +246,7 @@ async fn compact_session_warm(
             .with_context_deltas(snapshot.deltas);
     }
 
-    let registry = build_core_registry(state, bot_id, conversation_id, None, None);
+    let registry = build_core_registry(state, bot_id, conversation_id, None, None, None);
     let tool_defs = registry.definitions();
     let cfg = CompactionConfig {
         max_tokens: min_tokens,

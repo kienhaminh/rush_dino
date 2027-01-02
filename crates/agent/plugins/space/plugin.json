@@ -1,8 +1,8 @@
 {
   "id": "space",
-  "name": "My Space",
+  "name": "Space",
   "version": "1.0.0",
-  "description": "Organize files and build offline pages in My Space.",
+  "description": "Organize files and build offline pages in Space.",
   "category": "productivity",
   "skills": ["space-authoring"],
   "tools": ["space"],

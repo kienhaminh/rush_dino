@@ -11,6 +11,7 @@ pub mod prompt;
 pub mod provider;
 pub mod react_loop;
 pub mod routine;
+pub mod sandbox;
 pub mod session;
 pub mod steering;
 pub mod task;

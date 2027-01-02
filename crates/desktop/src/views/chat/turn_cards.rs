@@ -377,6 +377,7 @@ pub fn render_direct_operator_message(
     column.into_any_element()
 }
 
+#[cfg(feature = "visual-snapshot")]
 pub(super) fn render_assistant_markdown_bubble(
     element_id: SharedString,
     copy_prefix: SharedString,
@@ -392,27 +393,6 @@ pub(super) fn render_assistant_markdown_bubble(
         md_style,
         None,
     )
-}
-
-pub fn render_direct_bot_reply(
-    element_id: SharedString,
-    copy_prefix: SharedString,
-    content: SharedString,
-    rush: RushTheme,
-    md_style: TextViewStyle,
-) -> AnyElement {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .items_start()
-        .child(render_assistant_markdown_bubble(
-            element_id,
-            copy_prefix,
-            content,
-            rush,
-            md_style,
-        ))
-        .into_any_element()
 }
 
 pub(crate) fn render_peer_bot_reply(

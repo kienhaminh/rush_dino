@@ -179,7 +179,6 @@ impl FilePage {
                 })
                 .cursor_pointer()
                 .child(section.name.clone())
-                .children(self.mark(place::section(ix), &section.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_line(ix, None, cx)))
         });
         let names = song.tracks.iter().enumerate().map(|(ix, track)| {
@@ -240,7 +239,6 @@ impl FilePage {
                 .border_b_1()
                 .border_color(rush.hair)
                 .when(self.song.track == Some(ix), |d| d.bg(rush.fill))
-                .children(self.mark(place::track(ix), part_label(&track.part)))
                 .children(clips)
         });
         let bars = numbered(total).map(|bar| {
@@ -397,10 +395,6 @@ impl FilePage {
                 .border_color(if selected { color } else { color.opacity(0.0) })
                 .child(paint)
                 .children(chords)
-                .children(self.mark(
-                    place::clip(ix, sx),
-                    format!("{}, {}", part_label(&track.part), section.name),
-                ))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_track(ix, cx);

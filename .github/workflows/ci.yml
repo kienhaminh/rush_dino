@@ -36,13 +36,11 @@ jobs:
       - name: Clippy
         run: ./scripts/clippy.sh --workspace --all-targets --locked
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --lib --tests
       - name: Unused dependencies
         run: cargo machete
       - name: Script tests
-        run: |
-          command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
-          python3 -m unittest discover -s scripts/tests
+        run: python3 -m unittest discover -s scripts/tests
       - name: Shell script syntax
         run: |
           bash -n deploy/railway/entrypoint.sh

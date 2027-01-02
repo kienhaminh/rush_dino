@@ -1,6 +1,6 @@
-//! A page of My Space in WebKit: it runs with the files of the Space and nothing else, says what
-//! fails in it, loads again where the user was when a bot saves it, and shows a bot what it looks
-//! like. What it keeps lands in a file beside it, and the app answers what it asks for.
+//! A page of Space in WebKit: it runs with the files of Space and nothing else, says what
+//! fails in it, loads again where the user was when saved externally, and renders offline previews.
+//! What it keeps lands in a file beside it.
 //!
 //! Run on macOS with `cargo test --features visual-snapshot --test space_page -- --nocapture`.
 //! With `RUSHDINO_PAGE_SHOTS=<folder>` it also leaves there the pictures a bot gets.
@@ -131,42 +131,18 @@ mod native {
         }
     }
 
-    /// A server with one connector tool, which takes its time.
-    fn server() -> String {
-        use axum::{Json, Router, routing::post};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let call = post(async || {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                Json(serde_json::json!({ "result": "[{\"from\":\"Lan\"}]" }))
-            });
-            let app = Router::new().route("/api/pages/call", call);
-            tokio::runtime::Runtime::new().unwrap().block_on(async {
-                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                axum::serve(listener, app).await.unwrap();
-            });
-        });
-        url
-    }
-
     /// It says what it has by failing with it.
     const KEEPS: &str = r#"<!doctype html><meta charset="utf-8">
-<meta name="rushdino" content="mail__list">
 <script>
 const say = (text) => setTimeout(() => { throw new Error(text) });
 say(`kept ${localStorage.name} ${JSON.stringify(localStorage.getItem("tasks"))}`);
 if (!localStorage.seen) localStorage.setItem("seen", JSON.stringify({ at: "Hà Nội" }));
 fetch("../Data/sales.csv").then((file) => file.text()).then((text) => say(`csv ${text}`));
-rush.call("mail__list").then((mail) => say(`mail from ${mail[0].from}`), (e) => say(`no mail: ${e.message}`));
-rush.call("mail__send").catch((e) => say(`refused: ${e.message}`));
-rush.ask("Hi").catch((e) => say(`asked: ${e.message}`));
 </script>
 <iframe srcdoc="<script>webkit.messageHandlers.rush.postMessage('{}').catch((e) => { throw new Error('frame: ' + e.message) })</script>"></iframe>"#;
 
     pub fn run() {
-        let space = MySpace::with_server(&server());
+        let space = MySpace::link();
         let write = |path: &str, text: &str| {
             let file = space.root.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -220,17 +196,10 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         );
         let seen = look(&space, "Tools/keeps.html", (400, 300), 0).unwrap();
         println!("keeps: {:#?}", seen.problems);
-        for said in [
-            "kept Lan \"[1,2]\"",
-            "csv a,1",
-            "mail from Lan",
-            "refused: This page does not say that it uses mail__send",
-            "asked: A page asks nothing while it is only looked at",
-        ] {
+        for said in ["kept Lan \"[1,2]\"", "csv a,1"] {
             let told = seen.problems.iter().any(|problem| problem.contains(said));
             assert!(told, "{said}: {:?}", seen.problems);
         }
-        assert!(!seen.problems.iter().any(|p| p.contains("mail: ")));
         assert!(!space.read("Tools/keeps.data.json").contains("seen"));
 
         // It may load itself again.

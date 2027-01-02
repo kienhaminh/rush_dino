@@ -6,7 +6,8 @@ use super::{
     StatusTool, TaskTool, TeamTool, WebFetchTool, WriteFileTool,
 };
 use crate::{
-    memory::MemoryStore, routine::RoutineStore, session::SessionStore, tool_registry::ToolRegistry,
+    memory::MemoryStore, routine::RoutineStore, sandbox::TurnSandbox, session::SessionStore,
+    tool_registry::ToolRegistry,
 };
 
 /// Configuration for registering the basic built-in toolset.
@@ -16,6 +17,7 @@ pub struct BasicToolsConfig {
     pub bash_timeout: Option<Duration>,
     pub web_fetch_timeout: Option<Duration>,
     pub on_status: Option<StatusCallback>,
+    pub sandbox: Option<TurnSandbox>,
     pub memory: Option<(MemoryStore, String)>,
     pub memory_session: Option<(String, SessionStore)>,
     pub team: Option<TeamTool>,
@@ -32,6 +34,7 @@ impl BasicToolsConfig {
             bash_timeout: None,
             web_fetch_timeout: None,
             on_status: None,
+            sandbox: None,
             memory: None,
             memory_session: None,
             team: None,
@@ -54,6 +57,11 @@ impl BasicToolsConfig {
 
     pub fn with_status_callback(mut self, callback: StatusCallback) -> Self {
         self.on_status = Some(callback);
+        self
+    }
+
+    pub fn with_sandbox(mut self, sandbox: TurnSandbox) -> Self {
+        self.sandbox = Some(sandbox);
         self
     }
 
@@ -100,6 +108,8 @@ impl BasicToolsConfig {
 /// Registers the basic built-in tools (`read_file`, `write_file`, `bash`, `web_fetch`,
 /// `update_status`, and `memory` when configured) into `registry`.
 pub fn register_basic_tools(registry: &mut ToolRegistry, config: BasicToolsConfig) {
+    let mut read_file = ReadFileTool::new(&config.work_dir);
+    let mut write_file = WriteFileTool::new(&config.work_dir);
     let mut bash = BashTool::new(&config.work_dir);
     if let Some(timeout) = config.bash_timeout {
         bash = bash.with_timeout(timeout);
@@ -108,10 +118,16 @@ pub fn register_basic_tools(registry: &mut ToolRegistry, config: BasicToolsConfi
     if let Some(timeout) = config.web_fetch_timeout {
         web_fetch = web_fetch.with_timeout(timeout);
     }
+    if let Some(sandbox) = config.sandbox {
+        read_file = read_file.with_sandbox(sandbox.clone());
+        write_file = write_file.with_sandbox(sandbox.clone());
+        bash = bash.with_sandbox(sandbox.clone());
+        web_fetch = web_fetch.with_sandbox(sandbox);
+    }
 
     registry
-        .register(Arc::new(ReadFileTool::new(&config.work_dir)))
-        .register(Arc::new(WriteFileTool::new(&config.work_dir)))
+        .register(Arc::new(read_file))
+        .register(Arc::new(write_file))
         .register(Arc::new(bash))
         .register(Arc::new(web_fetch))
         .register(Arc::new(StatusTool::new(config.on_status)));

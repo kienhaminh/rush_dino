@@ -1,4 +1,7 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -11,8 +14,9 @@ use crate::{
         BASH_DEFAULT_TIMEOUT_SECS as DEFAULT_TIMEOUT_SECS,
         BASH_MAX_TIMEOUT_SECS as MAX_TIMEOUT_SECS, BASH_MIN_TIMEOUT_SECS as MIN_TIMEOUT_SECS,
     },
-    helpers::path::resolve_existing,
+    helpers::path::{resolve_existing, resolve_machine_path},
     react_loop::ToolOutput,
+    sandbox::{AccessDecision, TurnSandbox},
     tool_registry::{Tool, parse_args},
 };
 
@@ -26,11 +30,13 @@ struct BashArgs {
     timeout_secs: Option<u64>,
 }
 
-/// Executes a shell command via `sh -c` inside the configured workspace directory.
+/// Executes a shell command via `sh -c` inside the configured workspace directory (or under OS
+/// kernel confinement when a `TurnSandbox` is attached).
 pub struct BashTool {
     work_dir: PathBuf,
     default_timeout: Duration,
     max_output_bytes: usize,
+    sandbox: Option<TurnSandbox>,
 }
 
 impl BashTool {
@@ -39,6 +45,7 @@ impl BashTool {
             work_dir: work_dir.into(),
             default_timeout: Duration::from_secs(DEFAULT_TIMEOUT_SECS),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            sandbox: None,
         }
     }
 
@@ -49,6 +56,11 @@ impl BashTool {
 
     pub fn with_max_output_bytes(mut self, max_bytes: usize) -> Self {
         self.max_output_bytes = max_bytes;
+        self
+    }
+
+    pub fn with_sandbox(mut self, sandbox: TurnSandbox) -> Self {
+        self.sandbox = Some(sandbox);
         self
     }
 }
@@ -96,6 +108,124 @@ impl Tool for BashTool {
             return ToolOutput::err("command must not be empty");
         }
 
+        let timeout = match parsed.timeout_secs {
+            Some(secs) => Duration::from_secs(secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS)),
+            None => self.default_timeout,
+        };
+
+        if let Some(sandbox) = &self.sandbox {
+            let cwd = match parsed.cwd.as_deref() {
+                Some(dir) => {
+                    let resolved = match resolve_machine_path(&self.work_dir, dir) {
+                        Ok(p) => p,
+                        Err(msg) => return ToolOutput::err(msg),
+                    };
+                    match sandbox.check_read(&resolved) {
+                        AccessDecision::Allow => {}
+                        AccessDecision::Deny { reason, .. } => {
+                            return ToolOutput::err(format!(
+                                "Zone 0 sandbox denied cwd '{dir}': {reason}. This path is protected and cannot be accessed."
+                            ));
+                        }
+                        AccessDecision::NeedsGrant {
+                            kind,
+                            value,
+                            reason,
+                        } => {
+                            let _ = sandbox.record_pending(kind, &value, &reason).await;
+                            return ToolOutput::err(format!(
+                                "Sandbox requires Operator approval for cwd '{dir}': {reason}. \
+                                 Ask the Operator to approve '{value}' in Settings › Sandbox."
+                            ));
+                        }
+                    }
+                    if !resolved.is_dir() {
+                        return ToolOutput::err(format!("cwd '{dir}' is not a directory"));
+                    }
+                    resolved
+                }
+                None => self.work_dir.clone(),
+            };
+
+            if sandbox.check_write(&cwd).is_allowed() {
+                let _ = sandbox.snapshot_before_write(&cwd).await;
+            }
+
+            let outcome = match sandbox
+                .run_shell(&parsed.command, Some(&cwd), timeout, self.max_output_bytes)
+                .await
+            {
+                Ok(out) => out,
+                Err(e) => return ToolOutput::err(format!("failed to run command: {e}")),
+            };
+            if outcome.timed_out {
+                return ToolOutput::err(format!(
+                    "command timed out after {}s",
+                    timeout.as_secs_f32()
+                ));
+            }
+
+            let mut formatted = format_output(
+                outcome.exit_code,
+                (&outcome.stdout, outcome.stdout_truncated),
+                (&outcome.stderr, outcome.stderr_truncated),
+            );
+            let mut notes = Vec::new();
+            if !outcome.blocked_hosts.is_empty() {
+                let hosts = outcome.blocked_hosts.join(", ");
+                notes.push(format!(
+                    "Sandbox blocked outbound connection to host(s): {hosts}. \
+                     A pending approval request was recorded. Ask the Operator to allow the host \
+                     in Settings › Sandbox or by naming the URL in chat."
+                ));
+            }
+            if let Some(path_hint) = &outcome.blocked_path_hint {
+                let hint_path = Path::new(path_hint);
+                match (
+                    sandbox.check_read(hint_path),
+                    sandbox.check_write(hint_path),
+                ) {
+                    (AccessDecision::Deny { reason, .. }, _)
+                    | (_, AccessDecision::Deny { reason, .. }) => {
+                        notes.push(format!(
+                            "Zone 0 sandbox denied access to '{path_hint}': {reason}. \
+                             This path is protected and cannot be accessed or granted."
+                        ));
+                    }
+                    (
+                        _,
+                        AccessDecision::NeedsGrant {
+                            kind,
+                            value,
+                            reason,
+                        },
+                    ) => {
+                        let _ = sandbox.record_pending(kind, &value, &reason).await;
+                        notes.push(format!(
+                            "Sandbox protected folder denied writing '{path_hint}' ({reason}). \
+                             A pending approval request was recorded for '{value}'. \
+                             Ask the Operator to approve it in Settings › Sandbox or by naming the path in chat."
+                        ));
+                    }
+                    _ => {
+                        notes.push(format!(
+                            "Sandbox denied access to '{path_hint}'. Ask the Operator if access is needed."
+                        ));
+                    }
+                }
+            }
+            if !notes.is_empty() {
+                formatted.push('\n');
+                formatted.push_str(&notes.join("\n"));
+            }
+
+            return if outcome.exit_code == Some(0) && outcome.blocked_hosts.is_empty() {
+                ToolOutput::ok(formatted)
+            } else {
+                ToolOutput::err(formatted)
+            };
+        }
+
         let cwd = match parsed.cwd.as_deref() {
             Some(dir) => match resolve_existing(&self.work_dir, dir) {
                 Ok(path) if path.is_dir() => path,
@@ -103,11 +233,6 @@ impl Tool for BashTool {
                 Err(msg) => return ToolOutput::err(msg),
             },
             None => self.work_dir.clone(),
-        };
-
-        let timeout = match parsed.timeout_secs {
-            Some(secs) => Duration::from_secs(secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS)),
-            None => self.default_timeout,
         };
 
         let mut cmd = Command::new("sh");

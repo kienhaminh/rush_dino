@@ -23,10 +23,6 @@ const LATER: &str = " ACOT ACOTH AGGREGATE ANCHORARRAY ARABIC ARRAYTOTEXT BASE B
      XLOOKUP XMATCH XOR Z.TEST ";
 /// These have a second mark.
 const LATEST: &str = " FILTER SORT ";
-/// Functions that fill as many cells as they find. Only Excel itself can lay those out.
-const FILLING: &str = " BYCOL BYROW CHOOSECOLS CHOOSEROWS DROP EXPAND FILTER GROUPBY HSTACK MAKEARRAY \
-    MAP MUNIT PIVOTBY RANDARRAY SCAN SEQUENCE SORT SORTBY TAKE TEXTSPLIT TOCOL TOROW TRANSPOSE \
-    TRIMRANGE UNIQUE VSTACK WRAPCOLS WRAPROWS ";
 
 const MANY: usize = MOST_ARGUMENTS;
 /// The fewest and the most arguments of each function.
@@ -156,11 +152,6 @@ pub fn mark(name: &str) -> &'static str {
     }
 }
 
-/// Whether the function fills cells beside its own.
-pub(super) fn fills(name: &str) -> bool {
-    is_among(FILLING, name)
-}
-
 /// The fewest and the most arguments a function takes. Excel does not open a file with a formula
 /// that has others. `None` for a function it does not know.
 pub fn arguments_of(name: &str) -> Option<(usize, usize)> {
@@ -182,10 +173,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
-        for name in [LATER, LATEST, FILLING]
-            .into_iter()
-            .flat_map(str::split_whitespace)
-        {
+        for name in [LATER, LATEST].into_iter().flat_map(str::split_whitespace) {
             assert!(names.contains(&name), "{name}");
         }
         assert_eq!(arguments_of("XLOOKUP"), Some((3, 6)));

@@ -1,5 +1,6 @@
 use super::*;
 use crate::project::source_frames;
+
 fn project() -> Project {
     let mut p = Project::new("test");
     p.apply(Edit::Append {
@@ -9,32 +10,9 @@ fn project() -> Project {
     .unwrap();
     p
 }
-#[test]
-fn changing_output_mode_preserves_the_edit_and_round_trips() {
-    let mut p = project();
-    let original = p.clone();
-    assert_eq!(p.aspect, Aspect::Portrait);
-    assert!(!p.fill_frame);
-    p.apply(Edit::SetAspect {
-        aspect: Aspect::Landscape,
-    })
-    .unwrap();
-    p.apply(Edit::SetFillFrame { fill: true }).unwrap();
-    let saved = Project::parse(&serde_json::to_string(&p).unwrap()).unwrap();
-    assert_eq!(saved.aspect, Aspect::Landscape);
-    assert!(saved.fill_frame);
-    assert_eq!(saved.clips, original.clips);
-    assert_eq!(saved.frames(), original.frames());
-}
 
 #[test]
-fn reject_unknown_properties_instead_of_dropping_them_on_save() {
-    let mut json = serde_json::to_value(project()).unwrap();
-    json["clips"][0]["futureEffect"] = true.into();
-    assert!(Project::parse(&json.to_string()).is_err());
-}
-#[test]
-fn trim_at_13x_extends_output_and_source() {
+fn trim_and_speed_preserve_source_span_at_fractional_rates() {
     let mut p = project();
     p.apply(Edit::Speed {
         index: 0,
@@ -61,32 +39,110 @@ fn trim_at_13x_extends_output_and_source() {
             - source_frames(before.frames, before.speed).unwrap(),
         130_000
     );
+
+    let mut roundtrip = project();
+    for _ in 0..5 {
+        roundtrip
+            .apply(Edit::Speed {
+                index: 0,
+                speed: 1.3,
+            })
+            .unwrap();
+        roundtrip
+            .apply(Edit::Speed {
+                index: 0,
+                speed: 1.0,
+            })
+            .unwrap();
+    }
+    assert_eq!(roundtrip.frames(), 300);
 }
+
 #[test]
-fn cross_join_layers_survive_and_shift() {
-    let mut p = project();
-    p.apply(Edit::Split { at: 150 }).unwrap();
-    p.apply(Edit::AddCaption {
+fn layers_shift_across_joins_and_respect_clip_boundaries() {
+    let mut join = project();
+    join.apply(Edit::Split { at: 150 }).unwrap();
+    join.apply(Edit::AddCaption {
         start: 140,
         end: 170,
         text: "Hello".into(),
     })
     .unwrap();
-    p.apply(Edit::AddOverlay {
+    join.apply(Edit::AddOverlay {
         path: "image.png".into(),
         start: 140,
         end: 200,
     })
     .unwrap();
-    p.apply(Edit::Trim {
+    join.apply(Edit::Trim {
         index: 0,
         edge: Edge::End,
         frames: -3,
     })
     .unwrap();
-    assert_eq!((p.captions[0].start, p.captions[0].end), (140, 167));
-    assert_eq!((p.overlays[0].start, p.overlays[0].end), (140, 197));
+    assert_eq!((join.captions[0].start, join.captions[0].end), (140, 167));
+    assert_eq!((join.overlays[0].start, join.overlays[0].end), (140, 197));
+
+    let mut boundary = project();
+    boundary
+        .apply(Edit::Trim {
+            index: 0,
+            edge: Edge::End,
+            frames: -30,
+        })
+        .unwrap();
+    boundary.apply(Edit::Split { at: 120 }).unwrap();
+    boundary
+        .apply(Edit::AddCaption {
+            start: 100,
+            end: 120,
+            text: "before".into(),
+        })
+        .unwrap();
+    boundary
+        .apply(Edit::AddCaption {
+            start: 120,
+            end: 130,
+            text: "after".into(),
+        })
+        .unwrap();
+    boundary
+        .apply(Edit::Trim {
+            index: 0,
+            edge: Edge::End,
+            frames: 3,
+        })
+        .unwrap();
+    assert_eq!(
+        (boundary.captions[0].start, boundary.captions[0].end),
+        (100, 120)
+    );
+    assert_eq!(
+        (boundary.captions[1].start, boundary.captions[1].end),
+        (123, 133)
+    );
+
+    let mut moved = project();
+    moved.apply(Edit::Split { at: 120 }).unwrap();
+    moved
+        .apply(Edit::AddCaption {
+            start: 30,
+            end: 60,
+            text: "a".into(),
+        })
+        .unwrap();
+    moved
+        .apply(Edit::AddCaption {
+            start: 130,
+            end: 150,
+            text: "b".into(),
+        })
+        .unwrap();
+    moved.apply(Edit::Move { from: 0, to: 1 }).unwrap();
+    assert_eq!((moved.captions[0].start, moved.captions[0].end), (210, 240));
+    assert_eq!((moved.captions[1].start, moved.captions[1].end), (10, 30));
 }
+
 #[test]
 fn locked_and_disappearing_layers_reject_atomically() {
     let mut p = project();
@@ -106,37 +162,7 @@ fn locked_and_disappearing_layers_reject_atomically() {
     assert!(p.apply(Edit::Remove { index: 1 }).is_err());
     assert_eq!(p, before);
 }
-#[test]
-fn insertion_boundary_moves_later_layer_not_prior_layer() {
-    let mut p = project();
-    p.apply(Edit::Trim {
-        index: 0,
-        edge: Edge::End,
-        frames: -30,
-    })
-    .unwrap();
-    p.apply(Edit::Split { at: 120 }).unwrap();
-    p.apply(Edit::AddCaption {
-        start: 100,
-        end: 120,
-        text: "before".into(),
-    })
-    .unwrap();
-    p.apply(Edit::AddCaption {
-        start: 120,
-        end: 130,
-        text: "after".into(),
-    })
-    .unwrap();
-    p.apply(Edit::Trim {
-        index: 0,
-        edge: Edge::End,
-        frames: 3,
-    })
-    .unwrap();
-    assert_eq!((p.captions[0].start, p.captions[0].end), (100, 120));
-    assert_eq!((p.captions[1].start, p.captions[1].end), (123, 133));
-}
+
 #[test]
 fn caption_import_roundtrip_and_unchanged_tracks() {
     let mut p = project();
@@ -155,6 +181,7 @@ fn caption_import_roundtrip_and_unchanged_tracks() {
         p
     );
 }
+
 #[test]
 fn bad_paths_and_out_of_bounds_edits_leave_project_intact() {
     let mut p = project();
@@ -182,43 +209,6 @@ fn bad_paths_and_out_of_bounds_edits_leave_project_intact() {
         .is_err()
     );
     assert_eq!(p, before);
-}
-#[test]
-fn speed_round_trip_retains_source_span() {
-    let mut p = project();
-    for _ in 0..5 {
-        p.apply(Edit::Speed {
-            index: 0,
-            speed: 1.3,
-        })
-        .unwrap();
-        p.apply(Edit::Speed {
-            index: 0,
-            speed: 1.0,
-        })
-        .unwrap();
-    }
-    assert_eq!(p.frames(), 300);
-}
-#[test]
-fn moving_clip_moves_only_owned_captions() {
-    let mut p = project();
-    p.apply(Edit::Split { at: 120 }).unwrap();
-    p.apply(Edit::AddCaption {
-        start: 30,
-        end: 60,
-        text: "a".into(),
-    })
-    .unwrap();
-    p.apply(Edit::AddCaption {
-        start: 130,
-        end: 150,
-        text: "b".into(),
-    })
-    .unwrap();
-    p.apply(Edit::Move { from: 0, to: 1 }).unwrap();
-    assert_eq!((p.captions[0].start, p.captions[0].end), (210, 240));
-    assert_eq!((p.captions[1].start, p.captions[1].end), (10, 30));
 }
 
 #[test]
@@ -255,11 +245,4 @@ fn stills_show_what_the_timeline_shows_at_each_frame() {
     let captions: Vec<_> = stills.captions.iter().map(|c| (c.start, c.end)).collect();
     assert_eq!(captions, [(0, 1), (2, 3)]);
     assert!(p.stills(&[p.frames()]).is_err());
-}
-
-#[test]
-fn sound_path_replaces_filename_extension_ignoring_directory_dots() {
-    assert_eq!(sound_path("Clips/v1.2/talk.mp4"), "Clips/v1.2/talk.m4a");
-    assert_eq!(sound_path("v1.2/talk"), "v1.2/talk.m4a");
-    assert_eq!(sound_path("Xin chào.MOV"), "Xin chào.m4a");
 }

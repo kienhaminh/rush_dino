@@ -77,35 +77,3 @@ pub fn search_field(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .bg(rush.tonal)
         .border_0()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{AbsoluteLength, DefiniteLength, Length, div};
-
-    fn height_of(mut control: impl Styled) -> Option<Pixels> {
-        match control.style().size.height {
-            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(height)))) => {
-                Some(height)
-            }
-            _ => None,
-        }
-    }
-
-    // Failure cases: two heights in one header row, or a frame around what stands in it.
-    #[test]
-    fn toolbar_controls_share_control_height_and_bare_group_style() {
-        for height in [
-            height_of(toolbar_face(div())),
-            height_of(toolbar_group([div()])),
-            height_of(toolbar_button("labelled")),
-            height_of(toolbar_primary("primary")),
-        ] {
-            assert_eq!(height, Some(CONTROL_HEIGHT));
-        }
-        let mut group = toolbar_group([div()]);
-        let style = group.style();
-        assert!(style.background.is_none() && style.box_shadow.is_none());
-        assert!(style.border_color.is_none());
-    }
-}

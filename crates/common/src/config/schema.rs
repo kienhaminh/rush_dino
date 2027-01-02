@@ -5,6 +5,51 @@ use serde::{Deserialize, Serialize};
 use super::ProviderProfile;
 use crate::init;
 
+/// Default Layer 2 secret-protection presets enabled in `[sandbox]`.
+pub const DEFAULT_SANDBOX_PRESETS: &[&str] =
+    &["ssh", "cloud", "package_tokens", "browsers", "dotenv"];
+
+fn default_sandbox_presets() -> Vec<String> {
+    DEFAULT_SANDBOX_PRESETS
+        .iter()
+        .map(|preset| (*preset).to_owned())
+        .collect()
+}
+
+/// Configurable 3-layer machine-wide sandbox settings in `config.toml` under `[sandbox]`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SandboxSection {
+    #[serde(default = "default_sandbox_presets")]
+    pub presets: Vec<String>,
+    #[serde(default)]
+    pub deny_read: Vec<String>,
+    #[serde(default)]
+    pub deny_write: Vec<String>,
+    #[serde(default)]
+    pub allow_read: Vec<String>,
+    #[serde(default)]
+    pub allow_hosts: Vec<String>,
+}
+
+impl Default for SandboxSection {
+    fn default() -> Self {
+        Self {
+            presets: default_sandbox_presets(),
+            deny_read: Vec::new(),
+            deny_write: Vec::new(),
+            allow_read: Vec::new(),
+            allow_hosts: Vec::new(),
+        }
+    }
+}
+
+impl SandboxSection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Agent runtime settings. Retired keys in older configs are ignored on load and omitted on save.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
@@ -94,6 +139,9 @@ pub struct AppConfig {
     /// External MCP servers connected via HTTP/SSE.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    /// 3-zone machine-wide sandbox configuration.
+    #[serde(default, skip_serializing_if = "SandboxSection::is_default")]
+    pub sandbox: SandboxSection,
 }
 
 impl Default for AppConfig {
@@ -109,6 +157,7 @@ impl Default for AppConfig {
             data_dir: home,
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
+            sandbox: SandboxSection::default(),
         }
     }
 }

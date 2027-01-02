@@ -16,6 +16,7 @@ use crate::{
     },
     helpers::html::strip_html,
     react_loop::ToolOutput,
+    sandbox::{AccessDecision, TurnSandbox},
     tool_registry::{Tool, parse_args},
 };
 
@@ -34,6 +35,7 @@ pub struct WebFetchTool {
     allowed_hosts: Vec<String>,
     default_max_chars: usize,
     max_response_bytes: usize,
+    sandbox: Option<TurnSandbox>,
 }
 
 impl Default for WebFetchTool {
@@ -49,6 +51,7 @@ impl WebFetchTool {
             allowed_hosts: Vec::new(),
             default_max_chars: DEFAULT_MAX_CHARS,
             max_response_bytes: MAX_RESPONSE_BYTES,
+            sandbox: None,
         }
     }
 
@@ -62,6 +65,11 @@ impl WebFetchTool {
         self
     }
 
+    pub fn with_sandbox(mut self, sandbox: TurnSandbox) -> Self {
+        self.sandbox = Some(sandbox);
+        self
+    }
+
     async fn fetch_following_redirects(
         &self,
         initial_url: &str,
@@ -70,6 +78,33 @@ impl WebFetchTool {
         let mut hops = 0usize;
 
         loop {
+            if let Some(sandbox) = &self.sandbox
+                && let Ok(parsed_url) = reqwest::Url::parse(&current)
+                && matches!(parsed_url.scheme(), "http" | "https")
+                && let Some(host) = parsed_url.host_str()
+            {
+                match sandbox.check_host(host) {
+                    AccessDecision::Allow => {}
+                    AccessDecision::Deny { reason, .. } => {
+                        return Err(format!(
+                            "URL rejected (Net Zone 0 SSRF/sandbox deny): {reason}"
+                        ));
+                    }
+                    AccessDecision::NeedsGrant {
+                        kind,
+                        value,
+                        reason,
+                    } => {
+                        let _ = sandbox.record_pending(kind, &value, &reason).await;
+                        return Err(format!(
+                            "Sandbox blocked outbound request to '{value}': {reason}. \
+                             A pending approval request was recorded. Ask the Operator to allow \
+                             '{value}' in Settings › Sandbox or by naming the URL in chat."
+                        ));
+                    }
+                }
+            }
+
             let (url, addrs) = validate_and_resolve_url_async(&current, &self.allowed_hosts)
                 .await
                 .map_err(|e| format!("URL rejected: {e}"))?;

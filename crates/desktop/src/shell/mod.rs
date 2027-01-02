@@ -1,6 +1,5 @@
 pub mod app_sidebar;
 pub mod notch;
-pub mod quota;
 pub mod root;
 pub mod sidebar_state;
 pub mod status;
@@ -404,11 +403,10 @@ mod tests {
         ScreenPoint { x, y }
     }
 
-    // Failure cases: the window jumps on the press, lags or drifts from the pointer while
-    // dragging, moves without a press, keeps moving after the button rose or was released,
-    // drags on a double click instead of zooming, or drags when a control took the press.
+    // Failure cases: window jumps/drifts while dragging, moves without a press or after release,
+    // drags on double-click or taken control press, or two stacked drag areas handle one press.
     #[test]
-    fn a_header_press_then_moves_carry_the_window_with_the_pointer() {
+    fn window_drag_handles_pointer_tracking_zoom_and_single_owner_presses() {
         let mut drag = WindowDrag::default();
         let origin = at(300.0, 200.0);
         assert_eq!(
@@ -423,7 +421,6 @@ mod tests {
         );
         drag.release();
         assert_eq!(drag.moved(true, at(0.0, 0.0)), None, "released");
-
         assert_eq!(drag.moved(true, at(1.0, 1.0)), None, "no press, no drag");
 
         drag.press(1, false, at(0.0, 0.0), origin);
@@ -438,102 +435,15 @@ mod tests {
             drag.press(2, false, at(0.0, 0.0), origin),
             WindowDragAction::Zoom
         );
-        drag.release();
-        assert_eq!(drag.moved(true, at(5.0, 5.0)), None);
-
-        assert_eq!(
-            drag.press(1, true, at(0.0, 0.0), origin),
-            WindowDragAction::None
-        );
-        drag.release();
-        assert_eq!(
-            drag.moved(true, at(5.0, 5.0)),
-            None,
-            "a control took the press"
-        );
-    }
-
-    // Failure case: the traffic lights fall off the page header rows' centre line.
-    #[test]
-    fn the_traffic_lights_sit_inside_the_window_header_row() {
-        let light = px(14.0);
-        assert!(TRAFFIC_LIGHTS_ORIGIN.y + light <= WINDOW_HEADER_HEIGHT);
-        assert_eq!(
-            TRAFFIC_LIGHTS_ORIGIN.y * 2.0 + light,
-            WINDOW_HEADER_HEIGHT,
-            "centred in the row"
-        );
-    }
-
-    // Failure cases: a long name in the header row runs under the details button; the row keeps
-    // that room while the panel holds the button; the button leaves the row's centre line.
-    #[test]
-    fn a_header_row_makes_room_for_the_details_button_as_the_panel_leaves() {
-        let toggle = HEADER_EDGE_INSET + crate::theme::TOOLBAR_HEIGHT;
-        assert!(row_end(px(16.0), 0.0) >= toggle + px(8.0));
-        assert_eq!(row_end(px(16.0), 1.0), px(16.0), "the panel holds it");
-        assert!(row_end(px(16.0), 0.5) < row_end(px(16.0), 0.0));
-        assert_eq!(
-            HEADER_EDGE_INSET * 2.0 + crate::theme::TOOLBAR_HEIGHT,
-            WINDOW_HEADER_HEIGHT,
-            "centred in the row"
-        );
-    }
-
-    // Failure cases: content at the window edge starts under the lights; content that
-    // already clears them gets pushed further; full screen (no lights) keeps an inset.
-    #[test]
-    fn top_left_content_is_inset_just_enough_to_clear_the_traffic_lights() {
-        assert!(TRAFFIC_LIGHTS_CLEARANCE >= TRAFFIC_LIGHTS_REACH + px(8.0));
-        assert_eq!(lights_inset(px(0.0), false), px(92.0), "window edge");
-        assert_eq!(lights_inset(px(300.0), false), px(0.0), "already clear");
-        assert_eq!(lights_inset(px(0.0), true), px(0.0), "full screen");
-    }
-
-    // Failure cases: a row at the window edge keeps its own smaller padding under the lights;
-    // a centred column that already clears them gets pushed; full screen keeps an inset.
-    #[test]
-    fn a_rows_left_padding_grows_only_as_far_as_the_lights_need() {
-        let edge = px(0.0);
-        assert_eq!(
-            lights_padding(px(12.0), edge, false),
-            px(92.0),
-            "sidebar row"
-        );
-        assert_eq!(
-            lights_padding(px(120.0), edge, false),
-            px(120.0),
-            "already padded past them"
-        );
-        assert_eq!(
-            lights_padding(px(12.0), edge, true),
-            px(12.0),
-            "full screen"
-        );
-        // A 960px column centred in a 1240px window starts at 164.
-        assert_eq!(
-            lights_padding(px(32.0), px(164.0), false),
-            px(32.0),
-            "stays put"
-        );
-    }
-
-    // Failure cases: two drag areas under one press both act on it, so a double click
-    // zooms twice and cancels out; the press after a release is ignored.
-    #[test]
-    fn one_press_is_handled_by_one_drag_area() {
-        let mut drag = WindowDrag::default();
-        let origin = at(300.0, 200.0);
-        assert_eq!(
-            drag.press(2, false, at(0.0, 0.0), origin),
-            WindowDragAction::Zoom
-        );
         assert_eq!(
             drag.press(2, false, at(0.0, 0.0), origin),
             WindowDragAction::None,
             "the strip under the header leaves it"
         );
         drag.release();
+        assert_eq!(drag.moved(true, at(5.0, 5.0)), None);
+
+        // Single owner across stacked drag areas while held.
         drag.press(1, false, at(0.0, 0.0), origin);
         drag.press(1, false, at(0.0, 0.0), origin);
         assert_eq!(
@@ -542,12 +452,61 @@ mod tests {
             "still grabbed"
         );
         drag.release();
-        drag.press(1, true, at(0.0, 0.0), origin);
+
+        // A control taking the press suppresses drag, and a move with button up clears the press.
+        assert_eq!(
+            drag.press(1, true, at(0.0, 0.0), origin),
+            WindowDragAction::None
+        );
+        assert_eq!(
+            drag.moved(true, at(5.0, 5.0)),
+            None,
+            "a control took the press"
+        );
         drag.moved(false, at(0.0, 0.0));
         assert_eq!(
             drag.press(2, false, at(0.0, 0.0), origin),
             WindowDragAction::Zoom,
             "a move with the button up ends the press"
         );
+    }
+
+    // Failure cases: traffic lights or details toggle leave the header centre line, content runs
+    // under the lights or toggle, or fullscreen/already-clear rows keep unnecessary inset.
+    #[test]
+    fn header_insets_and_padding_clear_traffic_lights_and_details_toggle() {
+        let light = px(14.0);
+        assert!(TRAFFIC_LIGHTS_ORIGIN.y + light <= WINDOW_HEADER_HEIGHT);
+        assert_eq!(
+            TRAFFIC_LIGHTS_ORIGIN.y * 2.0 + light,
+            WINDOW_HEADER_HEIGHT,
+            "traffic lights centred in the row"
+        );
+
+        let toggle = HEADER_EDGE_INSET + crate::theme::TOOLBAR_HEIGHT;
+        assert!(row_end(px(16.0), 0.0) >= toggle + px(8.0));
+        assert_eq!(row_end(px(16.0), 1.0), px(16.0), "the panel holds it");
+        assert!(row_end(px(16.0), 0.5) < row_end(px(16.0), 0.0));
+        assert_eq!(
+            HEADER_EDGE_INSET * 2.0 + crate::theme::TOOLBAR_HEIGHT,
+            WINDOW_HEADER_HEIGHT,
+            "details toggle centred in the row"
+        );
+
+        assert!(TRAFFIC_LIGHTS_CLEARANCE >= TRAFFIC_LIGHTS_REACH + px(8.0));
+        for (left, fullscreen, expected) in
+            [(0.0, false, 92.0), (300.0, false, 0.0), (0.0, true, 0.0)]
+        {
+            assert_eq!(lights_inset(px(left), fullscreen), px(expected));
+        }
+
+        for (pad, left, fullscreen, expected) in [
+            (12.0, 0.0, false, 92.0),
+            (120.0, 0.0, false, 120.0),
+            (12.0, 0.0, true, 12.0),
+            (32.0, 164.0, false, 32.0),
+        ] {
+            assert_eq!(lights_padding(px(pad), px(left), fullscreen), px(expected));
+        }
     }
 }

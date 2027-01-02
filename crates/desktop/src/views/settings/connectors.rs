@@ -842,19 +842,6 @@ impl SettingsView {
         );
     }
 
-    /// Signs the server's machine in to GitHub, for connectors that use its GitHub account.
-    pub(super) fn sign_in_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = cx.weak_entity();
-        crate::views::github_sign_in::open(
-            self.app_state.clone(),
-            move |cx| {
-                let _ = settings.update(cx, |view, cx| view.refresh_connectors(cx));
-            },
-            window,
-            cx,
-        );
-    }
-
     pub(super) fn save_client_and_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.connectors.client_form.as_ref() else {
             return;
@@ -1234,16 +1221,6 @@ fn connector_row(
                 cx.notify();
             }))
             .into_any_element(),
-        );
-    } else if connector.github_account
-        && matches!(connector.state, ConnectorState::SignInRequired(_))
-    {
-        actions.push(
-            secondary_button(("connector-sign-in", idx))
-                .label("Sign In")
-                .disabled(state.busy)
-                .on_click(cx.listener(|this, _, window, cx| this.sign_in_github(window, cx)))
-                .into_any_element(),
         );
     } else if connector.oauth && !connector.signed_in {
         let target = connector.name.clone();

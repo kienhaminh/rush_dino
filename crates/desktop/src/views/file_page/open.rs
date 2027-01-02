@@ -39,8 +39,7 @@ impl AppState {
                 self.reveal_file(space_id, path, cx);
             } else {
                 self.last_error = Some(
-                    "This file has no active viewer. Enable its editor or My Space in Plugins."
-                        .into(),
+                    "This file has no active viewer. Enable its editor or Space in Plugins.".into(),
                 );
                 cx.notify();
             }

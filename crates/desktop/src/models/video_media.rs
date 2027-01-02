@@ -1,9 +1,7 @@
 //! FFmpeg-backed composition shared by video previews and exports.
 //!
 //! Source paths are staged by the caller. No project text is passed to a shell.
-pub(crate) mod excerpt;
 mod priority;
-pub(crate) mod review;
 pub mod strip;
 mod window;
 
@@ -381,10 +379,6 @@ enum Target<'a> {
         window: Option<window::Playback<'a>>,
     },
     PreviewFrame(&'a PreviewProbe),
-    Sheet {
-        width: u32,
-        height: u32,
-    },
 }
 
 struct Composition {
@@ -638,14 +632,6 @@ fn compose_with_pressure(
         ));
         current = "subtitled".to_string();
     }
-    // Composite the sheet at export resolution, including text and retouch. Only
-    // the finished pictures may be resized to fit the model's image budget.
-    if let Target::Sheet { width, height } = target {
-        graph.push(format!(
-            "[{current}]format=yuv420p,scale={width}:{height},setsar=1[sheet]"
-        ));
-        current = "sheet".into();
-    }
     let script = work.join("filter.txt");
     fs::write(&script, graph.join(";\n"))
         .map_err(|e| format!("Could not write render plan: {e}"))?;
@@ -749,9 +735,6 @@ fn compose_with_pressure(
     }
     let pixels = match target {
         Target::PreviewFrame(_) => read_pixels(&rendered, width * height * 4)?,
-        Target::Sheet { width, height } => {
-            read_pixels(&rendered, width * height * 3 * count as u32)?
-        }
         Target::Movie { output, .. } => {
             if window.is_some() {
                 window::verify_progress(&work, project.frames())?;
@@ -866,9 +849,11 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "testsrc2=s=160x90:r=30:d=2",
+                    "testsrc2=s=64x36:r=30:d=2",
                     "-c:v",
                     "libx264",
+                    "-preset",
+                    "ultrafast",
                     "-pix_fmt",
                     "yuv420p"
                 ])
@@ -885,13 +870,15 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "testsrc2=s=160x90:r=30:d=2",
+                    "testsrc2=s=64x36:r=30:d=2",
                     "-f",
                     "lavfi",
                     "-i",
                     "sine=frequency=440:sample_rate=48000:duration=2",
                     "-c:v",
                     "libx264",
+                    "-preset",
+                    "ultrafast",
                     "-pix_fmt",
                     "yuv420p",
                     "-c:a",

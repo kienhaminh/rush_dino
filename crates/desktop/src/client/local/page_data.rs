@@ -1,8 +1,7 @@
-//! What a page of My Space keeps: its `localStorage`, in a JSON file beside it (`plan.html` keeps
-//! `plan.data.json`) that people and bots can read and change. The page sees text; a value that
+//! What a page of Space keeps: its `localStorage`, in a JSON file beside it (`plan.html` keeps
+//! `plan.data.json`) that people can read and change. The page sees text; a value that
 //! is JSON itself is written as JSON.
 use super::disk;
-use crate::client::ApiClient;
 use crate::models::spaces::is_page;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -67,13 +66,7 @@ pub(in crate::client) fn read(root: &Path, page: &str, for_bot: bool) -> Result<
 
 /// Puts `changes` into the data file, whatever else it holds by now. A page that is gone keeps
 /// nothing any more.
-pub(in crate::client) fn write(
-    api: &ApiClient,
-    space: &str,
-    root: &Path,
-    page: &str,
-    changes: &Changes,
-) -> Result<(), String> {
+pub(in crate::client) fn write(root: &Path, page: &str, changes: &Changes) -> Result<(), String> {
     disk::inspect(root, page)?;
     let path = data_file(page);
     let before = match disk::read(root, &path) {
@@ -101,9 +94,7 @@ pub(in crate::client) fn write(
         .unwrap_or_else(|| value.to_string());
     match before {
         Some(file) if file.content.as_deref() == Some(&text) => Ok(()),
-        Some(file) => api
-            .save_with_aliases(space, root, &path, &text, file.modified_at.as_deref())
-            .map(|_| ()),
+        Some(file) => disk::write(root, &path, &text, file.modified_at.as_deref()).map(|_| ()),
         None if value.as_object().is_some_and(Map::is_empty) => Ok(()),
         None => disk::create_bytes(root, &path, &text).map(|_| ()),
     }

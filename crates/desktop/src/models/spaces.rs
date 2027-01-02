@@ -1,6 +1,5 @@
-//! Folder Spaces (`/api/spaces/*`): a Space is a real folder on disk holding files of many
-//! kinds. Its screen lists the folder tree and who is present;
-//! each file opens as a page with a team chat.
+//! Local Space (`~/.rushdino/space`): a single local folder holding files of many kinds,
+//! each opening directly in its local editor or viewer.
 
 use rushdino_documents::DocumentKind;
 use serde::{Deserialize, Serialize};
@@ -10,16 +9,10 @@ const SPACE_LINK_PREFIX: &str = "rushdino://space/";
 
 /// Encode a file path as one URL segment, including any directory separators.
 pub fn space_file_link(space_id: &str, path: &str) -> String {
-    let encoded: String = path
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("{SPACE_LINK_PREFIX}{space_id}/{encoded}")
+    format!(
+        "{SPACE_LINK_PREFIX}{space_id}/{}",
+        super::format::path_segment(path)
+    )
 }
 
 /// A path relative to the Space folder that stays inside it.
@@ -33,7 +26,7 @@ pub fn space_relative_path(path: &str) -> bool {
             .all(|step| !step.is_empty() && step != "." && step != "..")
 }
 
-/// My Space uses a stable ID. Only the desktop knows its absolute path.
+/// Space uses a stable ID. Only the desktop knows its absolute path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSpace {
@@ -42,15 +35,13 @@ pub struct FolderSpace {
     /// The folder's absolute path.
     pub path: String,
     #[serde(default)]
-    pub managed: bool,
-    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
 }
 
 impl FolderSpace {
-    /// Reserved by PUT /api/spaces/personal. Display names are mutable and need not be unique.
+    /// Stable local Space identifier.
     pub const PERSONAL_ID: &'static str = "00000000-0000-4000-8000-000000000001";
 
     pub fn is_personal(&self) -> bool {
@@ -286,37 +277,6 @@ impl FileFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingCheck {
-    #[serde(default)]
-    pub kind: String,
-    pub id: String,
-    pub path: String,
-    pub device: String,
-    pub running: bool,
-}
-impl PendingCheck {
-    pub fn label(&self) -> String {
-        if self.running {
-            format!(
-                "{} {}",
-                match self.kind.as_str() {
-                    "read" => "Reading",
-                    "frames" => "Looking at",
-                    "sound" => "Listening to",
-                    "extract" => "Taking the sound out of",
-                    "render" => "Rendering",
-                    "create" => "Creating",
-                    _ => "Checking",
-                },
-                file_name(&self.path)
-            )
-        } else {
-            format!("Waiting for {} ({})", self.device, file_name(&self.path))
-        }
-    }
-}
-
 /// The folder that is one canvas or one deck of slides, by its name.
 fn is_board_name(name: &str) -> bool {
     name.rsplit_once('.')
@@ -338,20 +298,10 @@ pub fn board_root(path: &str) -> Option<&str> {
     None
 }
 
-/// One path in a Space's tree. A `*.canvas` or `*.slides` folder is one entry of that kind.
+/// One path in Space's tree. A `*.canvas` or `*.slides` folder is one entry of that kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
-    #[serde(default)]
-    pub pending_check: Option<PendingCheck>,
-    #[serde(default)]
-    pub device_name: Option<String>,
-    #[serde(default)]
-    pub needs_relink: bool,
-    #[serde(skip)]
-    pub local_available: bool,
-    #[serde(skip)]
-    pub local_owner: bool,
     /// Relative to the Space folder, `/`-separated.
     pub path: String,
     pub kind: FileKind,
@@ -362,9 +312,6 @@ pub struct TreeEntry {
     /// Entries directly inside a folder.
     #[serde(default)]
     pub child_count: Option<u64>,
-    /// Who changed it last: a bot's name or "You".
-    #[serde(default)]
-    pub last_editor: Option<String>,
 }
 
 impl TreeEntry {
@@ -392,59 +339,6 @@ pub struct SpaceTree {
     pub truncated: bool,
 }
 
-/// A bot working in the Space now: in a chat, or in one of its files.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpacePresence {
-    pub bot_id: String,
-    /// The server sends `null` for a bot without a display name.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub bot_name: String,
-    /// The file it works in; `None` when it works from a chat.
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub conversation_id: Option<String>,
-    #[serde(default)]
-    pub conversation_title: Option<String>,
-    #[serde(default)]
-    pub run_id: Option<String>,
-    #[serde(default)]
-    pub state: String,
-}
-
-/// A file opened on its own page: where its attachments are kept and the group its team works
-/// in, which a file pinned to an old server folder does not have.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpaceFile {
-    pub id: String,
-    pub space_id: String,
-    pub path: String,
-    pub kind: FileKind,
-    pub conversation_id: String,
-    #[serde(default)]
-    pub group_id: Option<String>,
-}
-
-/// A field the server may send as `null`, read as its default.
-fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-/// `files/open` and `files/detail`: the file and the check it waits for.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileDetail {
-    #[serde(default)]
-    pub pending_check: Option<PendingCheck>,
-    pub file: SpaceFile,
-}
-
 /// One file's text, or that it is binary or cut short.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -469,16 +363,6 @@ pub struct FileContent {
     #[serde(default)]
     pub kind: FileKind,
     pub file: FileBody,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileMessageRequest {
-    pub path: String,
-    pub message: String,
-    /// The message of the file's chat it answers.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<String>,
 }
 
 /// Who a page's version came from.
@@ -748,62 +632,9 @@ pub fn entry_detail(entry: &TreeEntry) -> String {
     }
 }
 
-pub fn human_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b < KB {
-        format!("{bytes} B")
-    } else if b < KB * KB {
-        format!("{:.0} KB", b / KB)
-    } else if b < KB * KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
-    } else {
-        format!("{:.1} GB", b / (KB * KB * KB))
-    }
-}
-
-/// "5m", "1h", "yesterday", "3d": how long ago an RFC 3339 time was.
-pub fn ago(rfc3339: &str, now: chrono::DateTime<chrono::Utc>) -> String {
-    let Ok(at) = chrono::DateTime::parse_from_rfc3339(rfc3339) else {
-        return String::new();
-    };
-    let secs = (now - at.with_timezone(&chrono::Utc)).num_seconds().max(0);
-    match secs {
-        0..60 => "now".to_owned(),
-        60..3_600 => format!("{}m", secs / 60),
-        3_600..86_400 => format!("{}h", secs / 3_600),
-        86_400..172_800 => "yesterday".to_owned(),
-        _ => format!("{}d", secs / 86_400),
-    }
-}
-
-/// What a bot in the Space is doing, as the "Who is here" line says it.
-pub fn presence_line(p: &SpacePresence) -> String {
-    match (&p.path, &p.conversation_title) {
-        (Some(path), _) => format!("in {}", file_name(path)),
-        (None, Some(title)) if !title.is_empty() => format!("in chat “{title}”"),
-        _ => "in a chat".to_owned(),
-    }
-}
-
-/// One read a page makes, with its answer or its error.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum Load<T, E = String> {
-    #[default]
-    Idle,
-    Loading,
-    Ready(T),
-    Failed(E),
-}
-
-impl<T, E> Load<T, E> {
-    pub fn ready(&self) -> Option<&T> {
-        match self {
-            Self::Ready(value) => Some(value),
-            _ => None,
-        }
-    }
-}
+pub(crate) use super::format::percent_decode;
+pub use super::format::{ago, human_size};
+pub use super::load::Load;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeError {
@@ -811,45 +642,26 @@ pub enum TreeError {
     Other(String),
 }
 
-/// Sync health of a desktop-owned local Space against the active server.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SyncStatus {
-    #[default]
-    Idle,
-    Syncing,
-    Synced,
-    NeedsRelink {
-        reason: String,
-    },
-    Error {
-        message: String,
-    },
-}
-
-/// What the Spaces section holds while the app runs: the Spaces, the open one, and each read
-/// Space's tree and presence.
+/// What the Space section holds while the app runs: the local Space and its folder tree.
 #[derive(Debug, Clone, Default)]
 pub struct SpacesData {
     pub list: Vec<FolderSpace>,
-    /// The list has been read once, so an empty list means none were added.
+    /// The local Space has been initialized once.
     pub loaded: bool,
     pub list_error: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
-    pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
-    /// Background sync health for the active local Space.
-    pub sync_status: SyncStatus,
 }
 
-/// Search results borrow the registered Spaces and their cached tree entries.
+/// Search results borrow the Space and its cached tree entries.
 #[derive(Debug, Default)]
 pub struct SpaceSearchResults<'a> {
     pub spaces: Vec<&'a FolderSpace>,
     pub files: Vec<(&'a FolderSpace, &'a TreeEntry)>,
     /// Number of matching files before the display limit.
     pub file_count: usize,
-    /// Some registered content may not have been searched.
+    /// Some content may not have been searched.
     pub partial: bool,
 }
 
@@ -870,7 +682,7 @@ impl SpacesData {
         let mut matches = Vec::new();
         for space in &self.list {
             let name = space.name.to_lowercase();
-            let root = if space.is_personal() || space.managed {
+            let root = if space.is_personal() {
                 String::new()
             } else {
                 space.path.to_lowercase()
@@ -893,10 +705,10 @@ impl SpacesData {
                 let relative = entry.path.as_str();
                 full_path.truncate(root_len);
                 full_path.push_str(&relative.to_lowercase());
-                let editor = entry.last_editor.as_deref().unwrap_or("").to_lowercase();
-                if !terms.iter().all(|term| {
-                    full_path.contains(term) || name.contains(term) || editor.contains(term)
-                }) {
+                if !terms
+                    .iter()
+                    .all(|term| full_path.contains(term) || name.contains(term))
+                {
                     continue;
                 }
                 let path = &full_path[root_len..];
@@ -1125,13 +937,13 @@ pub fn is_safe_openable_local_file(path: &std::path::Path) -> bool {
     )
 }
 
-/// Maps My Space aliases (`personal`, `my-space`, `my_space`, `default`) to
+/// Maps Space aliases (`personal`, `space`, `my-space`, `my_space`, `default`) to
 /// `FolderSpace::PERSONAL_ID`; returns all other Space IDs unchanged.
 pub fn canonical_space_id(space_id: &str) -> &str {
     if space_id == FolderSpace::PERSONAL_ID
         || matches!(
             space_id.to_ascii_lowercase().as_str(),
-            "personal" | "my-space" | "my_space" | "default"
+            "personal" | "space" | "my-space" | "my_space" | "default"
         )
     {
         FolderSpace::PERSONAL_ID
@@ -1173,24 +985,6 @@ pub fn tags_as_text(content: &str) -> std::borrow::Cow<'_, str> {
     }
     out.push_str(rest);
     std::borrow::Cow::Owned(out)
-}
-
-/// Decodes `%XX` escapes; `None` when one is malformed or the result is not UTF-8.
-pub(crate) fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]

@@ -2,8 +2,9 @@ pub mod agents;
 pub mod brain;
 pub mod canvas;
 pub mod chat;
-pub mod cursors;
 pub mod export;
+pub mod format;
+pub mod load;
 pub mod markdown;
 pub mod media;
 pub mod plugins;
@@ -16,19 +17,7 @@ pub mod video_media;
 
 pub use agents::*;
 pub use chat::*;
+pub use load::{Load, keep_loaded};
 pub use settings::*;
 pub use setup::*;
 pub use spaces::*;
-
-/// Keeps a previously loaded `Ok(T)` value when a transient refresh returns `Err`, replacing
-/// only an empty or failed slot with the new error.
-pub fn keep_loaded<T>(
-    previous: Option<Result<T, String>>,
-    read: Result<T, String>,
-) -> Option<Result<T, String>> {
-    match (previous, read) {
-        (_, Ok(value)) => Some(Ok(value)),
-        (Some(Ok(value)), Err(_)) => Some(Ok(value)),
-        (_, Err(err)) => Some(Err(err)),
-    }
-}

@@ -59,6 +59,8 @@ pub enum TagTone {
     Neutral,
     /// Highlighted identity badge (`accent_surface`, `accent_text`).
     Accent,
+    /// Running right now (`live_surface`, `live_text`).
+    Live,
     /// Needs a look (`attention_surface`, `attention`).
     Attention,
     /// Good news: Free (`success_surface`, `success`).
@@ -73,6 +75,7 @@ impl TagTone {
         match self {
             Self::Neutral => (rush.tonal, rush.text_muted),
             Self::Accent => (rush.accent_surface, rush.accent_text),
+            Self::Live => (rush.live_surface, rush.live_text),
             Self::Attention => (rush.attention_surface, rush.attention),
             Self::Success => (rush.success_surface, rush.success),
             Self::Danger => (rush.danger_surface, rush.danger),

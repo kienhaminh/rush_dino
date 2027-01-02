@@ -1,4 +1,4 @@
-//! The canvas on screen while its frames run: the board, the bots' cursors over it, and the dock.
+//! The canvas on screen while its frames run: the board and the dock.
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
@@ -7,13 +7,14 @@ use gpui_component::{Disableable as _, Selectable as _};
 use gpui_kit_assets::IconName;
 use serde_json::json;
 
+use super::FilePage;
 use super::deck::turn_by;
-use super::{FilePage, Panel};
 use crate::models::canvas::edit::ShapeKind;
-use crate::models::canvas::{
-    FrameContent, Layer, PlacedFrame, find_layer, frame_key, markup, parts,
-};
+#[cfg(feature = "visual-snapshot")]
+use crate::models::canvas::{FrameContent, find_layer, frame_key, markup, parts};
+use crate::models::canvas::{Layer, PlacedFrame};
 use crate::theme::{RushTheme, action_icon, dock, dock_gap, dock_number, ghost_button};
+#[cfg(feature = "visual-snapshot")]
 use crate::views::composer::Picked;
 use crate::views::file_page::header::notice_line;
 
@@ -56,6 +57,7 @@ pub(super) fn listed<'a>(layers: &'a [Layer], picked: Option<&str>) -> Vec<(usiz
 }
 
 /// `, line 4` or `, lines 4 to 9`.
+#[cfg(feature = "visual-snapshot")]
 fn lines_text((from, to): (usize, usize)) -> String {
     if from == to {
         format!(", line {from}")
@@ -79,14 +81,7 @@ impl FilePage {
         #[cfg(not(target_os = "macos"))]
         let board: Option<gpui::Div> = None;
         self.tell_board(&rush, cx);
-        let cursors = match self.live.view {
-            Some(view) => {
-                let origin = (view.x as f32, view.y as f32);
-                self.render_cursors(placed, origin, view.z as f32, rush, window, cx)
-            }
-            None => Vec::new(),
-        };
-        self.live.followed = !cursors.is_empty();
+        self.live.followed = false;
         div()
             .relative()
             .size_full()
@@ -97,7 +92,6 @@ impl FilePage {
             .when(placed.is_empty(), |this| {
                 this.child(self.render_no_frames(rush, cx))
             })
-            .children(cursors)
             .when(!placed.is_empty(), |this| {
                 this.child(dock(self.board_tools(layers_open, &rush, cx), &rush))
             })
@@ -121,7 +115,8 @@ impl FilePage {
         cx.stop_propagation();
     }
 
-    /// The picked element, frame or frames, and where in which file the bots find it.
+    /// The picked element, frame or frames, and where in which file it lives.
+    #[cfg(feature = "visual-snapshot")]
     pub(in super::super) fn canvas_selection(&self) -> Option<Picked> {
         let label = self.canvas.selection_label()?;
         let picked = self.canvas.picked_frames();
@@ -154,11 +149,6 @@ impl FilePage {
             label,
             place: Some(place),
         })
-    }
-
-    pub(in super::super) fn drop_canvas_selection(&mut self) {
-        self.canvas.select_frame(None);
-        self.live.let_go();
     }
 
     /// What there is to say of the frames: that they do not run, that they cannot be moved, or
@@ -196,18 +186,6 @@ impl FilePage {
             }
         };
         let actions = vec![
-            ghost_button("canvas-problems-ask")
-                .label("Ask the Team to Fix It")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let problems = this.live.problems().join("\n");
-                    let text = this.said("Fix what fails in these frames:") + "\n" + &problems;
-                    this.team
-                        .update(cx, |team, cx| team.suggest(text, window, cx));
-                    this.canvas_editor.panel = Panel::Team;
-                    this.canvas_editor.open = Some(true);
-                    cx.notify();
-                }))
-                .into_any_element(),
             action_icon("canvas-problems-hide", IconName::X, "Hide")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.live.problems_hidden = true;

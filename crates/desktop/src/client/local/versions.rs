@@ -1,7 +1,6 @@
-//! Earlier versions of the pages, tables, Office files and canvas frames in My Space: what one
+//! Earlier versions of the pages, tables, Office files and canvas frames in Space: what one
 //! held after each save, kept on this computer so the user can look at one and put it back. They
 //! belong to the folder, not to a server, and go when the file is deleted.
-pub(in crate::client) mod sections;
 use super::{disk, spaces};
 use crate::client::{ApiClient, ApiError};
 use crate::models::spaces::{PageVersion, SavedBy, has_versions, is_office};
@@ -36,8 +35,6 @@ struct KeptVersion {
     version: PageVersion,
     /// The digest that names the file with what it held; equal versions share one.
     text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    patch: Option<sections::Record>,
 }
 
 fn digest(parts: &[&[u8]]) -> String {
@@ -68,14 +65,7 @@ fn index(dir: &Path) -> PageVersions {
 }
 
 /// Adds `held` as the newest version, unless it is what the newest one already holds.
-fn keep(
-    root: &Path,
-    path: &str,
-    held: &[u8],
-    by: SavedBy,
-    saved_at: String,
-    patch: Option<sections::Record>,
-) -> Result<(), String> {
+fn keep(root: &Path, path: &str, held: &[u8], by: SavedBy, saved_at: String) -> Result<(), String> {
     let dir = page_folder(root, path);
     let mut index = index(&dir);
     let name = digest(&[held]);
@@ -100,7 +90,6 @@ fn keep(
             size: held.len() as u64,
         },
         text: name,
-        patch,
     });
     let most = match is_office(path) {
         true => MAX_OFFICE_BYTES,
@@ -184,17 +173,6 @@ pub(in crate::client) fn keeping<T>(
     by: SavedBy,
     save: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    keeping_patch(root, path, hold, by, None, save)
-}
-
-pub(in crate::client) fn keeping_patch<T>(
-    root: &Path,
-    path: &str,
-    hold: &[u8],
-    by: SavedBy,
-    patch: Option<sections::Record>,
-    save: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
     if !has_versions(path) {
         return save();
     }
@@ -204,7 +182,7 @@ pub(in crate::client) fn keeping_patch<T>(
         let at = disk::inspect(root, path)
             .map(|info| info.2)
             .unwrap_or_else(|_| now());
-        keep(root, path, hold, by, at, patch)
+        keep(root, path, hold, by, at)
     }) {
         log::warn!("page version not kept: {e}");
     }
@@ -220,7 +198,7 @@ fn now() -> String {
 fn found(root: &Path, path: &str) -> Option<Result<(), String>> {
     let (held, saved_at) = disk::whole(root, path).ok()?;
     let is_readable = is_office(path) || std::str::from_utf8(&held).is_ok();
-    is_readable.then(|| keep(root, path, &held, SavedBy::Elsewhere, saved_at, None))
+    is_readable.then(|| keep(root, path, &held, SavedBy::Elsewhere, saved_at))
 }
 
 /// Where what the file held in one of its versions is.
@@ -265,7 +243,7 @@ impl ApiClient {
         .await
     }
 
-    /// Copies what the file held in one of its versions to `to`, outside My Space.
+    /// Copies what the file held in one of its versions to `to`, outside Space.
     pub async fn space_version_copy(
         &self,
         id: &str,
@@ -289,14 +267,12 @@ impl ApiClient {
         path: &str,
         version: &str,
     ) -> Result<(), ApiError> {
-        let (api, space) = (self.clone(), id.to_owned());
         let (path, version) = (path.to_owned(), version.to_owned());
         self.disk(id, true, move |root| {
             let held = fs::read(kept_file(root, &path, &version)?).map_err(|e| e.to_string())?;
             let (_, _, revision) = disk::inspect(root, &path)?;
             keeping(root, &path, &held, SavedBy::You, || {
-                api.save_with_aliases(&space, root, &path, &held, Some(&revision))
-                    .map(drop)
+                disk::write(root, &path, &held, Some(&revision)).map(drop)
             })
         })
         .await

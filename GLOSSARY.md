@@ -79,3 +79,17 @@ _Avoid_: History trim, context reset
 **Trace**:
 A hierarchical execution record of one bot operation (`turn`, `routine`, `compaction`, `dream`, `greeting`) composed of spans (`llm_call`, `tool_call`) attributed to a `bot_id`, used for debugging, token usage, and prompt-cache hit metrics.
 _Avoid_: Trace root (for a trace summary), run log
+
+### Security & Sandbox
+
+**Sandbox**:
+The 3-Zone machine-wide execution boundary (`Zone 0` hard-denied core + env-aware smart secret defaults + `[sandbox]` config, `Zone 1` default/dev-cache/grant/implicit-turn-grant allow, `Zone 2` ask-to-write/connect) enforced across file tools, OS-contained shells, and the local egress proxy.
+_Avoid_: Jail, container, shell guard
+
+**Grant**:
+A scoped folder (`path`) or hostname (`host`) allowance for a specific `bot_id` beyond Zone 1 defaults—either a persistent operator-approved record, an ephemeral implicit turn grant derived solely from the operator's direct chat message (expanded to the git repository root when inside a repo), or a pending request awaiting **Allow Once**, **Allow Always**, or **Deny**.
+_Avoid_: Whitelist, allowlist entry, exception rule
+
+**Checkpoint**:
+A non-destructive git repository snapshot captured once per run before a bot's first write, enabling **Undo Run** in Settings › Sandbox to restore tracked files and remove newly added untracked files while keeping commits intact.
+_Avoid_: Rollback point, stash backup, undo log

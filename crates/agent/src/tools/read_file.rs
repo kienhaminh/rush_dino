@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{
     constants::{READ_FILE_DEFAULT_LIMIT as DEFAULT_LIMIT, READ_FILE_MAX_LIMIT as MAX_LIMIT},
-    helpers::path::{display_relative, resolve_existing},
+    helpers::path::{display_relative, resolve_existing, resolve_machine_path},
     react_loop::ToolOutput,
+    sandbox::{AccessDecision, TurnSandbox},
     tool_registry::{Tool, parse_args},
 };
 
@@ -21,16 +22,24 @@ struct ReadFileArgs {
     limit: Option<usize>,
 }
 
-/// Reads a UTF-8 text file inside the configured workspace root with numbered lines.
+/// Reads a UTF-8 text file inside the configured workspace root (or machine-wide under a
+/// `TurnSandbox`) with numbered lines.
 pub struct ReadFileTool {
     root_dir: PathBuf,
+    sandbox: Option<TurnSandbox>,
 }
 
 impl ReadFileTool {
     pub fn new(root_dir: impl Into<PathBuf>) -> Self {
         Self {
             root_dir: root_dir.into(),
+            sandbox: None,
         }
+    }
+
+    pub fn with_sandbox(mut self, sandbox: TurnSandbox) -> Self {
+        self.sandbox = Some(sandbox);
+        self
     }
 }
 
@@ -74,10 +83,42 @@ impl Tool for ReadFileTool {
             Ok(v) => v,
             Err(err) => return err,
         };
-        let path = match resolve_existing(&self.root_dir, &parsed.path) {
-            Ok(p) => p,
-            Err(msg) => return ToolOutput::err(msg),
+        let path = if let Some(sandbox) = &self.sandbox {
+            let resolved = match resolve_machine_path(&self.root_dir, &parsed.path) {
+                Ok(p) => p,
+                Err(msg) => return ToolOutput::err(msg),
+            };
+            match sandbox.check_read(&resolved) {
+                AccessDecision::Allow => resolved,
+                AccessDecision::Deny { reason, .. } => {
+                    return ToolOutput::err(format!(
+                        "Zone 0 sandbox denied reading '{}': {reason}. This path is protected and cannot be accessed.",
+                        parsed.path
+                    ));
+                }
+                AccessDecision::NeedsGrant {
+                    kind,
+                    value,
+                    reason,
+                } => {
+                    let _ = sandbox.record_pending(kind, &value, &reason).await;
+                    return ToolOutput::err(format!(
+                        "Sandbox requires Operator approval to read '{}': {reason}. \
+                         A pending approval request was recorded for '{value}'. \
+                         Ask the Operator to approve it in Settings › Sandbox.",
+                        parsed.path
+                    ));
+                }
+            }
+        } else {
+            match resolve_existing(&self.root_dir, &parsed.path) {
+                Ok(p) => p,
+                Err(msg) => return ToolOutput::err(msg),
+            }
         };
+        if !path.exists() {
+            return ToolOutput::err(format!("path '{}' does not exist", parsed.path));
+        }
         if !path.is_file() {
             return ToolOutput::err(format!("'{}' is not a file", parsed.path));
         }

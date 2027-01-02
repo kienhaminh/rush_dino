@@ -223,8 +223,7 @@ fn render_version_row(
     let updates = &view.app_state.read(cx).updates;
     let downloading = updates.app == AppPhase::Working;
     let checking = updates.desktop_checking;
-    let busy =
-        checking || downloading || updates.work == crate::runtime::updates::ServerWork::Installing;
+    let busy = checking || downloading;
     let release = updates.desktop_release.is_some();
     let blocked = view
         .app_state

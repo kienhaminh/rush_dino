@@ -4,8 +4,6 @@ mod acting;
 mod artwork;
 mod overlays;
 mod raster;
-/// Offline artwork studies used by the export examples.
-pub mod turn;
 mod writing;
 
 use crate::{Expression, Marking, Species};
@@ -55,6 +53,7 @@ impl Frame {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Transforms {
     rest_expression: Option<Expression>,
     pencil: Option<writing::Pencil>,
@@ -68,12 +67,6 @@ struct Transforms {
     lids: [f32; 2],
     seal: f32,
     arch: f32,
-}
-
-/// Draw into a transparent premultiplied RGBA buffer. In gallery mode the
-/// idle clock completes a whole number of cycles in the 16-second reel.
-pub fn draw(species: Species, frame: &Frame, gallery: bool, pixels: &mut [u8], side: u32) {
-    Appearance::new(species).draw(frame, gallery, pixels, side)
 }
 
 /// The original illustration plus any saved customizations for this bot.

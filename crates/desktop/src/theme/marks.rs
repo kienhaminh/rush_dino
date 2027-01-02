@@ -4,12 +4,11 @@
 //! is, and no more.
 
 use gpui::{
-    Div, Hsla, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    Div, Hsla, ParentElement as _, Pixels, Styled as _, div, prelude::FluentBuilder as _, px,
+    relative,
 };
-use gpui_component::{h_flex, v_flex};
 
-use super::{RADIUS_PILL, RushTheme, TYPE_SECONDARY, TypeScale as _, hex};
+use super::{RADIUS_PILL, RushTheme, hex};
 
 /// macOS's system colors as chart marks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,17 +96,6 @@ impl RushTheme {
 /// The round end of a chart's bar, away from the axis it stands on.
 pub const BAR_CORNER: Pixels = px(4.0);
 
-/// The area under a line, from `strength` of its colour along the line to next to nothing at the
-/// foot of the plot.
-#[allow(clippy::disallowed_methods)] // The one fill under a chart's line; charts take it from here.
-pub fn under_line(color: Hsla, strength: f32) -> gpui::Background {
-    gpui::linear_gradient(
-        180.0,
-        gpui::linear_color_stop(color.opacity(strength), 0.0),
-        gpui::linear_color_stop(color.opacity(strength * 0.08), 1.0),
-    )
-}
-
 /// How thick a [`share_bar`] is.
 const SHARE_BAR: Pixels = px(6.0);
 
@@ -129,41 +117,6 @@ pub fn share_bar(share: f32, color: Hsla, rush: &RushTheme) -> Div {
                 .rounded(RADIUS_PILL)
                 .bg(color),
         )
-}
-
-/// A name on the left and its value on the right, over the control or bar that shows it.
-pub fn named_value(
-    name: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    under: impl IntoElement,
-    rush: &RushTheme,
-) -> Div {
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .type_size(TYPE_SECONDARY)
-        .child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(rush.text)
-                        .child(name.into()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .tabular_nums()
-                        .text_color(rush.text_muted)
-                        .child(value.into()),
-                ),
-        )
-        .child(under)
 }
 
 #[cfg(test)]

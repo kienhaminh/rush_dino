@@ -55,7 +55,6 @@ impl FilePage {
                 v_flex()
                     .id(piece_id(&format!("workbench-line-{sx}"), lx))
                     .relative()
-                    .children(self.mark(place::line(sx, lx), format!("Lyrics, {}", section.name)))
                     .px_2()
                     .py_1()
                     .rounded(RADIUS_SM)

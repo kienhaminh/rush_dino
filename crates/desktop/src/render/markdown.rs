@@ -1,5 +1,5 @@
 use super::fence::{
-    Fence, FenceTracker, scan_links_in_line, skip_code_span, strip_up_to_three_spaces,
+    Fence, FenceTracker, skip_code_span, strip_links_where, strip_up_to_three_spaces,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ParentElement as _,
@@ -197,35 +197,21 @@ pub(crate) fn strip_unopenable_links(source: &str) -> std::borrow::Cow<'_, str> 
     }
 }
 
-fn is_link_openable(href: &str) -> bool {
+pub(crate) fn is_link_openable(href: &str) -> bool {
+    let href = href.trim();
     let href = href
-        .trim()
         .strip_prefix('<')
         .and_then(|s| s.strip_suffix('>'))
-        .unwrap_or(href.trim());
-    if let Some(id) = href.strip_prefix("rushdino://source/") {
-        return id.len() == 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    }
-    !matches!(
-        crate::models::spaces::message_link(href),
-        crate::models::spaces::MessageLink::Ignored
-    )
+        .unwrap_or(href);
+    crate::client::cache::context::source_link_id(href).is_some()
+        || !matches!(
+            crate::models::spaces::message_link(href),
+            crate::models::spaces::MessageLink::Ignored
+        )
 }
 
 fn strip_unopenable_links_in_line(line: &str, out: &mut String) -> bool {
-    let mut copied = 0;
-    for link in scan_links_in_line(line) {
-        if !is_link_openable(link.target) {
-            out.push_str(&line[copied..link.start]);
-            out.push_str(link.label);
-            copied = link.end;
-        }
-    }
-    out.push_str(&line[copied..]);
-    copied != 0
+    strip_links_where(line, out, |link| !is_link_openable(link.target))
 }
 
 struct WebImage<'a> {
@@ -300,7 +286,7 @@ fn parse_callout_header(line: &str) -> Option<(CalloutKind, &str)> {
     CalloutKind::from_marker(marker).map(|kind| (kind, tail))
 }
 
-pub(crate) fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
+fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
@@ -384,9 +370,14 @@ fn is_gfm_separator_row(line: &str, expected_cols: usize) -> bool {
     })
 }
 
-/// Chat segments tables into native controls. Plain Markdown views use the
-/// same header and alignment checks before introducing paragraph boundaries.
-pub(crate) fn gfm_table_headers(header: &str, separator: &str) -> Option<Vec<String>> {
+/// Parsed GitHub-Flavored Markdown pipe table.
+pub(crate) struct GfmTable {
+    pub(crate) headers: Vec<String>,
+    pub(crate) rows: Vec<Vec<String>>,
+    pub(crate) raw_markdown: String,
+}
+
+fn gfm_table_headers(header: &str, separator: &str) -> Option<Vec<String>> {
     if !separator.contains('|') || !separator.contains('-') {
         return None;
     }
@@ -395,6 +386,40 @@ pub(crate) fn gfm_table_headers(header: &str, separator: &str) -> Option<Vec<Str
         return None;
     }
     Some(headers)
+}
+
+fn gfm_table_row(line: &str) -> Option<Vec<String>> {
+    if Fence::open(line).is_some() {
+        return None;
+    }
+    parse_pipe_row(line)
+}
+
+/// Parses a GFM pipe table starting at `lines[start]`, returning the table and the first line
+/// index after it. Shared by chat bubble segmentation and plain Markdown block splitting.
+pub(crate) fn parse_gfm_table(lines: &[&str], start: usize) -> Option<(GfmTable, usize)> {
+    let headers = gfm_table_headers(lines.get(start)?, lines.get(start + 1)?)?;
+    let col_count = headers.len();
+    let mut rows = Vec::new();
+    let mut end = start + 2;
+    while let Some(line) = lines.get(end) {
+        let Some(mut cells) = gfm_table_row(line) else {
+            break;
+        };
+        cells.truncate(col_count);
+        cells.resize(col_count, String::new());
+        rows.push(cells);
+        end += 1;
+    }
+    let raw_markdown = lines[start..end].join("\n");
+    Some((
+        GfmTable {
+            headers,
+            rows,
+            raw_markdown,
+        },
+        end,
+    ))
 }
 
 fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
@@ -425,8 +450,7 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
             prose_lines.extend_from_slice(&lines[i..i + 2]);
             i += 2;
             while let Some(row) = lines.get(i)
-                && Fence::open(row).is_none()
-                && parse_pipe_row(row).is_some()
+                && gfm_table_row(row).is_some()
             {
                 prose_lines.push(row);
                 i += 1;
@@ -467,15 +491,6 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
         chunks.push(MarkdownChunk::Prose(trailing.trim().to_owned()));
     }
     chunks
-}
-
-fn is_source_uri_line(line: &str) -> bool {
-    line.strip_prefix("rushdino://source/").is_some_and(|id| {
-        id.len() == 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
 }
 
 fn escape_markdown_line(line: &str) -> String {
@@ -554,7 +569,7 @@ pub fn operator_source_to_markdown(content: &str) -> String {
             }
             continue;
         }
-        if is_source_uri_line(line) {
+        if crate::client::cache::context::source_link_id(line).is_some() {
             current_lines.push(format!("[Open attachment]({line})"));
         } else {
             current_lines.push(escape_markdown_line(line));
@@ -834,7 +849,15 @@ mod tests {
     }
 
     #[test]
-    fn web_images_become_links_and_local_images_stay() {
+    fn web_images_become_links_with_normalized_hosts_and_keep_local_images() {
+        for (url, expected) in [
+            ("https://me@cdn.x.com:8443/a.png", "cdn.x.com"),
+            ("http://Example.COM", "example.com"),
+            ("https://[::1]:8080/a.png", "[::1]"),
+        ] {
+            assert_eq!(web_host(url), expected, "{url}");
+        }
+
         assert_eq!(
             web_images_as_links("Look at ![chart](https://example.com/a.png) here."),
             "Look at [Image: chart](https://example.com/a.png) here."
@@ -847,7 +870,6 @@ mod tests {
             web_images_as_links(r#"![a](https://x.com/it's(1).png "Title")!"#),
             r#"[Image: a](https://x.com/it's(1).png "Title")!"#
         );
-        // A badge inside a link keeps the outer link and shows its alt text.
         assert_eq!(
             web_images_as_links("[![ci](https://img.shields.io/b.svg)](https://example.com/ci)"),
             "[ci](https://example.com/ci)"
@@ -867,14 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn web_host_drops_scheme_user_port_and_path() {
-        assert_eq!(web_host("https://me@cdn.x.com:8443/a.png"), "cdn.x.com");
-        assert_eq!(web_host("http://Example.COM"), "example.com");
-        assert_eq!(web_host("https://[::1]:8080/a.png"), "[::1]");
-    }
-
-    #[test]
-    fn gfm_table_between_numbered_items_is_a_separate_markdown_block() {
+    fn gfm_tables_split_blocks_while_preserving_fences_and_malformed_headers() {
         let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
         let chunks = split_markdown_callouts(md);
         let [MarkdownChunk::Prose(text)] = chunks.as_slice() else {
@@ -886,11 +901,8 @@ mod tests {
             Node::List(_), Node::Table(table), Node::List(next), ..
         ] if table.children.len() == 2 && next.start == Some(2)));
         assert_eq!(split_markdown_callouts(text), chunks);
-    }
 
-    #[test]
-    fn gfm_table_breaks_preserve_fences_and_reject_malformed_headers() {
-        for md in [
+        for kept in [
             "Intro\n~~~md\n| A | B |\n|---|---|\n| x | y |\n~~~",
             "```\nIntro\n| A | B |\n|---|---|\n| x | y |\n```",
             "Intro\n| A | B |\n|---|---|---|\n| x | y |",
@@ -898,8 +910,8 @@ mod tests {
             "Intro\n\nA | B\n:---|---:\nx | y\n\nEnd",
         ] {
             assert_eq!(
-                split_markdown_callouts(md),
-                [MarkdownChunk::Prose(md.to_owned())]
+                split_markdown_callouts(kept),
+                [MarkdownChunk::Prose(kept.to_owned())]
             );
         }
         assert_eq!(
@@ -911,14 +923,13 @@ mod tests {
     }
 
     #[test]
-    fn contiguous_prose_paragraphs_stay_in_single_selectable_chunk() {
-        let md = "Đoạn **một** tiếng Việt.\n\n## Tiêu đề\n\n- Mục 1\n- Mục 2\n\nĐoạn cuối với `code_xanh`.";
-        let chunks = split_markdown_callouts(md);
-        assert_eq!(chunks, vec![MarkdownChunk::Prose(md.to_owned())]);
-    }
+    fn split_markdown_callouts_preserves_prose_and_ignores_fenced_markers() {
+        let prose = "Đoạn **một** tiếng Việt.\n\n## Tiêu đề\n\n- Mục 1\n- Mục 2\n\nĐoạn cuối với `code_xanh`.";
+        assert_eq!(
+            split_markdown_callouts(prose),
+            vec![MarkdownChunk::Prose(prose.to_owned())]
+        );
 
-    #[test]
-    fn extracts_github_callout_and_ignores_callout_markers_in_fenced_code() {
         let md = concat!(
             "Mở đầu tiếng Việt.\n\n",
             "> [!WARNING]\n",
@@ -930,9 +941,8 @@ mod tests {
             "```\n\n",
             "Kết thúc.",
         );
-        let chunks = split_markdown_callouts(md);
         assert_eq!(
-            chunks,
+            split_markdown_callouts(md),
             vec![
                 MarkdownChunk::Prose("Mở đầu tiếng Việt.".to_owned()),
                 MarkdownChunk::Callout {

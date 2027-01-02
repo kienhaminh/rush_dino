@@ -1,7 +1,7 @@
 use crate::types::FPS;
 
 /// An editable cue on the finished timeline, in seconds after cuts and speed changes.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimedText {
     pub from: f64,

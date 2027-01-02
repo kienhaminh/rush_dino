@@ -6,7 +6,6 @@ use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v
 
 use crate::models::{
     AgentSummary, ConversationRun, effort_label, effort_options, selected_effort_index,
-    telegram_summary,
 };
 use crate::theme::TypeScale as _;
 use crate::theme::popover::Popover;
@@ -17,7 +16,6 @@ use crate::theme::{
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::routines::open_routines_dialog;
-use crate::views::chat::telegram::open_telegram_dialog;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 
@@ -47,12 +45,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
 
     // Until the server's first answers, rows hold their shapes (`loading`).
     let loading = app_state.awaiting_first_answer(app_state.agents_loaded);
-    let telegram = app_state.telegram_status.get(&active_bot_id);
-    let telegram_line = telegram_summary(telegram);
-    let telegram_action = match telegram.map(|s| s.state.as_str()) {
-        Some("connected" | "pairing" | "error") => "Manage",
-        _ => "Connect",
-    };
 
     let needs_provider = view.app_state().read(cx).needs_model_provider();
     let mut settings = Vec::new();
@@ -97,28 +89,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                                 bot_id.clone(),
                                 bot_name.clone(),
                                 false,
-                                window,
-                                cx,
-                            );
-                        })),
-                )
-                .into_any_element(),
-        );
-    }
-    if app_state.plugins.view_enabled("telegram") {
-        let bot_id = active_bot_id.clone();
-        let bot_name = bot_name.clone();
-        settings.push(
-            property_row("Telegram", telegram_line, rush)
-                .child(
-                    secondary_button("inspector-telegram")
-                        .label(telegram_action)
-                        .accessibility_label(format!("{telegram_action} Telegram"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            open_telegram_dialog(
-                                this.app_state().clone(),
-                                bot_id.clone(),
-                                bot_name.clone(),
                                 window,
                                 cx,
                             );

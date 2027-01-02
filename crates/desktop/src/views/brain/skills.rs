@@ -4,7 +4,8 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled, Window,
 use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::models::brain::{BrainData, BrainLoad, SkillRecord, group_skills, sentence_case};
+use crate::models::Load;
+use crate::models::brain::{BrainData, SkillRecord, group_skills, sentence_case};
 use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::theme::{ActiveRushTheme as _, ICON_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TagTone, tag};
 
@@ -34,8 +35,8 @@ pub(super) fn render(
             .into_any_element()
     };
     let skills = match &data.skills {
-        BrainLoad::Ready(skills) => skills,
-        BrainLoad::Failed(detail) => {
+        Load::Ready(skills) => skills,
+        Load::Failed(detail) => {
             let app_state = view.app_state.clone();
             return with_header(parts::load_error(
                 "brain-skills-retry",

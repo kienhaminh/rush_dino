@@ -13,6 +13,7 @@ use rushdino_agent::{
     memory::format_memory_block,
     plugin::format_skills_block,
     react_loop::LoopConfig,
+    sandbox::TurnSandboxRequest,
     session::{CompactionConfig, Session},
     task::{Task, TaskStatus, match_peer},
     team::BotInfo,
@@ -402,7 +403,17 @@ async fn run_task_session(
         .with_memory_context(format_memory_block(&rules))
         .with_skills_context(format_skills_block(&active_skills));
 
-    let registry = build_core_registry(state, &bot.id, session_id, None, None);
+    let turn_sandbox = state
+        .sandbox
+        .for_turn(TurnSandboxRequest {
+            run_id: format!("task:{}:{}", task.id, Uuid::new_v4()),
+            bot_id: bot.id.clone(),
+            conversation_id: session_id.to_owned(),
+            operator_text: None,
+            strict_background: true,
+        })
+        .await?;
+    let registry = build_core_registry(state, &bot.id, session_id, None, None, Some(turn_sandbox));
     let loop_cfg = LoopConfig {
         model: resolved.model_name.clone(),
         thinking_level: resolved.thinking_level.clone(),

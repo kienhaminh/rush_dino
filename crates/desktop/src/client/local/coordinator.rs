@@ -1,5 +1,4 @@
-//! In-process coordinator for local Space filesystem events, watcher lifecycle,
-//! and sync status broadcasts.
+//! In-process coordinator for local Space filesystem events and watcher lifecycle.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,8 +14,6 @@ use std::{
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::broadcast;
-
-use crate::models::spaces::SyncStatus;
 
 const EVENT_CAPACITY: usize = 64;
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -36,13 +33,6 @@ pub enum SpaceEvent {
         space_id: String,
         from: String,
         to: Option<String>,
-    },
-    SyncStatusChanged {
-        space_id: String,
-        status: SyncStatus,
-    },
-    Relinked {
-        space_id: String,
     },
 }
 
@@ -118,27 +108,9 @@ impl LocalSpaceCoordinator {
         });
     }
 
-    pub fn emit_sync_status(&self, space_id: impl Into<String>, status: SyncStatus) {
-        let _ = self.tx.send(SpaceEvent::SyncStatusChanged {
-            space_id: space_id.into(),
-            status,
-        });
-    }
-
-    pub fn emit_relinked(&self, space_id: impl Into<String>) {
-        let _ = self.tx.send(SpaceEvent::Relinked {
-            space_id: space_id.into(),
-        });
-    }
-
     /// Starts or replaces the recursive OS watcher for `space_id` at `root`.
     /// Logs a warning and falls back gracefully if the OS watcher cannot start.
-    pub fn watch_root(
-        &self,
-        space_id: &str,
-        root: PathBuf,
-        on_invalidate: Arc<dyn Fn() + Send + Sync + 'static>,
-    ) {
+    pub fn watch_root(&self, space_id: &str, root: PathBuf) {
         let canonical = root.canonicalize().unwrap_or(root);
         {
             let guard = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
@@ -186,7 +158,6 @@ impl LocalSpaceCoordinator {
                     &watch_root,
                     event_rx,
                     thread_stop,
-                    on_invalidate,
                     tx,
                     WATCH_DEBOUNCE,
                 );
@@ -218,7 +189,6 @@ fn debounce_loop(
     root: &Path,
     rx: mpsc::Receiver<notify::Result<Event>>,
     stop: Arc<AtomicBool>,
-    on_invalidate: Arc<dyn Fn() + Send + Sync + 'static>,
     tx: broadcast::Sender<SpaceEvent>,
     debounce: Duration,
 ) {
@@ -228,7 +198,6 @@ fn debounce_loop(
 
     let flush = |pending_paths: &mut HashSet<String>, catalog_dirty: &mut bool| {
         if *catalog_dirty || !pending_paths.is_empty() {
-            on_invalidate();
             let mut paths: Vec<String> = pending_paths.drain().collect();
             paths.sort();
             for path in paths {
@@ -330,7 +299,6 @@ pub(crate) fn normalize_rel_path(root: &Path, path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn normalize_rel_path_returns_posix_and_filters_hidden_noise() {
@@ -363,14 +331,41 @@ mod tests {
         assert_eq!(normalize_rel_path(root, Path::new("/other/file.md")), None);
     }
 
-    #[test]
-    fn debounce_loop_coalesces_bursts_and_skips_noise() {
+    #[tokio::test]
+    async fn debounce_loop_coalesces_bursts_and_skips_noise() {
         let (event_tx, event_rx) = mpsc::channel();
         let (bcast_tx, mut bcast_rx) = broadcast::channel(16);
         let stop = Arc::new(AtomicBool::new(false));
-        let invalidations = Arc::new(AtomicUsize::new(0));
-        let inv_cb = Arc::clone(&invalidations);
         let root = PathBuf::from("/tmp/space");
+
+        let modify = EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Content,
+        ));
+        // Burst of edits to the same file + hidden noise + access event queued before loop starts.
+        for event in [
+            Event {
+                kind: modify,
+                paths: vec![PathBuf::from("/tmp/space/a.md")],
+                attrs: Default::default(),
+            },
+            Event {
+                kind: modify,
+                paths: vec![PathBuf::from("/tmp/space/a.md")],
+                attrs: Default::default(),
+            },
+            Event {
+                kind: modify,
+                paths: vec![PathBuf::from("/tmp/space/.rushdino/tmp")],
+                attrs: Default::default(),
+            },
+            Event {
+                kind: EventKind::Access(notify::event::AccessKind::Read),
+                paths: vec![PathBuf::from("/tmp/space/ignored.md")],
+                attrs: Default::default(),
+            },
+        ] {
+            event_tx.send(Ok(event)).unwrap();
+        }
 
         let handle = std::thread::spawn({
             let stop = Arc::clone(&stop);
@@ -380,64 +375,30 @@ mod tests {
                     &root,
                     event_rx,
                     stop,
-                    Arc::new(move || {
-                        inv_cb.fetch_add(1, Ordering::SeqCst);
-                    }),
                     bcast_tx,
-                    Duration::from_millis(60),
+                    Duration::from_millis(10),
                 );
             }
         });
 
-        let modify = EventKind::Modify(notify::event::ModifyKind::Data(
-            notify::event::DataChange::Content,
-        ));
-        // Burst of edits to the same file + hidden noise + access event.
-        event_tx
-            .send(Ok(Event {
-                kind: modify,
-                paths: vec![PathBuf::from("/tmp/space/a.md")],
-                attrs: Default::default(),
-            }))
+        let first = tokio::time::timeout(Duration::from_secs(2), bcast_rx.recv())
+            .await
+            .expect("first debounced event")
             .unwrap();
-        event_tx
-            .send(Ok(Event {
-                kind: modify,
-                paths: vec![PathBuf::from("/tmp/space/a.md")],
-                attrs: Default::default(),
-            }))
+        let second = tokio::time::timeout(Duration::from_secs(2), bcast_rx.recv())
+            .await
+            .expect("second debounced event")
             .unwrap();
-        event_tx
-            .send(Ok(Event {
-                kind: modify,
-                paths: vec![PathBuf::from("/tmp/space/.rushdino/tmp")],
-                attrs: Default::default(),
-            }))
-            .unwrap();
-        event_tx
-            .send(Ok(Event {
-                kind: EventKind::Access(notify::event::AccessKind::Read),
-                paths: vec![PathBuf::from("/tmp/space/ignored.md")],
-                attrs: Default::default(),
-            }))
-            .unwrap();
-
-        std::thread::sleep(Duration::from_millis(180));
         drop(event_tx);
         handle.join().unwrap();
 
-        assert_eq!(invalidations.load(Ordering::SeqCst), 1);
-        let mut events = Vec::new();
-        while let Ok(ev) = bcast_rx.try_recv() {
-            events.push(ev);
-        }
-        assert_eq!(events.len(), 2);
+        assert!(bcast_rx.try_recv().is_err());
         assert!(matches!(
-            &events[0],
+            &first,
             SpaceEvent::FileMutated { space_id, path } if space_id == "personal" && path == "a.md"
         ));
         assert!(matches!(
-            &events[1],
+            &second,
             SpaceEvent::CatalogChanged { space_id } if space_id == "personal"
         ));
     }

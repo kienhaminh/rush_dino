@@ -18,14 +18,6 @@ fn name(s: &str) -> Result<CString, String> {
     CString::new(s).map_err(err)
 }
 
-pub(in crate::client) fn dir_identity(path: &Path) -> Result<(u64, u64), String> {
-    let meta = path.symlink_metadata().map_err(err)?;
-    if !meta.is_dir() {
-        return Err("Not a real directory".into());
-    }
-    Ok((meta.dev(), meta.ino()))
-}
-
 fn root_fd(root: &Path) -> Result<File, String> {
     if !root.is_absolute() {
         return Err("Local root must be an absolute path".into());
@@ -223,8 +215,6 @@ fn entry(path: &str, f: &File) -> Result<TreeEntry, String> {
         size: m.is_file().then_some(m.len()),
         modified_at: Some(revision(&m)),
         child_count: None,
-        last_editor: None,
-        ..TreeEntry::default()
     })
 }
 
@@ -423,45 +413,6 @@ fn verify_render_source(root: &Path, source: &RenderSource) -> Result<(), String
     Ok(())
 }
 
-/// Publish through a pinned root descriptor with exclusive destination creation.
-pub(in crate::client) fn publish_render(
-    root: &Path,
-    path: &str,
-    output: &Path,
-    sources: &[RenderSource],
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(), String> {
-    let (dir, leaf) = parent(root, path)?;
-    let temp = format!(".rushdino-render-{}.tmp", uuid::Uuid::new_v4());
-    let mut dest = open_at(&dir, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
-    let result = (|| {
-        let mut source = File::open(output).map_err(err)?;
-        let mut buffer = [0u8; 65536];
-        loop {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("Render cancelled".into());
-            }
-            let n = source.read(&mut buffer).map_err(err)?;
-            if n == 0 {
-                break;
-            }
-            dest.write_all(&buffer[..n]).map_err(err)?;
-        }
-        dest.sync_all().map_err(err)?;
-        for source in sources {
-            verify_render_source(root, source)?;
-        }
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("Render cancelled".into());
-        }
-        rename_exclusive(&dir, &temp, &dir, leaf)
-    })();
-    if result.is_err() {
-        unlink_file_at(&dir, &temp);
-    }
-    result
-}
-
 fn checked_parent<'a>(
     root: &Path,
     path: &'a str,
@@ -485,21 +436,6 @@ fn checked_parent<'a>(
     } else {
         parent(root, path)
     }
-}
-
-pub(in crate::client) fn folder_output(
-    root: &Path,
-    path: &str,
-    expected_parent: Option<(&str, &str)>,
-    create: bool,
-) -> Result<(String, u64, String, bool), String> {
-    let (d, leaf) = checked_parent(root, path, expected_parent)?;
-    if create {
-        mkdir_at(&d, &name(leaf)?, 0o755).map_err(err)?;
-    }
-    let folder = open_at(&d, leaf, libc::O_RDONLY | libc::O_DIRECTORY)?;
-    let m = folder.metadata().map_err(err)?;
-    Ok((id(&m), m.len(), revision(&m), false))
 }
 
 pub(in crate::client) fn create_bytes_identified(
@@ -719,11 +655,7 @@ pub(in crate::client) fn inspect(root: &Path, path: &str) -> Result<(String, u64
     Ok((id, size, revision))
 }
 
-/// Identity and revision of a created file or directory, opened without following links.
-pub(in crate::client) fn inspect_created(
-    root: &Path,
-    path: &str,
-) -> Result<(String, u64, String, bool), String> {
+fn inspect_created(root: &Path, path: &str) -> Result<(String, u64, String, bool), String> {
     let f = existing(root, path)?;
     let m = f.metadata().map_err(err)?;
     Ok((id(&m), m.len(), revision(&m), m.is_file()))
@@ -774,14 +706,6 @@ fn copy_whole(source: &File, target: &File, leaf: &str) -> Result<(), String> {
         unlink_file_at(target, &stage);
     }
     staged
-}
-
-/// Puts another file or folder like the one at `path` at `to`, where nothing is yet. What is
-/// private in a folder is not copied.
-pub(in crate::client) fn copy(root: &Path, path: &str, to: &str) -> Result<(), String> {
-    let source = existing(root, path)?;
-    let (target, leaf) = parent(root, to)?;
-    copy_whole(&source, &target, leaf)
 }
 
 /// Copy explicit local sources into a folder, choosing a new name for collisions.
@@ -884,11 +808,6 @@ fn rename_exclusive(a: &File, old: &str, b: &File, new: &str) -> Result<(), Stri
         return Err(err(std::io::Error::last_os_error()));
     }
     Ok(())
-}
-
-/// Physical identity used to reconcile atomic replacements in the local catalog.
-pub(in crate::client) fn identity(root: &Path, path: &str) -> Result<String, String> {
-    Ok(id(&existing(root, path)?.metadata().map_err(err)?))
 }
 
 #[cfg(test)]

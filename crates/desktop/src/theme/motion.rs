@@ -297,7 +297,7 @@ impl ColorChannel {
 }
 
 /// Extension trait turning any `Stateful<Div>` (any `div().id(...)`, `h_flex().id(...)`, etc.)
-/// into a [`SmoothDiv`] that animates background, text, and border color changes.
+/// into a [`SmoothDiv`] that animates background and text color changes.
 pub trait SmoothHoverExt: Sized {
     fn smooth(self) -> SmoothDiv;
 }
@@ -314,13 +314,12 @@ impl SmoothHoverExt for Stateful<Div> {
             inner: self,
             bg: ColorChannel::default(),
             text: ColorChannel::default(),
-            border: ColorChannel::default(),
             disabled: false,
         }
     }
 }
 
-/// A `Stateful<Div>` wrapper that smoothly interpolates background, text, and border colors across
+/// A `Stateful<Div>` wrapper that smoothly interpolates background and text colors across
 /// hover, press, and selection state changes.
 #[derive(IntoElement)]
 pub struct SmoothDiv {
@@ -328,7 +327,6 @@ pub struct SmoothDiv {
     inner: Stateful<Div>,
     bg: ColorChannel,
     text: ColorChannel,
-    border: ColorChannel,
     disabled: bool,
 }
 
@@ -360,12 +358,6 @@ impl SmoothDiv {
     /// Animate changes to the element's resting `.text_color(...)`.
     pub fn transition_text(mut self) -> Self {
         self.text.enabled = true;
-        self
-    }
-
-    pub fn hover_border(mut self, color: Hsla) -> Self {
-        self.border.enabled = true;
-        self.border.hover = Some(color);
         self
     }
 
@@ -403,8 +395,7 @@ impl From<SmoothDiv> for AnyElement {
 
 impl RenderOnce for SmoothDiv {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let has_hover_reaction =
-            self.bg.hover.is_some() || self.text.hover.is_some() || self.border.hover.is_some();
+        let has_hover_reaction = self.bg.hover.is_some() || self.text.hover.is_some();
         let has_active_reaction = self.bg.active.is_some();
 
         let pointer = if has_hover_reaction || has_active_reaction {
@@ -446,19 +437,6 @@ impl RenderOnce for SmoothDiv {
                 .target(rest, state.hovered, state.pressed, self.disabled);
             let color = transition_color((self.id.clone(), "smooth-fg"), target, window, cx);
             self.inner = self.inner.text_color(color);
-        }
-
-        if self.border.enabled {
-            let rest = self
-                .inner
-                .style()
-                .border_color
-                .unwrap_or_else(gpui::transparent_black);
-            let target = self
-                .border
-                .target(rest, state.hovered, state.pressed, self.disabled);
-            let color = transition_color((self.id.clone(), "smooth-border"), target, window, cx);
-            self.inner = self.inner.border_color(color);
         }
 
         if let Some(pointer) = pointer {
@@ -609,10 +587,6 @@ impl ThemeButton {
 
     pub(crate) fn ghost(id: impl Into<ElementId>) -> Self {
         Self::styled(id, ThemeButtonKind::Ghost, |button| button.ghost())
-    }
-
-    pub(crate) fn danger(id: impl Into<ElementId>) -> Self {
-        Self::styled(id, ThemeButtonKind::Danger, |button| button.danger())
     }
 
     /// Solid red face with a white label: the destructive action at primary weight.

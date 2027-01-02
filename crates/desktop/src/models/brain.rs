@@ -1,73 +1,6 @@
-//! Brain page rules (docs/features/memory.md, "The desktop Brain screen"): the bots' notes,
-//! Pinned instructions, changelog and skills, joined into what the page lists. The
-//! view in `crate::views::brain` only renders these.
+//! Brain page rules: installed skills (`GET /api/skills`), filtering, and view state.
 
-use std::collections::HashMap;
-
-use chrono::{DateTime, Datelike as _, TimeZone};
 use serde::{Deserialize, Serialize};
-
-// ---- Server payloads (decoded leniently: unknown fields ignored, missing ones defaulted)
-
-/// A note a bot keeps (`GET /api/dreams/records`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct NoteRecord {
-    pub id: String,
-    pub attribute: String,
-    /// The bot that took it, as `agent:<id>`.
-    pub target: Option<String>,
-    pub text: String,
-    pub version: i64,
-    pub updated_at: String,
-}
-
-/// A Pinned instruction (`GET /api/pinned-instructions`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PinnedInstruction {
-    pub id: String,
-    pub source_bot_id: Option<String>,
-    pub text: String,
-    pub subject: String,
-    pub attribute: String,
-    pub conversation_id: Option<String>,
-    pub source_message_id: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-    pub superseded_by: Option<String>,
-    /// Missing on older servers that only had standing instructions.
-    pub always_apply: Option<bool>,
-    /// Whether it fits the standing instruction budget.
-    pub delivered: bool,
-}
-
-/// One entry of Brain's changelog (`GET /api/brain/changes`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct BrainChange {
-    /// The dream change id (what undo takes), or the pin id for a pin Main created.
-    pub id: String,
-    pub at: String,
-    /// `dreamer`, `main` or `operator`.
-    pub actor: String,
-    /// `memory` or `pin` (`guidance` in older entries).
-    pub kind: String,
-    /// `added`, `edited`, `retired` or `deleted`.
-    pub action: String,
-    pub operation: String,
-    /// The text after the change; for a retire or delete, the text it took away.
-    pub text: Option<String>,
-    pub previous_text: Option<String>,
-    pub original_text: Option<String>,
-    pub reason: Option<String>,
-    pub record_id: Option<String>,
-    pub attribute: Option<String>,
-    pub pin_id: Option<String>,
-    pub dream_id: Option<String>,
-    pub undoable: bool,
-    pub undone_at: Option<String>,
-}
 
 /// An installed skill (`GET /api/skills`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -93,99 +26,28 @@ pub struct SkillUser {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct RecordsResponse {
-    pub records: Vec<NoteRecord>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PinsResponse {
-    pub pins: Vec<PinnedInstruction>,
-    pub budget_chars: usize,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct ChangesResponse {
-    pub changes: Vec<BrainChange>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
 pub struct SkillsResponse {
     pub items: Vec<SkillRecord>,
 }
 
-// ---- Loaded state
-
-/// One source's load state. A reload keeps `Ready` data on screen until the answer arrives.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub enum BrainLoad<T> {
-    #[default]
-    Idle,
-    Loading,
-    Ready(T),
-    Failed(String),
-}
-
-impl<T> BrainLoad<T> {
-    pub fn ready(&self) -> Option<&T> {
-        match self {
-            Self::Ready(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn is_loading(&self) -> bool {
-        matches!(self, Self::Loading)
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        match self {
-            Self::Failed(message) => Some(message),
-            _ => None,
-        }
-    }
-
-    fn mark_loading(&mut self) {
-        if !matches!(self, Self::Ready(_)) {
-            *self = Self::Loading;
-        }
-    }
-}
-
-/// An operator undo in flight or finished, keyed by change id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UndoState {
-    Pending,
-    Done,
-    Failed(String),
-}
+use crate::models::Load;
 
 /// Everything the Brain page shows, held on `AppState` so it outlives the view.
 #[derive(Debug, Clone, Default)]
 pub struct BrainData {
-    pub records: BrainLoad<Vec<NoteRecord>>,
-    pub pins: BrainLoad<Vec<PinnedInstruction>>,
-    pub changes: BrainLoad<Vec<BrainChange>>,
-    pub skills: BrainLoad<Vec<SkillRecord>>,
-    pub undo: HashMap<String, UndoState>,
+    pub skills: Load<Vec<SkillRecord>>,
     /// Bumped by each load; an answer from an older load is dropped.
     generation: u64,
 }
 
 impl BrainData {
     pub fn needs_load(&self) -> bool {
-        matches!(self.records, BrainLoad::Idle)
+        matches!(self.skills, Load::Idle)
     }
 
-    /// Starts a load of every source and returns its generation.
+    /// Starts a load and returns its generation.
     pub fn begin_load(&mut self) -> u64 {
         self.generation += 1;
-        self.records.mark_loading();
-        self.pins.mark_loading();
-        self.changes.mark_loading();
         self.skills.mark_loading();
         self.generation
     }
@@ -193,112 +55,6 @@ impl BrainData {
     pub fn is_current(&self, generation: u64) -> bool {
         self.generation == generation
     }
-
-    pub fn changes_or_empty(&self) -> &[BrainChange] {
-        self.changes.ready().map_or(&[], Vec::as_slice)
-    }
-}
-
-// ---- Tabs, filters
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum BrainTab {
-    #[default]
-    Memory,
-    /// What changed in Memory, newest first, with Undo.
-    History,
-    Skills,
-}
-
-impl BrainTab {
-    pub const ALL: [Self; 3] = [Self::Memory, Self::History, Self::Skills];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Memory => "Memory",
-            Self::History => "History",
-            Self::Skills => "Skills",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum EntryStatus {
-    #[default]
-    InUse,
-    Retired,
-}
-
-impl EntryStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::InUse => "In Use",
-            Self::Retired => "Retired",
-        }
-    }
-}
-
-// ---- Memory entries
-
-/// A note or pin as the Memory list shows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MemoryEntry {
-    /// The note id or pin id.
-    pub id: String,
-    /// The user's own words, rather than a note a bot took.
-    pub pinned: bool,
-    /// What the note is about, as a heading, when its bot named a topic.
-    pub topic: Option<String>,
-    /// The bot that took the note.
-    pub noted_by: Option<String>,
-    pub text: String,
-    pub status: EntryStatus,
-    pub updated_at: String,
-    search: String,
-}
-
-/// The bot that took a note, from its `agent:<id>` target.
-pub fn noted_by(record: &NoteRecord) -> Option<&str> {
-    let bot = record.target.as_deref()?.strip_prefix("agent:")?;
-    (!bot.is_empty()).then_some(bot)
-}
-
-/// A note's topic as a heading; the catch-all topics say nothing about it.
-fn topic(attribute: &str) -> Option<String> {
-    let topic = sentence_case(attribute);
-    (!matches!(topic.as_str(), "" | "Notes" | "Rules")).then_some(topic)
-}
-
-pub fn memory_entries(records: &[NoteRecord], pins: &[PinnedInstruction]) -> Vec<MemoryEntry> {
-    let from_records = records.iter().map(|record| MemoryEntry {
-        id: record.id.clone(),
-        pinned: false,
-        topic: topic(&record.attribute),
-        noted_by: noted_by(record).map(str::to_owned),
-        text: record.text.clone(),
-        status: EntryStatus::InUse,
-        updated_at: record.updated_at.clone(),
-        search: [record.text.as_str(), &record.attribute]
-            .join("\n")
-            .to_lowercase(),
-    });
-    let from_pins = pins.iter().map(|pin| MemoryEntry {
-        id: pin.id.clone(),
-        pinned: true,
-        topic: None,
-        noted_by: None,
-        text: pin.text.clone(),
-        status: if pin.superseded_by.is_some() {
-            EntryStatus::Retired
-        } else {
-            EntryStatus::InUse
-        },
-        updated_at: pin.updated_at.clone(),
-        search: [pin.text.as_str(), &pin.subject, &pin.attribute]
-            .join("\n")
-            .to_lowercase(),
-    });
-    from_records.chain(from_pins).collect()
 }
 
 /// Whether every word of `query` is in `haystack` (already lowercase).
@@ -306,195 +62,6 @@ fn matches_words(query: &str, haystack: &str) -> bool {
     query
         .split_whitespace()
         .all(|word| haystack.contains(&word.to_lowercase()))
-}
-
-/// Memory in one look: the user's instructions, the bots' notes, and what is no longer used.
-#[derive(Debug, Default)]
-pub struct Overview<'a> {
-    pub instructions: Vec<&'a MemoryEntry>,
-    pub notes: Vec<&'a MemoryEntry>,
-    pub retired: Vec<&'a MemoryEntry>,
-}
-
-impl Overview<'_> {
-    pub fn is_empty(&self) -> bool {
-        self.instructions.is_empty() && self.notes.is_empty() && self.retired.is_empty()
-    }
-}
-
-/// Sorts the entries `query` matches into an [`Overview`], the latest change first in each part.
-pub fn overview<'a>(entries: &'a [MemoryEntry], query: &str) -> Overview<'a> {
-    let mut shown: Vec<&MemoryEntry> = entries
-        .iter()
-        .filter(|e| matches_words(query, &e.search))
-        .collect();
-    shown.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-    let (used, retired): (Vec<_>, Vec<_>) = shown
-        .into_iter()
-        .partition(|e| e.status == EntryStatus::InUse);
-    let (instructions, notes) = used.into_iter().partition(|e| e.pinned);
-    Overview {
-        instructions,
-        notes,
-        retired,
-    }
-}
-
-// ---- Inline code
-
-/// A run of an item's text: plain, or code the bots wrote between backticks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextSpan {
-    pub text: String,
-    pub code: bool,
-}
-
-impl TextSpan {
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            code: false,
-        }
-    }
-
-    pub fn code(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            code: true,
-        }
-    }
-}
-
-/// Splits `text` at matched backticks; an unmatched or empty pair stays as written.
-pub fn inline_code(text: &str) -> Vec<TextSpan> {
-    let mut spans: Vec<TextSpan> = Vec::new();
-    let push_text = |spans: &mut Vec<TextSpan>, part: &str| {
-        if part.is_empty() {
-            return;
-        }
-        match spans.last_mut() {
-            Some(last) if !last.code => last.text.push_str(part),
-            _ => spans.push(TextSpan::text(part)),
-        }
-    };
-    let mut rest = text;
-    while let Some(open) = rest.find('`') {
-        let after = &rest[open + 1..];
-        match after.find('`') {
-            Some(close) if close > 0 => {
-                push_text(&mut spans, &rest[..open]);
-                spans.push(TextSpan::code(&after[..close]));
-                rest = &after[close + 1..];
-            }
-            _ => {
-                push_text(&mut spans, &rest[..=open]);
-                rest = after;
-            }
-        }
-    }
-    push_text(&mut spans, rest);
-    spans
-}
-
-/// The text without its backticks, for one-line rows.
-pub fn plain_text(text: &str) -> String {
-    inline_code(text)
-        .into_iter()
-        .map(|span| span.text)
-        .collect()
-}
-
-/// The text as wrap units: words split at whitespace outside code, with a code span and the
-/// punctuation touching it kept together.
-pub fn quote_words(text: &str) -> Vec<Vec<TextSpan>> {
-    let mut words: Vec<Vec<TextSpan>> = Vec::new();
-    let mut current: Vec<TextSpan> = Vec::new();
-    for span in inline_code(text) {
-        if span.code {
-            current.push(span);
-            continue;
-        }
-        let mut parts = span.text.split(char::is_whitespace).peekable();
-        while let Some(part) = parts.next() {
-            if !part.is_empty() {
-                current.push(TextSpan::text(part));
-            }
-            // Whitespace follows every part but the last: the word ends there.
-            if parts.peek().is_some() && !current.is_empty() {
-                words.push(std::mem::take(&mut current));
-            }
-        }
-    }
-    if !current.is_empty() {
-        words.push(current);
-    }
-    words
-}
-
-// ---- Changelog
-
-fn touches(change: &BrainChange, id: &str) -> bool {
-    change.record_id.as_deref() == Some(id)
-        || change.pin_id.as_deref() == Some(id)
-        || (change.kind == "pin" && change.record_id.is_none() && change.id == id)
-}
-
-/// An entry's changelog, oldest first.
-pub fn entry_history<'a>(id: &str, changes: &'a [BrainChange]) -> Vec<&'a BrainChange> {
-    let mut history: Vec<&BrainChange> = changes.iter().filter(|c| touches(c, id)).collect();
-    history.sort_by(|left, right| left.at.cmp(&right.at));
-    history
-}
-
-/// The changelog for History, newest first.
-pub fn filter_changes<'a>(changes: &'a [BrainChange], query: &str) -> Vec<&'a BrainChange> {
-    let mut shown: Vec<&BrainChange> = changes
-        .iter()
-        .filter(|c| {
-            let haystack = [
-                c.text.as_deref(),
-                c.previous_text.as_deref(),
-                c.original_text.as_deref(),
-                c.reason.as_deref(),
-                c.attribute.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n")
-            .to_lowercase();
-            matches_words(query, &haystack)
-        })
-        .collect();
-    // Times from different zones do not sort as text.
-    shown.sort_by_key(|change| std::cmp::Reverse(DateTime::parse_from_rfc3339(&change.at).ok()));
-    shown
-}
-
-/// What a change did, after its actor's name: "Dreamer merged older memories into it".
-pub fn change_phrase(change: &BrainChange) -> String {
-    match change.operation.as_str() {
-        "add" => "added it",
-        "split" => "split it from a broader memory",
-        "merge" => "merged older memories into it",
-        "rephrase" | "pin_rephrase" => "reworded it",
-        "retire" | "pin_retire" => "retired it",
-        "return" => "brought it back",
-        "reclassify" => "moved it between short- and long-term",
-        "delete" | "pin_delete" => "deleted it",
-        "pin_add" if change.actor == "main" => "pinned your words",
-        "pin_add" => "pinned it",
-        _ => return format!("{} it", action_label(&change.action).to_lowercase()),
-    }
-    .to_owned()
-}
-
-/// The text a rewording replaced; a merge's inputs are not one text, so it has none.
-pub fn change_was(change: &BrainChange) -> Option<&str> {
-    matches!(change.operation.as_str(), "rephrase" | "pin_rephrase")
-        .then_some(change.previous_text.as_deref())
-        .flatten()
-        .filter(|text| !text.trim().is_empty())
 }
 
 /// What Esc does next on the Brain page.
@@ -516,39 +83,6 @@ pub fn escape_step(inspector_open: bool, search_shown: bool, query: &str) -> Opt
     }
 }
 
-pub fn can_undo(change: &BrainChange, state: Option<&UndoState>) -> bool {
-    change.undoable
-        && change.undone_at.is_none()
-        && !matches!(state, Some(UndoState::Pending | UndoState::Done))
-}
-
-/// The three reasons the server takes for an undo, with their menu labels.
-pub const UNDO_REASONS: [(&str, &str); 3] = [
-    ("wrong", "Undo: It Is Wrong"),
-    ("unclear", "Undo: It Is Unclear"),
-    ("not_now", "Undo: Not Now"),
-];
-
-/// A refused undo as one sentence: 409 means the change can no longer be undone.
-pub fn undo_error(status: Option<u16>, message: &str) -> String {
-    let message = message.trim();
-    // The client keeps only the status for most server errors; say what that status means.
-    let generic = message.starts_with("Server returned HTTP");
-    match (status, message.is_empty() || generic) {
-        (Some(409), true) => {
-            "Can't undo this: it changed since, or it can no longer be undone.".to_owned()
-        }
-        (Some(code), true) if generic => {
-            format!("Couldn't undo. The server returned an error (HTTP {code}).")
-        }
-        (_, true) => "Couldn't undo. Try again.".to_owned(),
-        (Some(409), false) => format!("Can't undo this: {message}"),
-        (_, false) => format!("Couldn't undo: {message}"),
-    }
-}
-
-// ---- Labels
-
 /// A server key or name as a heading: "package_manager" and "package-manager" are "Package manager".
 pub fn sentence_case(text: &str) -> String {
     let text = text.replace(['_', '-'], " ");
@@ -559,60 +93,6 @@ pub fn sentence_case(text: &str) -> String {
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
 }
-
-pub fn actor_label(actor: &str) -> String {
-    match actor {
-        "dreamer" => "Dreamer".to_owned(),
-        "main" => "Dino".to_owned(),
-        "operator" => "Operator".to_owned(),
-        other => sentence_case(other),
-    }
-}
-
-pub fn action_label(action: &str) -> &str {
-    match action {
-        "added" => "Added",
-        "edited" => "Edited",
-        "retired" => "Retired",
-        "deleted" => "Deleted",
-        other => other,
-    }
-}
-
-// ---- Time
-
-fn parse_at<Tz: TimeZone>(iso: &str, now: &DateTime<Tz>) -> Option<DateTime<Tz>> {
-    DateTime::parse_from_rfc3339(iso)
-        .ok()
-        .map(|at| at.with_timezone(&now.timezone()))
-}
-
-/// "12 Nov", or "12 Nov 2025" outside the current year; "Today" for today.
-pub fn format_day<Tz: TimeZone>(iso: &str, now: &DateTime<Tz>) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    match parse_at(iso, now) {
-        Some(at) if at.date_naive() == now.date_naive() => "Today".to_owned(),
-        Some(at) if at.year() == now.year() => at.format("%-d %b").to_string(),
-        Some(at) => at.format("%-d %b %Y").to_string(),
-        None => iso.to_owned(),
-    }
-}
-
-/// A changelog time: "16:42" today, else the day.
-pub fn format_when<Tz: TimeZone>(iso: &str, now: &DateTime<Tz>) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    match parse_at(iso, now) {
-        Some(at) if at.date_naive() == now.date_naive() => at.format("%H:%M").to_string(),
-        Some(_) => format_day(iso, now),
-        None => iso.to_owned(),
-    }
-}
-
-// ---- Skills
 
 /// Yours and built-in skills matching `query`, each by name.
 pub fn group_skills<'a>(
@@ -630,19 +110,6 @@ pub fn group_skills<'a>(
         .collect();
     shown.sort_by(|left, right| left.name.cmp(&right.name));
     shown.into_iter().partition(|s| !s.is_built_in)
-}
-
-/// Percent-escapes everything but `A-Z a-z 0-9 - _ . ~` for a URL path segment.
-pub fn path_segment(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]

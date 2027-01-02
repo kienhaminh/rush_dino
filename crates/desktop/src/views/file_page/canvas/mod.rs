@@ -5,7 +5,6 @@
 
 mod arrange;
 mod board;
-mod cursors;
 mod deck;
 #[cfg(all(test, feature = "visual-snapshot"))]
 mod deck_tests;
@@ -262,13 +261,11 @@ impl FilePage {
                                 }
                             }
                         }
-                        let placed = this.canvas.placed();
                         let slide = this.canvas.slide.clone();
-                        let added = this.canvas.apply_detail(detail);
+                        let _ = this.canvas.apply_detail(detail);
                         if this.canvas.slide != slide {
                             this.live.let_go();
                         }
-                        this.note_moved_frames(&placed);
                         this.canvas_editor
                             .versions
                             .retain(|key, _| this.canvas.frames.contains_key(key));
@@ -291,7 +288,6 @@ impl FilePage {
                                 .map(|f| f.path.clone());
                             this.canvas.select_frame(first);
                         }
-                        this.note_new_frames(added);
                         this.load_frames(cx);
                         this.load_frame_versions(cx);
                     }
@@ -362,7 +358,6 @@ impl FilePage {
                         _ => FrameContent::Failed,
                     };
                     this.canvas.frames.insert(key.clone(), content);
-                    this.note_frame_read(&key);
                     this.draw_next(cx);
                 },
             );
@@ -706,15 +701,6 @@ impl FilePage {
             self.board.raster_density = density;
             self.redraw_for_zoom(cx);
         }
-        let zoom = self.canvas.zoom() as f32;
-        let cursors = self.render_cursors(
-            &placed,
-            (MARGIN, MARGIN + LABEL_SPACE),
-            zoom,
-            rush,
-            window,
-            cx,
-        );
         let entity = cx.entity().downgrade();
         let mouse_events = gpui::canvas(
             |_, _, _| (),
@@ -755,7 +741,7 @@ impl FilePage {
             .size_full()
             .child(mouse_events)
             .children(sidebar)
-            .child(beside(self.render_board(cursors, layers_open, rush, cx)))
+            .child(beside(self.render_board(layers_open, rush, cx)))
             .into_any_element()
     }
 
@@ -934,10 +920,9 @@ impl FilePage {
             .into_any_element()
     }
 
-    /// The page's frames on the board, with the bots' cursors over them.
+    /// The page's frames on the board.
     fn render_board(
         &self,
-        cursors: Vec<AnyElement>,
         layers_open: bool,
         rush: RushTheme,
         cx: &mut Context<Self>,
@@ -950,12 +935,10 @@ impl FilePage {
             let frame = placed.iter().find(|p| &p.frame.path == path)?;
             canvas.selection_bounds(&frame.frame)
         });
-        let mut cursors = Some(cursors);
         let body = if placed.is_empty() {
             div()
                 .size_full()
                 .child(self.render_no_frames(rush, cx))
-                .children(cursors.take().unwrap_or_default())
                 .into_any_element()
         } else {
             let width = placed
@@ -1262,8 +1245,7 @@ impl FilePage {
                                 this.select_frame(None, cx);
                             }),
                         ))
-                        .children(children)
-                        .children(cursors.take().unwrap_or_default()),
+                        .children(children),
                 )
                 .into_any_element()
         };

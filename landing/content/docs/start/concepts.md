@@ -13,7 +13,7 @@ RushDino is built for a single operator. Everything — your conversation histor
 
 ## Workspaces
 
-- **[Spaces & Files](../guides/spaces.md):** Organize project files in **My Space** and keep a dedicated team chat per file.
+- **[Space & Files](../guides/spaces.md):** Organize local files in **Space** and open them directly in built-in editors and viewers.
 - **[Music Studio](../guides/music.md):** Song projects inside a Space open in a shared studio for arranging sections, melodies, drum patterns, and mixing.
 
 ## Intelligence & learning

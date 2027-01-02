@@ -173,7 +173,6 @@ impl FilePage {
             layout: layout.clone(),
             rush,
         };
-        let (marks, store) = (self.table_marks(&layout), self.marks.clone());
         let field = self.table_field(&layout, can_edit, &rush, window, cx);
         let dock = self.table_dock(&rush, cx);
         let page = cx.entity().downgrade();
@@ -200,10 +199,6 @@ impl FilePage {
                     move |bounds, window, _| {
                         let mut picture = picture;
                         picture.layout.view = (bounds.size.width.into(), bounds.size.height.into());
-                        for (key, name, area) in marks {
-                            let spot = picture.layout.bounds(area) + bounds.origin;
-                            store.add(key, name, spot, bounds);
-                        }
                         let edges = picture.edges(bounds, window);
                         (picture, edges, page)
                     },
@@ -312,27 +307,6 @@ impl FilePage {
                 .child(field)
                 .into_any_element(),
         )
-    }
-
-    /// Where the bots' cursors can rest: on the cells they changed, and on the columns by name.
-    fn table_marks(&self, layout: &Layout) -> Vec<(String, String, Area)> {
-        let Some(table) = self.table() else {
-            return Vec::new();
-        };
-        let changed = self
-            .cursors
-            .cursors
-            .iter()
-            .filter_map(|cursor| self.cursors.last_change(cursor))
-            .flat_map(|change| &change.spots)
-            .filter_map(|key| Some((key.clone(), String::new(), super::cells_of(key)?)));
-        let names = layout.cols_shown().filter(|_| table.has_names());
-        let names = names.map(|col| {
-            let place = Place::new(0, col);
-            let name = table.held().shown(place).into_owned();
-            (format!("column-{col}"), name, Area::between(place, place))
-        });
-        changed.chain(names).collect()
     }
 
     // ---- The pointer ----

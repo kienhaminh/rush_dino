@@ -71,7 +71,7 @@ impl FilePage {
         let span = viewport * (1u32 << zoom) as f32;
         let short = window.viewport_size().height < px(650.);
         let tracks = match &self.video.panels {
-            Some(panels) if !window.is_a11y_active() && self.cursors.cursors.is_empty() => {
+            Some(panels) if !window.is_a11y_active() => {
                 panels.tracks.update(cx, |tracks, _| tracks.span = span);
                 let layers = usize::from(!p.titles.is_empty() || !p.overlays.is_empty())
                     + usize::from(!p.captions.is_empty());
@@ -310,32 +310,33 @@ impl FilePage {
                     .children(mark)
             };
         if !p.titles.is_empty() || !p.overlays.is_empty() {
-            lanes = lanes.child(
-                div()
-                    .relative()
-                    .h(px(LAYER_HEIGHT))
-                    .children(p.overlays.iter().enumerate().map(|(i, o)| {
-                        layer(
-                            o.start,
-                            o.end,
-                            file_name(&o.path).to_owned(),
-                            rush.series.magenta,
-                            self.mark(changes::picture(i), "Pictures"),
-                        )
-                    }))
-                    .children(p.titles.iter().enumerate().map(|(i, t)| {
-                        let mark = self.mark(changes::title(i), "Titles");
-                        layer(t.start, t.end, t.text.clone(), rush.series.indigo, mark)
-                    })),
-            );
+            lanes =
+                lanes.child(
+                    div()
+                        .relative()
+                        .h(px(LAYER_HEIGHT))
+                        .children(p.overlays.iter().map(|o| {
+                            layer(
+                                o.start,
+                                o.end,
+                                file_name(&o.path).to_owned(),
+                                rush.series.magenta,
+                                None,
+                            )
+                        }))
+                        .children(p.titles.iter().map(|t| {
+                            layer(t.start, t.end, t.text.clone(), rush.series.indigo, None)
+                        })),
+                );
         }
         if !p.captions.is_empty() {
-            lanes = lanes.child(div().relative().h(px(LAYER_HEIGHT)).children(
-                p.captions.iter().enumerate().map(|(i, c)| {
-                    let mark = self.mark(changes::caption(i), "Captions");
-                    layer(c.start, c.end, c.text.clone(), rush.series.green, mark)
-                }),
-            ));
+            lanes = lanes.child(
+                div().relative().h(px(LAYER_HEIGHT)).children(
+                    p.captions
+                        .iter()
+                        .map(|c| layer(c.start, c.end, c.text.clone(), rush.series.green, None)),
+                ),
+            );
         }
         let lane_height = if short { 56. } else { 80. };
         let clip_track = div()
@@ -450,7 +451,7 @@ impl FilePage {
                         );
                     }
                 }
-                cell.children(self.mark(changes::clip(i), format!("Clip {}", i + 1)))
+                cell
             }));
         lanes.child(clip_track).into_any_element()
     }

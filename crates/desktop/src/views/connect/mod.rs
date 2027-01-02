@@ -1,74 +1,20 @@
-use std::time::{Duration, Instant};
-
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement,
-    IntoElement, ParentElement, SharedString, Styled, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use gpui_component::{
-    Disableable, Sizable as _, WindowExt as _,
-    dialog::Dialog,
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    spinner::Spinner,
-    v_flex,
-};
-
+use gpui_component::{Disableable, WindowExt as _, dialog::Dialog, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::connect::ConnectCode;
-use crate::client::keychain::SECRET_STORE_LABEL;
-use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollResult};
-use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
-use crate::platform::fonts::MONO_FONT_FAMILY;
+use crate::client::profiles::{ServerKind, ServerProfile};
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, DialogWidth, DotTone, NOTE_HIDE_AFTER, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, ThemeButton, detail_heading, detail_list, dialog_footer, dialog_frame,
-    dialog_title, field_control, form_field, ghost_button, primary_button, secondary_button,
+    ThemeButton, detail_heading, detail_list, dialog_footer, dialog_frame, dialog_title,
+    ghost_button, primary_button, secondary_button,
 };
-
-const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
-
-#[cfg(feature = "visual-snapshot")]
-pub mod snapshot {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static WAITING_CODE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
-        static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
-    }
-
-    pub fn set_waiting(fixture: Option<(String, String)>) {
-        WAITING_CODE.with(|f| *f.borrow_mut() = fixture);
-    }
-
-    pub(super) fn current_waiting() -> Option<(String, String)> {
-        WAITING_CODE.with(|f| f.borrow().clone())
-    }
-
-    /// The form's error line, as a failed connect would leave it.
-    pub fn set_error(fixture: Option<String>) {
-        ERROR.with(|f| *f.borrow_mut() = fixture);
-    }
-
-    pub(super) fn current_error() -> Option<String> {
-        ERROR.with(|f| f.borrow().clone())
-    }
-}
-
-enum PairPhase {
-    Idle,
-    Starting,
-    Waiting {
-        pairing: ActivePairing,
-        started_at: Instant,
-        copied: bool,
-    },
-    Error(String),
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
@@ -79,18 +25,8 @@ enum Method {
 pub struct ServerConnectView {
     app_state: Entity<AppState>,
     show_recovery: bool,
-    code_input: Entity<InputState>,
-    url_input: Entity<InputState>,
-    device_name_input: Entity<InputState>,
     method: Option<Method>,
     copied_command: Option<&'static str>,
-    phase: PairPhase,
-    /// A used connect code is cleared at the next render (clearing needs the window).
-    clear_code: bool,
-    /// The server being connected to was paired by this form, so its Connect button is busy.
-    form_connecting: bool,
-    poll_task: Option<Task<()>>,
-    code_attempt: Option<(String, Option<String>, ed25519_dalek::SigningKey)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -100,7 +36,7 @@ impl ServerConnectView {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Entity<Self> {
-        let view = cx.new(|cx| Self::new(app_state, window, cx));
+        let view = cx.new(|cx| Self::new(app_state, cx));
         let form = view.clone();
         window.open_dialog(cx, move |dialog, window, cx| {
             form.update(cx, |this, cx| this.dialog(dialog, window, cx))
@@ -108,377 +44,31 @@ impl ServerConnectView {
         view
     }
 
-    fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("rdc1-…"));
-        let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://rushdino.example.com"));
-        let env_device_name = pairing::default_device_name_from_env();
-        let initial_default = env_device_name
-            .clone()
-            .unwrap_or_else(|| "RushDino Desktop".to_owned());
-        let device_name_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("MacBook Pro")
-                .default_value(initial_default.clone())
-        });
-        if env_device_name.is_none() {
-            let runtime = app_state.read(cx).runtime().clone();
-            cx.spawn_in(window, async move |this, cx| {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                runtime.spawn_blocking(move || {
-                    let _ = tx.send(pairing::default_device_name());
-                });
-                let Ok(resolved) = rx.await else {
-                    return;
-                };
-                if resolved == initial_default {
-                    return;
-                }
-                let _ = this.update_in(cx, |view, window, cx| {
-                    let untouched = view.device_name_input.read(cx).value() == initial_default
-                        && !view.device_name_input.focus_handle(cx).is_focused(window);
-                    if untouched {
-                        view.device_name_input.update(cx, |input, cx| {
-                            input.set_value(resolved, window, cx);
-                        });
-                    }
-                });
-            })
-            .detach();
-        }
-
-        // A pasted code carries the server address: fill it in.
-        let code_sub = cx.subscribe_in(
-            &code_input,
-            window,
-            |this, input, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.start_pair(cx),
-                InputEvent::Change => {
-                    if matches!(this.phase, PairPhase::Error(_)) {
-                        this.phase = PairPhase::Idle;
-                    }
-                    let pasted = ConnectCode::parse(&input.read(cx).value());
-                    if let Some(url) = pasted.and_then(|code| code.url) {
-                        this.url_input.update(cx, |field, cx| {
-                            if field.value() != url {
-                                field.set_value(url, window, cx);
-                            }
-                        });
-                    }
-                    cx.notify();
-                }
-                _ => {}
-            },
-        );
-        let mut subscriptions = vec![code_sub];
-        for input in [&url_input, &device_name_input] {
-            subscriptions.push(cx.subscribe(
-                input,
-                |this, _, event: &InputEvent, cx| match event {
-                    InputEvent::PressEnter { .. } => this.start_pair(cx),
-                    InputEvent::Change => {
-                        if matches!(this.phase, PairPhase::Error(_)) {
-                            this.phase = PairPhase::Idle;
-                        }
-                        cx.notify();
-                    }
-                    _ => {}
-                },
-            ));
-        }
+    fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let state_sub = cx.observe(&app_state, |this, state, cx| {
             let s = state.read(cx);
             let showing = s.connection_chooser_visible();
             if !showing {
                 this.method = None;
-                this.poll_task = None;
-                if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
-                    this.phase = PairPhase::Idle;
-                }
             }
             if showing {
                 cx.notify();
             }
         });
-
-        subscriptions.push(state_sub);
+        let show_recovery = {
+            let state = app_state.read(cx);
+            interrupted(state).is_some() || state.reconnecting()
+        };
         Self {
-            show_recovery: interrupted(app_state.read(cx)).is_some()
-                || app_state.read(cx).reconnecting(),
+            show_recovery,
             app_state,
-            code_input,
-            url_input,
-            device_name_input,
             method: None,
             copied_command: None,
-            phase: PairPhase::Idle,
-            clear_code: false,
-            form_connecting: false,
-            poll_task: None,
-            code_attempt: None,
-            _subscriptions: subscriptions,
+            _subscriptions: vec![state_sub],
         }
     }
 
-    fn has_code(&self, cx: &Context<Self>) -> bool {
-        !self.code_input.read(cx).value().trim().is_empty()
-    }
-
-    /// With a connect code: registers this desktop's key at once. Without one: starts a
-    /// 6-character pairing that someone approves on the server.
-    fn start_pair(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. })
-            || self.app_state.read(cx).pending_connect.is_some()
-        {
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        self.app_state
-            .update(cx, |state, _| state.cancel_local_attempt());
-        let code = if !self.has_code(cx) {
-            None
-        } else {
-            match ConnectCode::parse(&self.code_input.read(cx).value()) {
-                Some(code) => Some(code),
-                None => {
-                    self.phase = PairPhase::Error(
-                        "This connect code is incomplete. Copy the whole code from your server."
-                            .to_owned(),
-                    );
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-        let raw_url = code
-            .as_ref()
-            .and_then(|code| code.url.clone())
-            .unwrap_or_else(|| self.url_input.read(cx).value().to_string());
-        let base_url = match normalize_server_url(&raw_url) {
-            Ok(url) => url,
-            Err(message) => {
-                self.phase = PairPhase::Error(message.to_owned());
-                cx.notify();
-                return;
-            }
-        };
-        let device_name = self.device_name_input.read(cx).value().to_string();
-
-        self.poll_task = None;
-        self.phase = PairPhase::Starting;
-        cx.notify();
-
-        let runtime = self.app_state.read(cx).runtime().clone();
-        if let Some(code) = code {
-            let key = if let Some((url, pin, key)) = &self.code_attempt
-                && url == &base_url
-                && pin == &code.cert_sha256
-            {
-                key.clone()
-            } else {
-                match self
-                    .app_state
-                    .read(cx)
-                    .saved_device_key(&base_url, code.cert_sha256.as_deref())
-                {
-                    Ok(key) => key.unwrap_or_else(crate::client::credential::new_device_key),
-                    Err(error) => {
-                        self.phase = PairPhase::Error(error);
-                        cx.notify();
-                        return;
-                    }
-                }
-            };
-            self.code_attempt = Some((base_url.clone(), code.cert_sha256.clone(), key.clone()));
-            cx.spawn(async move |this, cx| {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                let url = base_url.clone();
-                runtime.spawn(async move {
-                    let res = pairing::connect_with_device_key(
-                        &url,
-                        &code.token,
-                        code.cert_sha256.as_deref(),
-                        &device_name,
-                        key,
-                    )
-                    .await;
-                    let _ = tx.send(res);
-                });
-                let Ok(result) = rx.await else {
-                    return;
-                };
-                let _ = this.update(cx, |view, cx| {
-                    view.phase = match result {
-                        Ok(connected) => match view.save_server(connected, base_url, cx) {
-                            Ok(()) => {
-                                view.code_attempt = None;
-                                view.clear_code = true;
-                                PairPhase::Idle
-                            }
-                            Err(err) => PairPhase::Error(err),
-                        },
-                        Err(message) => PairPhase::Error(message),
-                    };
-                    cx.notify();
-                });
-            })
-            .detach();
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            runtime.spawn(async move {
-                let res = pairing::start_pairing(&base_url, &device_name).await;
-                let _ = tx.send(res);
-            });
-            let Ok(result) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                match result {
-                    Ok(active) => {
-                        view.phase = PairPhase::Waiting {
-                            pairing: active.clone(),
-                            started_at: Instant::now(),
-                            copied: false,
-                        };
-                        view.poll_task = Some(view.spawn_poll_loop(active, cx));
-                    }
-                    Err(message) => {
-                        view.phase = PairPhase::Error(message);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn spawn_poll_loop(&self, active: ActivePairing, cx: &mut Context<Self>) -> Task<()> {
-        let app_state = self.app_state.clone();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(PAIR_POLL_INTERVAL).await;
-                let runtime = app_state.read_with(cx, |s, _| s.runtime().clone());
-                let poll_target = active.clone();
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                runtime.spawn(async move {
-                    let res = pairing::poll_pairing(&poll_target).await;
-                    let _ = tx.send(res);
-                });
-                let Ok(poll_result) = rx.await else {
-                    break;
-                };
-
-                let mut done = false;
-                let alive = this.update(cx, |view, cx| {
-                    let same_request = matches!(
-                        &view.phase,
-                        PairPhase::Waiting { pairing, .. } if pairing.request_id == active.request_id
-                    );
-                    if !same_request {
-                        done = true;
-                        return;
-                    }
-                    match poll_result {
-                        Ok(PairingPollResult::Pending) => {}
-                        Ok(PairingPollResult::Denied) => {
-                            done = true;
-                            view.poll_task = None;
-                            view.phase = PairPhase::Error(
-                                "Pairing request was denied on the server.".to_owned(),
-                            );
-                        }
-                        Ok(PairingPollResult::ExpiredOrUnauthorized) => {
-                            done = true;
-                            view.poll_task = None;
-                            view.phase = PairPhase::Error(
-                                "Pairing code expired. Start a new pairing request.".to_owned(),
-                            );
-                        }
-                        Ok(PairingPollResult::Approved(connected)) => {
-                            done = true;
-                            view.poll_task = None;
-                            let saved = view.save_server(connected, active.base_url.clone(), cx);
-                            view.phase = match saved {
-                                Ok(()) => PairPhase::Idle,
-                                Err(err) => PairPhase::Error(err),
-                            };
-                        }
-                        Err(err) => {
-                            done = true;
-                            view.poll_task = None;
-                            view.phase = PairPhase::Error(err);
-                        }
-                    }
-                    cx.notify();
-                });
-
-                if alive.is_err() || done {
-                    break;
-                }
-            }
-        })
-    }
-
-    /// Saves the server that accepted this desktop and starts connecting to it; the dialog
-    /// closes once it answers.
-    fn save_server(
-        &mut self,
-        connected: ConnectedServer,
-        base_url: String,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let saved = self.app_state.update(cx, |state, cx| {
-            state.complete_remote_pairing(
-                connected.server_name,
-                base_url,
-                &connected.credential,
-                connected.cert_sha256,
-                cx,
-            )
-        });
-        self.form_connecting = saved.is_ok();
-        saved
-    }
-
-    fn cancel_pair(&mut self, cx: &mut Context<Self>) {
-        self.poll_task = None;
-        self.phase = PairPhase::Idle;
-        cx.notify();
-    }
-
-    fn copy_approve_command(&mut self, code: &str, cx: &mut Context<Self>) {
-        let cmd = format!("rushdino pair approve {code}");
-        cx.write_to_clipboard(ClipboardItem::new_string(cmd));
-        if let PairPhase::Waiting { copied, .. } = &mut self.phase {
-            *copied = true;
-        }
-        let code = code.to_owned();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTE_HIDE_AFTER).await;
-            let _ = this.update(cx, |view, cx| {
-                if let PairPhase::Waiting {
-                    pairing, copied, ..
-                } = &mut view.phase
-                    && pairing.code == code
-                {
-                    *copied = false;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-}
-
-impl ServerConnectView {
-    fn dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) -> Dialog {
-        if std::mem::take(&mut self.clear_code) {
-            self.code_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
+    fn dialog(&mut self, dialog: Dialog, _window: &mut Window, cx: &mut Context<Self>) -> Dialog {
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
@@ -493,13 +83,7 @@ impl ServerConnectView {
             .cloned()
             .collect();
         let reconnecting = state.reconnecting();
-        // A server being reached keeps the dialog open; the server in use runs until then.
         let connecting = state.pending_connect.is_some();
-        if !connecting {
-            self.form_connecting = false;
-        }
-        let form_connecting = self.form_connecting;
-        let pairing_busy = matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
         let recovery = interrupted(state);
         let recovering = recovery.is_some() || reconnecting;
         self.show_recovery &= recovering;
@@ -510,7 +94,6 @@ impl ServerConnectView {
         let local_busy = state.local_connecting;
         #[cfg(not(target_os = "macos"))]
         let local_available = state.local_binary_available;
-        // Off macOS this computer's server starts from the dialog, which waits for it.
         #[cfg(not(target_os = "macos"))]
         let local_busy = state.reconnecting()
             && state
@@ -527,50 +110,21 @@ impl ServerConnectView {
             .as_ref()
             .map(|s| s.kind)
             .or_else(|| state.saved_servers.active_profile().map(|p| p.kind));
-        let method = self
-            .method
-            .unwrap_or(if !crate::state::REMOTE_SERVERS_ENABLED {
-                Method::Local
-            } else {
-                match preferred {
-                    Some(ServerKind::Local) => Method::Local,
-                    Some(ServerKind::Remote) => Method::Remote,
-                    None if !saved_profiles.is_empty()
-                        || (!cfg!(target_os = "macos") && !local_available) =>
-                    {
-                        Method::Remote
-                    }
-                    None => Method::Local,
-                }
-            });
-        let busy = local_busy || pairing_busy || connecting;
+        let method = self.method.unwrap_or(Method::Local);
+        let busy = local_busy || connecting;
         #[cfg(target_os = "macos")]
         let local_folder = state.local_data_folder.clone();
 
-        #[cfg(feature = "visual-snapshot")]
-        let snapshot_waiting = snapshot::current_waiting();
-        #[cfg(not(feature = "visual-snapshot"))]
-        let snapshot_waiting: Option<(String, String)> = None;
-
-        let saved_group =
-            (!show_recovery && !pairing_busy && !saved_profiles.is_empty()).then(|| {
-                render_saved_group(
-                    self.app_state.clone(),
-                    &saved_profiles,
-                    state,
-                    recovering,
-                    busy,
-                    &rush,
-                )
-            });
-        let waiting = match &self.phase {
-            PairPhase::Waiting {
-                pairing, copied, ..
-            } => Some((pairing.code.clone(), *copied)),
-            _ => snapshot_waiting
-                .as_ref()
-                .map(|(_, code)| (code.clone(), false)),
-        };
+        let saved_group = (!show_recovery && !saved_profiles.is_empty()).then(|| {
+            render_saved_group(
+                self.app_state.clone(),
+                &saved_profiles,
+                state,
+                recovering,
+                busy,
+                &rush,
+            )
+        });
         let title = crate::shell::window_drag(h_flex().id("server-connect-title"))
             .gap_2()
             .items_center()
@@ -585,10 +139,8 @@ impl ServerConnectView {
             } else {
                 "Connect to RushDino"
             }));
-        // Leaving while a server is being reached drops that attempt; pairing has its own Cancel.
-        let can_dismiss = can_close && !pairing_busy && !local_busy;
+        let can_dismiss = can_close && !local_busy;
         let cancel = self.app_state.clone();
-        let enter = cx.entity();
         let frame = dialog_frame(crate::theme::titled(dialog, title), DialogWidth::Large, cx)
             .close_button(false)
             .overlay(can_close)
@@ -597,24 +149,14 @@ impl ServerConnectView {
                 if can_dismiss {
                     cancel.update(cx, |s, cx| s.close_server_connect(cx));
                 }
-                // The shell closes the dialog once the chooser is no longer visible.
                 false
             })
-            .on_ok(move |_, _, cx| {
-                if crate::state::REMOTE_SERVERS_ENABLED
-                    && !show_recovery
-                    && method != Method::Local
-                    && !busy
-                {
-                    enter.update(cx, |view, cx| view.start_pair(cx));
-                }
-                false
-            });
+            .on_ok(move |_, _, _| false);
 
         let app = self.app_state.clone();
         let back = secondary_button("server-connect-back")
             .label(if can_close { "Cancel" } else { "Open Settings" })
-            .disabled(pairing_busy || local_busy)
+            .disabled(local_busy)
             .on_click(move |_, _, cx| {
                 app.update(cx, |s, cx| {
                     if can_close {
@@ -676,8 +218,6 @@ impl ServerConnectView {
                         .w_full()
                         .gap_3()
                         .child(server)
-                        // While it reconnects the button says so; the last reason comes back only
-                        // if it fails again.
                         .children(recovery.map(|reason| {
                             error_block(
                                 &app,
@@ -709,9 +249,6 @@ impl ServerConnectView {
         }
         let footer = dialog_footer().child(back);
         let panel = match method {
-            Method::Remote if crate::state::REMOTE_SERVERS_ENABLED => {
-                render_remote_group(self, &rush, snapshot_waiting, cx)
-            }
             Method::Remote => render_remote_coming_soon(&rush),
             Method::Local if local_available => render_local_group(
                 #[cfg(target_os = "macos")]
@@ -723,14 +260,44 @@ impl ServerConnectView {
                 let initialized = local_folder.is_some();
                 #[cfg(not(target_os = "macos"))]
                 let initialized = false;
-                v_flex().w_full().gap_3()
-                    .child(guide_header("Start a Local Server", if cfg!(target_os="windows") {"windows"} else if cfg!(target_os="macos") {"macos"} else {"remote"}, &rush))
-                    .when(!initialized, |el| el.child(crate::theme::note("Install the RushDino CLI using the setup guide. For a new server, open a terminal and run this once.", &rush))
-                        .child(self.command("rushdino init", &rush, cx)))
-                    .child(crate::theme::note("Start the server in a terminal on this computer.", &rush))
+                v_flex()
+                    .w_full()
+                    .gap_3()
+                    .child(guide_header(
+                        "Start a Local Server",
+                        if cfg!(target_os = "windows") {
+                            "windows"
+                        } else if cfg!(target_os = "macos") {
+                            "macos"
+                        } else {
+                            "remote"
+                        },
+                        &rush,
+                    ))
+                    .when(!initialized, |el| {
+                        el.child(crate::theme::note(
+                            "Install the RushDino CLI using the setup guide. For a new server, open a terminal and run this once.",
+                            &rush,
+                        ))
+                        .child(self.command("rushdino init", &rush, cx))
+                    })
+                    .child(crate::theme::note(
+                        "Start the server in a terminal on this computer.",
+                        &rush,
+                    ))
                     .child(self.command("rushdino start", &rush, cx))
-                    .when(cfg!(target_os="macos"), |el| el.child(crate::theme::loading_line("Looking for a local server…", &rush)))
-                    .when(!cfg!(target_os="macos"), |el| el.child(crate::theme::note("Reopen RushDino Desktop after installing the CLI.", &rush)))
+                    .when(cfg!(target_os = "macos"), |el| {
+                        el.child(crate::theme::loading_line(
+                            "Looking for a local server…",
+                            &rush,
+                        ))
+                    })
+                    .when(!cfg!(target_os = "macos"), |el| {
+                        el.child(crate::theme::note(
+                            "Reopen RushDino Desktop after installing the CLI.",
+                            &rush,
+                        ))
+                    })
             }
         };
         let error = local_error.map(|msg| {
@@ -746,29 +313,11 @@ impl ServerConnectView {
             .w_full()
             .flex_none()
             .gap_4()
-            .when(waiting.is_none(), |body| {
-                body.children(error)
-                    .children(saved_group)
-                    .child(method_choices(method, busy, &rush, cx))
-            })
+            .children(error)
+            .children(saved_group)
+            .child(method_choices(method, busy, &rush, cx))
             .child(panel);
         let frame = frame.child(body);
-        if let Some((code, copied)) = waiting {
-            return frame.footer(
-                dialog_footer()
-                    .child(
-                        crate::theme::cancel_button("server-pair-cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_pair(cx))),
-                    )
-                    .child(
-                        secondary_button("server-pair-copy")
-                            .label(if copied { "Copied" } else { "Copy Command" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_approve_command(&code, cx)
-                            })),
-                    ),
-            );
-        }
 
         let footer = match method {
             Method::Local if local_available => {
@@ -779,22 +328,43 @@ impl ServerConnectView {
                         .on_click(move |_, _, cx| app.update(cx, |s, cx| s.use_local_server(cx))),
                 )
             }
-            Method::Local => footer,
-            Method::Remote if !crate::state::REMOTE_SERVERS_ENABLED => footer,
-            Method::Remote => {
-                let label = if self.has_code(cx) {
-                    "Connect"
-                } else {
-                    "Pair Server"
-                };
-                footer.child(
-                    connect_button("server-pair-start", label, pairing_busy || form_connecting)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.start_pair(cx))),
-                )
-            }
+            Method::Local | Method::Remote => footer,
         };
         frame.footer(footer)
+    }
+
+    fn command(
+        &self,
+        command: &'static str,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let copied = self.copied_command == Some(command);
+        let copy = crate::theme::action_icon(
+            command,
+            if copied {
+                KitIcon::Check
+            } else {
+                KitIcon::Copy
+            },
+            if copied { "Copied" } else { "Copy command" },
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+            this.copied_command = Some(command);
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(NOTE_HIDE_AFTER).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.copied_command == Some(command) {
+                        this.copied_command = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }));
+        crate::theme::command_field(command, copy, rush)
     }
 }
 
@@ -827,7 +397,6 @@ fn method_choices(
         move |kind, _, cx| {
             view.update(cx, |this, cx| {
                 this.method = Some(kind);
-                this.phase = PairPhase::Idle;
                 cx.notify();
             })
         },
@@ -873,109 +442,12 @@ fn render_remote_coming_soon(rush: &RushTheme) -> gpui::Div {
         ))
 }
 
-fn render_remote_group(
-    view: &mut ServerConnectView,
-    rush: &RushTheme,
-    snapshot_waiting: Option<(String, String)>,
-    cx: &mut Context<ServerConnectView>,
-) -> gpui::Div {
-    let waiting = snapshot_waiting.is_some() || matches!(view.phase, PairPhase::Waiting { .. });
-    // The waiting panel is a status card; the pairing form sits on the page itself, since fields
-    // never go inside a list's `item` fill.
-    let content = if let Some((url, code)) = snapshot_waiting {
-        detail_list([render_waiting_panel(&url, &code, 114, rush)], rush)
-    } else {
-        match &view.phase {
-            PairPhase::Waiting {
-                pairing,
-                started_at,
-                ..
-            } => {
-                let elapsed = started_at.elapsed().as_secs();
-                let remaining = pairing.expires_in_secs.saturating_sub(elapsed);
-                detail_list(
-                    [render_waiting_panel(
-                        &pairing.base_url,
-                        &pairing.code,
-                        remaining,
-                        rush,
-                    )],
-                    rush,
-                )
-            }
-            _ => {
-                let error_msg = match &view.phase {
-                    PairPhase::Error(msg) => Some(msg.clone()),
-                    _ => None,
-                };
-                #[cfg(feature = "visual-snapshot")]
-                let error_msg = error_msg.or_else(snapshot::current_error);
-                div()
-                    .w_full()
-                    .child(render_form_panel(view, error_msg.as_deref(), rush, cx))
-            }
-        }
-    };
-
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .when(!waiting, |el| {
-            el.child(guide_header("Get a One-Time Code", "remote", rush))
-                .child(crate::theme::note(
-                    "Run this on your server, then paste the code below to fill in the address.",
-                    rush,
-                ))
-                .child(view.command("rushdino connect-code", rush, cx))
-        })
-        .child(content)
-}
-
 fn connect_button(id: &'static str, label: &'static str, busy: bool) -> ThemeButton {
     primary_button(id)
         .label(if busy { "Connecting…" } else { label })
         .disabled(busy)
 }
 
-fn render_form_panel(
-    view: &ServerConnectView,
-    error: Option<&str>,
-    rush: &RushTheme,
-    cx: &mut Context<ServerConnectView>,
-) -> gpui::AnyElement {
-    let with_code = view.has_code(cx);
-    v_flex()
-        .w_full()
-        .pt_1()
-        .gap_3()
-        .child(form_field(
-            "Connect code",
-            field_control(Input::new(&view.code_input), rush),
-            rush,
-        ))
-        .child(form_field(
-            "Server address",
-            field_control(Input::new(&view.url_input), rush),
-            rush,
-        ))
-        .child(form_field(
-            "Device name",
-            field_control(Input::new(&view.device_name_input), rush),
-            rush,
-        ))
-        .when_some(error, |this, msg| {
-            let action = compat_action(&view.app_state, Some(msg), cx);
-            this.child(error_block(&view.app_state, msg, action, rush))
-        })
-        .child(crate::theme::note(if with_code {
-            SharedString::from(format!("This computer gets its own key, kept in {SECRET_STORE_LABEL}."))
-        } else {
-            "If your server supports manual pairing, enter its address and leave the code blank.".into()
-        },rush))
-        .into_any_element()
-}
-
-/// The update button for an error message `check_server_compat` wrote, if it is one.
 fn compat_action(
     app_state: &Entity<AppState>,
     msg: Option<&str>,
@@ -985,8 +457,6 @@ fn compat_action(
     app_state.read(cx).compat_button(issue)
 }
 
-/// The error line; for a message `check_server_compat` wrote it adds the same button the
-/// footer's update popover offers (update the app, or copy the server's update command).
 fn error_block(
     app_state: &Entity<AppState>,
     msg: &str,
@@ -1012,95 +482,6 @@ fn error_block(
         .into_any_element()
 }
 
-fn render_waiting_panel(
-    base_url: &str,
-    code: &str,
-    remaining_secs: u64,
-    rush: &RushTheme,
-) -> gpui::AnyElement {
-    let approve_cmd = format!("rushdino pair approve {code}");
-
-    v_flex()
-        .w_full()
-        .p_4()
-        .gap_3()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(Spinner::new().small().color(rush.accent))
-                        .child(
-                            div()
-                                .type_size(TYPE_SECONDARY)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rush.text)
-                                .child("Waiting for server approval"),
-                        ),
-                )
-                .child(
-                    div()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(format!("{remaining_secs}s left")),
-                ),
-        )
-        .child(
-            v_flex()
-                .w_full()
-                .py_3()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .type_size(TYPE_TITLE)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(code.to_owned()),
-                )
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(base_url.to_owned()),
-                ),
-        )
-        .child(
-            v_flex()
-                .w_full()
-                .gap_1()
-                .child(
-                    div()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child("Run this command in a terminal on the server. Desktop will connect automatically after approval."),
-                )
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text)
-                        .child(approve_cmd),
-                )
-                .child(
-                    div()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child("Or approve it in Settings › Server on a desktop that is already connected."),
-                ),
-        )
-        .into_any_element()
-}
-
-/// The saved servers. Connect on a row reaches that server while the one in use keeps running:
-/// the row shows it connecting, then the dialog closes; a failure stays on the row with its
-/// reason and Try again.
 fn render_saved_group(
     app_state: Entity<AppState>,
     profiles: &[ServerProfile],
@@ -1305,40 +686,4 @@ fn guide_header(title: &'static str, page: &'static str, rush: &RushTheme) -> gp
                     cx.open_url(&format!("https://docs.rushdino.app/install/{page}"));
                 }),
         )
-}
-
-impl ServerConnectView {
-    fn command(
-        &self,
-        command: &'static str,
-        rush: &RushTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let copied = self.copied_command == Some(command);
-        let copy = crate::theme::action_icon(
-            command,
-            if copied {
-                KitIcon::Check
-            } else {
-                KitIcon::Copy
-            },
-            if copied { "Copied" } else { "Copy command" },
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
-            this.copied_command = Some(command);
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(NOTE_HIDE_AFTER).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.copied_command == Some(command) {
-                        this.copied_command = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }));
-        crate::theme::command_field(command, copy, rush)
-    }
 }

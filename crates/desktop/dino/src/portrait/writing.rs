@@ -30,6 +30,7 @@ const SCRIPT: [(f32, Contact, [Point; 3]); 12] = [
     (2.00, Up, [[162., 332.], [154., 350.], START]),
 ];
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Pencil {
     pub tip: Point,
     pub angle: f32,

@@ -1,13 +1,14 @@
 //! Private, durable staging for attachment sends that have not been acknowledged.
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
+use crate::client::util::{create_private_dir_all, sha256_hex, sync_dir, write_json_durable};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DraftTarget {
@@ -18,14 +19,6 @@ pub enum DraftTarget {
         steering_request_id: Option<String>,
         #[serde(default)]
         skill_names: Vec<String>,
-    },
-    Space {
-        space_id: String,
-        path: String,
-        conversation: String,
-        /// The message it answers.
-        #[serde(default)]
-        parent: Option<String>,
     },
 }
 
@@ -68,7 +61,7 @@ impl DraftStore {
     }
 
     fn draft_dir(&self, id: &str) -> PathBuf {
-        self.root.join(hex::encode(Sha256::digest(id.as_bytes())))
+        self.root.join(sha256_hex(id.as_bytes()))
     }
 
     pub fn create_or_load(
@@ -306,14 +299,7 @@ fn lock_draft(dir: &Path) -> io::Result<File> {
 }
 
 pub(super) fn private_dir_all(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path)?;
+    create_private_dir_all(path)?;
     if !fs::symlink_metadata(path)?.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -347,31 +333,8 @@ pub(super) fn private_file(path: &Path) -> io::Result<File> {
     }
     options.open(path)
 }
-pub(super) fn sync_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        File::open(path)?.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-    Ok(())
-}
 fn write_manifest(dir: &Path, record: &DraftRecord) -> anyhow::Result<()> {
-    let tmp = dir.join(format!(".manifest-{}", uuid::Uuid::new_v4()));
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = private_file(&tmp)?;
-        file.write_all(&serde_json::to_vec(record)?)?;
-        file.sync_all()?;
-        fs::rename(&tmp, dir.join("manifest.json"))?;
-        sync_dir(dir)?;
-        Ok(())
-    })();
-    if tmp.exists() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+    write_json_durable(&dir.join("manifest.json"), record)
 }
 pub(super) fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     if !a.is_file() || !b.is_file() || a.len() != b.len() || a.modified().ok() != b.modified().ok()

@@ -1,20 +1,17 @@
-//! A file as a page of My Space: one header with the file's place, its edits and what can be
-//! done with it; the editor or the viewer for its kind; and the file's team chat at the side,
-//! where the user writes and the bots split the work.
+//! A file as a page of Space: one header with the file's place, its edits and what can be
+//! done with it; the editor or the viewer for its kind; and an optional side panel (properties
+//! on a canvas, or the chat thread when opened from a conversation).
 
 mod artifact;
 pub(crate) use artifact::{check_artifact_edits, is_artifact_window, open_artifact};
 mod buffer;
 mod canvas;
-mod cursors;
 pub mod document;
 mod export;
-mod feed;
 mod header;
 mod leave;
 mod open;
 mod playback;
-mod round;
 mod song;
 mod table;
 mod team;
@@ -35,13 +32,10 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use self::feed::GroupFeed;
 use crate::models::canvas::CanvasState;
-use crate::models::cursors::CursorBoard;
-use crate::models::spaces::{FileDetail, FileKind, file_name};
+use crate::models::spaces::{FileKind, file_name};
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, RushTheme};
-use crate::views::composer::Picked;
 
 /// How often an open file rereads what the server and the disk hold of it.
 const POLL: Duration = Duration::from_secs(2);
@@ -63,9 +57,7 @@ pub mod snapshot {
 
     use super::{AppState, FileKind, FilePage, FileRequest};
     use crate::models::canvas::CanvasState;
-    use crate::models::cursors::CursorBoard;
     use crate::models::song::Song;
-    use crate::models::spaces::FileDetail;
 
     thread_local! {
         static VIDEO_OUTPUT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
@@ -93,20 +85,13 @@ pub mod snapshot {
             sources: Vec<(String, std::path::PathBuf)>,
             preview: std::path::PathBuf,
         },
-        Canvas(Box<CanvasState>, CursorBoard),
+        Canvas(Box<CanvasState>),
         /// A file on this computer, for the viewers.
         File(std::path::PathBuf),
     }
 
-    pub fn fill(
-        view: &Entity<FilePage>,
-        detail: Option<FileDetail>,
-        contents: Contents,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn fill(view: &Entity<FilePage>, contents: Contents, window: &mut Window, cx: &mut App) {
         view.update(cx, |view, cx| {
-            view.detail = detail;
             match contents {
                 Contents::Document(body) => view.preview_document(&body, window, cx),
                 Contents::Song(song) => view.song.load_fixture(*song),
@@ -116,38 +101,19 @@ pub mod snapshot {
                     sources,
                     preview,
                 } => view.preview_edit(*project, sources, preview, cx),
-                Contents::Canvas(canvas, cursors) => {
-                    fill_canvas(view, *canvas, cursors, window, cx)
-                }
+                Contents::Canvas(canvas) => fill_canvas(view, *canvas, window, cx),
                 Contents::File(file) => {
                     view.viewer.fixture = Some(file);
                     view.load_viewer(cx);
                 }
             }
-            view.sync_selection(cx);
             cx.notify();
-        });
-    }
-
-    /// Puts bots at work on the page.
-    pub fn cursors(view: &Entity<FilePage>, cursors: CursorBoard, cx: &mut App) {
-        view.update(cx, |view, cx| {
-            view.cursors = cursors;
-            cx.notify();
-        });
-    }
-
-    /// Puts a group's detail in the file's team chat, in place of the server's answer.
-    pub fn chat(view: &Entity<FilePage>, detail: serde_json::Value, cx: &mut App) {
-        view.update(cx, |view, cx| {
-            view.team.update(cx, |team, cx| team.fill(detail, cx));
         });
     }
 
     fn fill_canvas(
         view: &mut FilePage,
         canvas: CanvasState,
-        cursors: CursorBoard,
         window: &Window,
         cx: &mut Context<FilePage>,
     ) {
@@ -166,8 +132,6 @@ pub mod snapshot {
             }
         }
         view.canvas = canvas;
-        view.draw_next(cx);
-        view.cursors = cursors;
         view.draw_next(cx);
     }
 
@@ -395,11 +359,8 @@ pub struct FilePage {
     space_id: String,
     path: String,
     kind: FileKind,
-    detail: Option<FileDetail>,
-    /// The last error about the file itself, shown over its chat.
+    /// The last error about the file itself.
     error: Option<String>,
-    /// The chat of the file's team.
-    team: Entity<GroupFeed>,
     canvas: CanvasState,
     board: canvas::BoardState,
     canvas_editor: canvas::CanvasEditorState,
@@ -410,10 +371,6 @@ pub struct FilePage {
     path_epoch: u64,
     /// Set when an open file with unsaved edits becomes orphaned or changes kind on rename.
     detached_reason: Option<String>,
-    /// The bots' cursors on the file, and what they can rest on.
-    cursors: CursorBoard,
-    marks: cursors::Marks,
-    cursor_poll: cursors::CursorPollState,
     song: song::SongState,
     video: video::VideoState,
     document: document::DocumentState,
@@ -431,8 +388,6 @@ pub struct FilePage {
     /// The question about unsaved edits is up.
     asking: bool,
     _poll: Task<()>,
-    /// Asks where the bots are.
-    _cursor_poll: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -462,13 +417,11 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> Self {
         let connection = app_state.read(cx).server_identity();
-        let team = Self::team_chat(&app_state, (&space_id, &path), kind, window, cx);
         let document = document::DocumentState::new(kind, window, cx);
         let document_sub = document.subscribe(window, cx);
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                // A page whose Space was removed, or whose server was switched, goes.
                 let polled = this.update(cx, |this, cx| {
                     if this.orphaned(cx) {
                         cx.emit(LeaveNow(Leave::Gone));
@@ -488,9 +441,7 @@ impl FilePage {
             space_id,
             path,
             kind,
-            detail: None,
             error: None,
-            team,
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
             canvas_editor: canvas::CanvasEditorState::default(),
@@ -499,9 +450,6 @@ impl FilePage {
             inspector: canvas::Inspector::new(kind, window, cx),
             path_epoch: 0,
             detached_reason: None,
-            cursors: CursorBoard::default(),
-            marks: cursors::Marks::default(),
-            cursor_poll: cursors::CursorPollState::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
             document,
@@ -514,7 +462,6 @@ impl FilePage {
             leaving: None,
             asking: false,
             _poll: poll,
-            _cursor_poll: Self::poll_cursors(cx),
             _subscriptions: document_sub,
         };
         let weak = cx.entity().downgrade();
@@ -540,12 +487,6 @@ impl FilePage {
             this.video.close(cx);
         })
         .detach();
-        if let Some(detail) = this.connection.as_ref().and_then(|id| {
-            crate::client::cache::app::load_file_detail(id, &this.space_id, &this.path)
-        }) {
-            this.apply_detail(detail, cx);
-        }
-        this.open(cx);
         this.load_contents(cx);
         this
     }
@@ -554,60 +495,7 @@ impl FilePage {
         self.app_state.read(cx).api.clone()
     }
 
-    fn cache_detail(&self, detail: &FileDetail, cx: &App) {
-        #[cfg(feature = "visual-snapshot")]
-        if self.canvas_editor.fixture {
-            return;
-        }
-        let Some(identity) = self.connection.clone() else {
-            return;
-        };
-        let rt = self.app_state.read(cx).runtime().clone();
-        let (space_id, path, cached) = (self.space_id.clone(), self.path.clone(), detail.clone());
-        crate::client::cache::app::update_spaces(&identity, rt.handle(), |cache| {
-            cache.put_file_detail(&space_id, &path, cached);
-        });
-    }
-
-    /// Joins the file's team chat (the server makes it on first open).
-    fn open(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        let (id, path) = (self.space_id.clone(), self.path.clone());
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move { api.space_open_file(&id, &path).await },
-            |this, result, cx| match result {
-                Ok(detail) => {
-                    this.cache_detail(&detail, cx);
-                    this.apply_detail(detail, cx);
-                }
-                Err(err) => {
-                    if this.detail.is_none() {
-                        this.error = Some(err.message);
-                    }
-                }
-            },
-        );
-    }
-
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.detail.is_none() {
-            self.open(cx);
-        } else if let Some(api) = self.api(cx) {
-            let (id, path) = (self.space_id.clone(), self.path.clone());
-            spawn_api(
-                &self.app_state,
-                cx,
-                async move { api.space_file_detail(&id, &path).await },
-                |this, result, cx| {
-                    if let Ok(detail) = result {
-                        this.cache_detail(&detail, cx);
-                        this.apply_detail(detail, cx);
-                    }
-                },
-            );
-        }
         self.load_contents(cx);
         self.check_board(cx);
     }
@@ -632,10 +520,6 @@ impl FilePage {
         let old_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
         self.path_epoch = self.path_epoch.wrapping_add(1);
         self.path = new_path.clone();
-        self.cursors = CursorBoard::default();
-        self.cursor_poll = cursors::CursorPollState::default();
-        self.team
-            .update(cx, |team, cx| team.file_moved(&new_path, window, cx));
         let new_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
         if new_kind != self.kind {
             if self.unsaved(cx) {
@@ -689,7 +573,6 @@ impl FilePage {
                         clean,
                         mdx_changed && !new_is_mdx,
                     );
-                    self.track_markdown_draft(cx);
                 }
                 FileKind::Song => self.song.reset_for_retarget(),
                 FileKind::Video => self.video.reset_for_retarget(),
@@ -697,21 +580,13 @@ impl FilePage {
             }
         }
         self.detached_reason = None;
-        self.detail = None;
         self.error = None;
-        if let Some(detail) = self.connection.as_ref().and_then(|id| {
-            crate::client::cache::app::load_file_detail(id, &self.space_id, &self.path)
-        }) {
-            self.apply_detail(detail, cx);
-        }
-        self.open(cx);
         self.load_contents(cx);
         cx.notify();
     }
 
     fn detach(&mut self, reason: String, cx: &mut Context<Self>) {
         self.detached_reason = Some(reason);
-        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -736,46 +611,7 @@ impl FilePage {
         }
     }
 
-    fn apply_detail(&mut self, detail: FileDetail, cx: &mut Context<Self>) {
-        if let Some(group) = &detail.file.group_id {
-            self.team.update(cx, |team, cx| {
-                team.join(group, &detail.file.conversation_id, cx)
-            });
-        }
-        self.detail = Some(detail);
-        self.sync_selection(cx);
-    }
-
-    /// The team chat knows what the user has picked in the editor.
-    fn sync_selection(&mut self, cx: &mut Context<Self>) {
-        let selection = self.selection();
-        self.team
-            .update(cx, |team, cx| team.set_selection(selection, cx));
-    }
-
-    /// Nothing is picked any more, whatever the editor goes on showing.
-    fn drop_selection(&mut self, cx: &mut Context<Self>) {
-        match self.kind {
-            FileKind::Canvas | FileKind::Slides => self.drop_canvas_selection(),
-            FileKind::Song => self.song.unpick(),
-            FileKind::Video => self.video.picked = false,
-            FileKind::Table => self.drop_table_selection(),
-            _ => {}
-        }
-        self.sync_selection(cx);
-        cx.notify();
-    }
-
-    /// What the user has picked in the editor, sent along so the team knows what "this" is.
-    fn selection(&self) -> Option<Picked> {
-        match self.kind {
-            FileKind::Canvas | FileKind::Slides => self.canvas_selection(),
-            FileKind::Song => self.song.selection_label().map(Picked::from),
-            FileKind::Video => self.video.selection(),
-            FileKind::Table => self.table_selection(),
-            _ => None,
-        }
-    }
+    fn sync_selection(&mut self, _cx: &mut Context<Self>) {}
 
     fn render_editor(
         &mut self,
@@ -822,9 +658,7 @@ impl Render for FilePage {
             0.0
         };
         let header = self.render_header(rush, &panel, window, cx);
-        self.marks.clear();
         let editor = self.render_editor(rush, self.width - taken, window, cx);
-        let cursors = self.cursor_layer(rush, cx);
         let side = (share > 0.0)
             .then(|| self.render_panel(rush, window, cx))
             .and_then(|side| crate::theme::side_panel(share, px(panel.width), side));
@@ -847,15 +681,7 @@ impl Render for FilePage {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(editor)
-                            .children(cursors),
-                    )
+                    .child(div().relative().flex_1().min_w_0().h_full().child(editor))
                     .when_some(side, |row, side| {
                         if panel.docked {
                             row.child(side)

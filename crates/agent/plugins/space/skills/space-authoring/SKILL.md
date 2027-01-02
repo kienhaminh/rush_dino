@@ -1,12 +1,12 @@
 ---
 name: space-authoring
-description: Build offline HTML pages with local data, storage and connector calls in My Space.
+description: Build offline HTML pages with local data and storage in Space.
 metadata:
   category: productivity
   tags: space, html, offline, rushdino
 ---
 
-# Authoring in My Space
+# Authoring in Space
 
 Use `space` with relative paths for Markdown and offline HTML. Use Documents for CSV and TSV when available, or edit them as plain text with `space`. Create text files with `create_artifact`. Use `view_page` to verify the rendered page and `copy_file` for PNG export.
 

@@ -209,9 +209,3 @@ fn export_handles_cancel_write_error_and_subsequent_retry(cx: &mut TestAppContex
     assert_eq!(opened.said(cx), None);
     std::fs::remove_dir_all(&opened.folder).unwrap();
 }
-
-#[gpui::test]
-fn plain_text_file_offers_no_export_formats(cx: &mut TestAppContext) {
-    let (opened, cx) = Opened::open(cx, "export-text", &[("a.txt", "a")]);
-    assert!(opened.formats(cx).is_empty());
-}

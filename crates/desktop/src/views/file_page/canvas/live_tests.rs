@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use super::super::FilePage;
 use crate::client::ApiClient;
-use crate::models::cursors::ChangeVerb;
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::ActiveRushTheme as _;
@@ -241,7 +240,7 @@ fn canvas_edit_persists_undoes_and_rejects_stale_revision(cx: &mut TestAppContex
     );
 
     canvas.pick_heading(cx);
-    let picked = canvas.page.read_with(cx, |page, _| page.selection());
+    let picked = canvas.page.read_with(cx, |page, _| page.canvas_selection());
     let picked = picked.unwrap();
     assert_eq!(picked.label, "Hello");
     assert_eq!(
@@ -474,9 +473,8 @@ fn canvas_version_preview_blocks_edits_and_restore_supports_undo(cx: &mut TestAp
     assert_eq!(canvas.file("Home/Login.html"), red);
 }
 
-// Failure case: a bot moves a frame and its cursor waits at the edge, on "canvas".
 #[gpui::test]
-fn canvas_external_index_move_updates_board_and_cursor_changes(cx: &mut TestAppContext) {
+fn canvas_external_index_move_updates_board(cx: &mut TestAppContext) {
     let (canvas, cx) = Canvas::open(cx, "Arranged");
     canvas.told(cx);
     let index = json!({ "frames": { "Home/Card.svg": { "x": 0, "y": 1200 } } });
@@ -484,14 +482,6 @@ fn canvas_external_index_move_updates_board_and_cursor_changes(cx: &mut TestAppC
     canvas.reread(cx);
     canvas.wait(cx, "the move", |page| page.canvas.placed()[0].y == 1200.0);
     assert_eq!(canvas.frames(cx)[0]["y"], json!(1200.0));
-    let moved = canvas.page.read_with(cx, |page, _| {
-        page.cursors.changes_in("Arranged.canvas/canvas.json")
-    });
-    let card = canvas.path("Home/Card.svg");
-    assert_eq!(
-        moved,
-        [(ChangeVerb::Moving, Some("Card".to_owned()), vec![card])]
-    );
 }
 
 // Failure case: one frame whose script never ends leaves the whole canvas empty, every time.
@@ -610,34 +600,6 @@ fn canvas_new_frame_selects_itself_and_accepts_added_shapes(cx: &mut TestAppCont
             .file("Home/Frame 1.html")
             .contains("position: absolute")
     );
-}
-
-// Failure case: a bot's save loads the frame again, and its cursor stays where the element was
-// before, or on the frame's middle.
-#[gpui::test]
-fn canvas_element_bounds_cache_invalidates_after_frame_reload(cx: &mut TestAppContext) {
-    let (canvas, cx) = Canvas::open(cx, "Boxes");
-    canvas.told(cx);
-    let path = canvas.path("Home/Login.html");
-    let bounds = |cx: &mut VisualTestContext| {
-        canvas
-            .page
-            .update(cx, |page, _| page.live.bounds_of(&path, 1))
-    };
-    let asked = |cx: &mut VisualTestContext| {
-        let told = canvas.told(cx);
-        told.iter().filter(|(what, _)| what == "boxes").count()
-    };
-    assert_eq!(bounds(cx), None);
-    assert_eq!((bounds(cx), asked(cx)), (None, 1), "asked once");
-    let boxes = json!({ "said": "boxes", "path": path, "boxes": [[1, [8, 20, 300, 40]]] });
-    canvas.says(cx, boxes);
-    assert_eq!(bounds(cx), Some([8.0, 20.0, 300.0, 40.0]));
-    canvas.says(cx, json!({ "said": "loading", "path": path }));
-    canvas.says(cx, json!({ "said": "loaded", "path": path }));
-    canvas.told(cx);
-    assert_eq!(bounds(cx), None);
-    assert_eq!(asked(cx), 1);
 }
 
 impl Canvas {
@@ -798,7 +760,7 @@ fn canvas_component_element_edit_updates_shared_script_and_reloads_frames(cx: &m
     use crate::models::canvas::parts::APART;
     let (canvas, cx) = Canvas::designed(cx, "Parts");
     canvas.pick_in_a(cx, APART + 1, "a", json!({ "display": "inline" }));
-    let picked = canvas.page.read_with(cx, |page, _| page.selection());
+    let picked = canvas.page.read_with(cx, |page, _| page.canvas_selection());
     assert_eq!(
         picked.unwrap().place.as_deref(),
         Some("<a> of Parts.canvas/Home/A.html, which Parts.canvas/design/parts.js, line 2 draws")

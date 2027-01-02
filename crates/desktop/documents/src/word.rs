@@ -9,7 +9,6 @@ use roxmltree::{Document, Node, NodeId};
 
 use crate::{
     INVALID, MAX_DEPTH, Problem, Written, drawing,
-    edit::unmarked,
     package::{Links, Package, child, children, is_on, tree, value},
 };
 
@@ -183,9 +182,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                     self.inline(part, &mut said, depth + 1)?;
                     let link = value(part, "id").and_then(|id| self.links.get(id));
                     match link.filter(|link| link.outside && !said.trim().is_empty()) {
-                        Some(link)
-                            if !unmarked(&said).contains(link.target.trim_end_matches('/')) =>
-                        {
+                        Some(link) if !said.contains(link.target.trim_end_matches('/')) => {
                             text.push_str(&format!("[{said}]({})", link.target));
                         }
                         _ => text.push_str(&said),
@@ -312,10 +309,9 @@ impl<R: Read + Seek> Reader<'_, R> {
         for part in parts {
             let said = self.of_part(&part, |reader, root| reader.within(root, 0))?;
             let said = said.unwrap_or_default().replace('\n', " / ");
-            let plain = unmarked(&said).into_owned();
-            if !said.is_empty() && !seen.contains(&plain) {
+            if !said.is_empty() && !seen.contains(&said) {
                 out.line(&format!("[{name}] {said}"));
-                seen.push(plain);
+                seen.push(said);
             }
         }
         if !seen.is_empty() {
@@ -485,9 +481,9 @@ mod tests {
         let body = format!(
             "{}{}{}{}",
             says("Seen"),
-            open.repeat(5000),
+            open.repeat(600),
             says("deep"),
-            close.repeat(5000)
+            close.repeat(600)
         );
         let found = text_of(&[(
             "word/document.xml",

@@ -27,7 +27,7 @@ fn draft() -> RoutineDraft {
 }
 
 #[test]
-fn cadence_is_detected_from_the_saved_schedule() {
+fn schedule_cadence_labels_interval_split_and_status_formatting() {
     assert_eq!(detect_cadence(None), Cadence::DailyMorning);
     for (cron, cadence) in [
         ("0 * * * *", Cadence::Hourly),
@@ -41,14 +41,11 @@ fn cadence_is_detected_from_the_saved_schedule() {
         );
         assert_eq!(detect_cadence(Some(&r)), cadence, "{cron}");
     }
-    let r = routine(
+    let interval_r = routine(
         json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": 600, "enabled": true }),
     );
-    assert_eq!(detect_cadence(Some(&r)), Cadence::Interval);
-}
+    assert_eq!(detect_cadence(Some(&interval_r)), Cadence::Interval);
 
-#[test]
-fn schedule_labels_name_utc_but_not_local_time() {
     let cron = |c: &str, tz: Option<&str>| {
         routine(
             json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": c, "timezone": tz, "enabled": true }),
@@ -63,107 +60,14 @@ fn schedule_labels_name_utc_but_not_local_time() {
         schedule_label(&cron("*/5 * * * *", Some("UTC"))),
         "Cron: */5 * * * * (UTC)"
     );
-    let every = |s: i64| {
-        routine(
-            json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": s, "enabled": true }),
-        )
-    };
-    assert_eq!(schedule_label(&every(7200)), "Every 2h");
-    assert_eq!(schedule_label(&every(300)), "Every 5m");
-    assert_eq!(schedule_label(&every(45)), "Every 45s");
-}
 
-#[test]
-fn routine_draft_create_body_serializes_preset_cron_schedule() {
-    let body = draft().create_body("main").expect("valid");
-    assert_eq!(
-        body,
-        json!({
-            "agentId": "main",
-            "name": "Morning briefing",
-            "prompt": "Summarize status.",
-            "cronExpr": "0 7 * * *",
-            "timezone": "local",
-            "quietIfEmpty": false,
-        })
-    );
-}
+    for (secs, expected) in [(7200, "Every 2h"), (300, "Every 5m"), (45, "Every 45s")] {
+        let r = routine(
+            json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": secs, "enabled": true }),
+        );
+        assert_eq!(schedule_label(&r), expected);
+    }
 
-#[test]
-fn routine_draft_update_body_clears_cron_and_tier_for_interval() {
-    let mut d = draft();
-    d.cadence = Cadence::Interval;
-    d.interval = "1,200".to_owned();
-    d.interval_unit = IntervalUnit::Seconds;
-    d.timezone = Timezone::Utc;
-    let body = d.update_body().expect("valid");
-    assert_eq!(body["intervalSecs"], json!(1200));
-    assert_eq!(body["cronExpr"], json!(null));
-    assert_eq!(body["modelTier"], json!(null));
-    assert_eq!(body["timezone"], json!("UTC"));
-}
-
-#[test]
-fn routine_draft_create_body_rejects_invalid_inputs() {
-    let mut d = draft();
-    d.name = "  ".to_owned();
-    assert_eq!(d.create_body("main").unwrap_err(), "Name the routine.");
-    let mut d = draft();
-    d.prompt = String::new();
-    assert_eq!(
-        d.create_body("main").unwrap_err(),
-        "Write the routine's prompt or pick a playbook."
-    );
-    let mut d = draft();
-    d.cadence = Cadence::Interval;
-    d.interval = "0".to_owned();
-    assert_eq!(
-        d.create_body("main").unwrap_err(),
-        "Routines run at most every 15 minutes."
-    );
-    d.interval = "14".to_owned();
-    d.interval_unit = IntervalUnit::Minutes;
-    assert_eq!(
-        d.create_body("main").unwrap_err(),
-        "Routines run at most every 15 minutes."
-    );
-    d.interval = "abc".to_owned();
-    assert!(d.create_body("main").is_err());
-    d.interval = i64::MAX.to_string();
-    d.interval_unit = IntervalUnit::Hours;
-    assert_eq!(
-        d.create_body("main").unwrap_err(),
-        "That interval is too long."
-    );
-    let mut d = draft();
-    d.cadence = Cadence::Cron;
-    d.cron_expr = "  ".to_owned();
-    assert_eq!(
-        d.create_body("main").unwrap_err(),
-        "Enter a cron expression."
-    );
-}
-
-#[test]
-fn routine_draft_round_trips_from_saved_routine() {
-    let r = routine(json!({
-        "id": "l", "agentId": "main", "name": "Check", "prompt": "Look",
-        "intervalSecs": 900, "timezone": "UTC", "quietIfEmpty": true,
-        "modelTier": "fast", "enabled": false,
-    }));
-    let d = RoutineDraft::from_routine(&r);
-    assert_eq!(d.cadence, Cadence::Interval);
-    assert_eq!(
-        (d.interval.as_str(), d.interval_unit),
-        ("15", IntervalUnit::Minutes)
-    );
-    assert_eq!(d.timezone, Timezone::Utc);
-    assert!(d.quiet_if_empty);
-    assert_eq!(d.model_tier, "fast");
-}
-
-#[test]
-fn interval_unit_split_picks_largest_whole_unit_and_round_trips() {
     assert_eq!(
         IntervalUnit::split(21_600),
         ("6".to_owned(), IntervalUnit::Hours)
@@ -184,20 +88,60 @@ fn interval_unit_split_picks_largest_whole_unit_and_round_trips() {
         d.create_body("main").expect("valid")["intervalSecs"],
         json!(21_600)
     );
+
+    for (raw, expected) in [
+        ("skipped_paused", "Skipped: bot paused"),
+        ("skipped_budget", "Skipped: over budget"),
+        ("quiet", "Quiet"),
+        ("failed", "Failed"),
+        ("weird_new_state", "Weird new state"),
+    ] {
+        assert_eq!(status_label(raw), expected, "{raw}");
+    }
 }
 
 #[test]
-fn status_label_formats_known_and_unknown_run_states() {
-    assert_eq!(status_label("skipped_paused"), "Skipped: bot paused");
-    assert_eq!(status_label("skipped_budget"), "Skipped: over budget");
-    assert_eq!(status_label("quiet"), "Quiet");
-    assert_eq!(status_label("failed"), "Failed");
-    assert_eq!(status_label("weird_new_state"), "Weird new state");
-}
-
-#[test]
-fn routine_request_bodies_emit_only_server_accepted_fields() {
+fn routine_draft_round_trips_and_serializes_allowed_create_and_update_fields() {
     use std::collections::BTreeSet;
+
+    assert_eq!(
+        draft().create_body("main").expect("valid"),
+        json!({
+            "agentId": "main",
+            "name": "Morning briefing",
+            "prompt": "Summarize status.",
+            "cronExpr": "0 7 * * *",
+            "timezone": "local",
+            "quietIfEmpty": false,
+        })
+    );
+
+    let mut d = draft();
+    d.cadence = Cadence::Interval;
+    d.interval = "1,200".to_owned();
+    d.interval_unit = IntervalUnit::Seconds;
+    d.timezone = Timezone::Utc;
+    let body = d.update_body().expect("valid");
+    assert_eq!(body["intervalSecs"], json!(1200));
+    assert_eq!(body["cronExpr"], json!(null));
+    assert_eq!(body["modelTier"], json!(null));
+    assert_eq!(body["timezone"], json!("UTC"));
+
+    let saved = routine(json!({
+        "id": "l", "agentId": "main", "name": "Check", "prompt": "Look",
+        "intervalSecs": 900, "timezone": "UTC", "quietIfEmpty": true,
+        "modelTier": "fast", "enabled": false,
+    }));
+    let round = RoutineDraft::from_routine(&saved);
+    assert_eq!(round.cadence, Cadence::Interval);
+    assert_eq!(
+        (round.interval.as_str(), round.interval_unit),
+        ("15", IntervalUnit::Minutes)
+    );
+    assert_eq!(round.timezone, Timezone::Utc);
+    assert!(round.quiet_if_empty);
+    assert_eq!(round.model_tier, "fast");
+
     // `CreateAgentLoopRequest` / `UpdateAgentLoopRequest` in crates/server/src/routes/agent_loops.rs.
     let create: BTreeSet<&str> = [
         "agentId",
@@ -232,45 +176,72 @@ fn routine_request_bodies_emit_only_server_accepted_fields() {
         "quietIfEmpty",
     ]
     .into();
+    let mut tiered = draft();
+    tiered.model_tier = "fast".into();
+    let create_body = tiered.create_body("main").unwrap();
+    assert!(
+        create_body
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| create.contains(k.as_str()))
+    );
+    let update_body = tiered.update_body().unwrap();
+    assert!(
+        update_body
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| update.contains(k.as_str()))
+    );
+}
+
+#[test]
+fn routine_draft_create_body_rejects_invalid_inputs() {
     let mut d = draft();
-    d.model_tier = "fast".into();
-    let body = d.create_body("main").unwrap();
-    assert!(
-        body.as_object()
-            .unwrap()
-            .keys()
-            .all(|k| create.contains(k.as_str())),
-        "{body}"
+    d.name = "  ".to_owned();
+    assert_eq!(d.create_body("main").unwrap_err(), "Name the routine.");
+
+    let mut d = draft();
+    d.prompt = String::new();
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Write the routine's prompt or pick a playbook."
     );
-    let body = d.update_body().unwrap();
-    assert!(
-        body.as_object()
-            .unwrap()
-            .keys()
-            .all(|k| update.contains(k.as_str())),
-        "{body}"
+
+    let mut d = draft();
+    d.cadence = Cadence::Interval;
+    d.interval = "0".to_owned();
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Routines run at most every 15 minutes."
+    );
+    d.interval = "14".to_owned();
+    d.interval_unit = IntervalUnit::Minutes;
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Routines run at most every 15 minutes."
+    );
+    d.interval = "abc".to_owned();
+    assert!(d.create_body("main").is_err());
+    d.interval = i64::MAX.to_string();
+    d.interval_unit = IntervalUnit::Hours;
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "That interval is too long."
+    );
+
+    let mut d = draft();
+    d.cadence = Cadence::Cron;
+    d.cron_expr = "  ".to_owned();
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Enter a cron expression."
     );
 }
 
 #[test]
-fn list_after_read_preserves_existing_items_on_refresh_error() {
-    use super::model::list_after_read;
-    assert_eq!(
-        list_after_read(Some(Ok(vec![1])), Err("x".into())),
-        Some(Ok(vec![1]))
-    );
-    assert_eq!(
-        list_after_read::<i32>(None, Err("x".into())),
-        Some(Err("x".into()))
-    );
-    assert_eq!(
-        list_after_read(Some(Ok(vec![1])), Ok(vec![2])),
-        Some(Ok(vec![2]))
-    );
-}
-
-#[test]
-fn playbook_selection_autofills_schedule_and_allows_empty_prompt() {
+fn playbook_selection_and_one_shot_checkins_build_valid_bodies() {
     let mut d = draft();
     d.prompt = String::new();
     let option = PlaybookOption {
@@ -292,32 +263,40 @@ fn playbook_selection_autofills_schedule_and_allows_empty_prompt() {
     assert_eq!(body["skillName"], json!("morning-brief"));
     assert_eq!(body["playbookSettings"], json!({ "maxBullets": 5 }));
     assert_eq!(body["prompt"], json!(""));
-
     d.playbook_settings = "not json".to_owned();
     assert!(d.create_body("main").is_err());
-}
 
-#[test]
-fn one_shot_checkin_builds_body_and_label() {
-    let mut d = draft();
-    d.schedule_kind = ScheduleKind::Once;
-    d.interval = "15".to_owned();
-    d.interval_unit = IntervalUnit::Minutes;
-    d.quiet_if_empty = true;
-    let body = d.create_body("main").expect("valid once check-in");
+    let mut once = draft();
+    once.schedule_kind = ScheduleKind::Once;
+    once.interval = "15".to_owned();
+    once.interval_unit = IntervalUnit::Minutes;
+    once.quiet_if_empty = true;
+    let body = once.create_body("main").expect("valid once check-in");
     assert_eq!(body["scheduleKind"], json!("once"));
     assert_eq!(body["afterSeconds"], json!(900));
     assert_eq!(body["deliveryMode"], json!("same_thread"));
     assert_eq!(body["quietIfEmpty"], json!(true));
 
     let r = routine(json!({
-        "id": "c1",
-        "agentId": "main",
-        "name": "Check deploy",
-        "prompt": "Verify p95",
-        "scheduleKind": "once",
-        "runAt": "2026-12-21T09:15:00Z",
-        "enabled": true
+        "id": "c1", "agentId": "main", "name": "Check deploy", "prompt": "Verify p95",
+        "scheduleKind": "once", "runAt": "2026-12-21T09:15:00Z", "enabled": true
     }));
     assert!(schedule_label(&r).starts_with("Once, "));
+}
+
+#[test]
+fn list_after_read_preserves_existing_items_on_refresh_error() {
+    use super::model::list_after_read;
+    assert_eq!(
+        list_after_read(Some(Ok(vec![1])), Err("x".into())),
+        Some(Ok(vec![1]))
+    );
+    assert_eq!(
+        list_after_read::<i32>(None, Err("x".into())),
+        Some(Err("x".into()))
+    );
+    assert_eq!(
+        list_after_read(Some(Ok(vec![1])), Ok(vec![2])),
+        Some(Ok(vec![2]))
+    );
 }

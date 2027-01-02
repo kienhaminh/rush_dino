@@ -49,18 +49,10 @@ pub enum SettingsDialog {
     Custom,
     /// Change the address or key of the server of this name.
     Edit(String),
-    /// Move data between servers, while it is in front.
-    MoveData,
-    /// Save chats as JSON Lines.
-    ExportChats,
     /// Confirm removing the connector or server of this name.
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
     UndoRun(String),
-    /// Confirm installing the coding CLI of this id.
-    CliInstall(String),
-    /// How to sign in to the coding CLI of this id.
-    CliSignIn(String),
     /// The OAuth client a connector's sign-in asks for.
     Client {
         connector: String,
@@ -163,31 +155,16 @@ impl SettingsView {
     /// Opens, changes or closes the dialog to match the page's state. Runs every render;
     /// opening and closing wait until the frame is drawn.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let moving = self.move_data.as_ref().is_some_and(|data| !data.background);
-        let wanted = moving
-            .then_some(SettingsDialog::MoveData)
-            .or_else(|| {
-                self.export_chats
-                    .as_ref()
-                    .map(|_| SettingsDialog::ExportChats)
-            })
-            .or_else(|| {
-                self.connectors
-                    .confirm_remove
-                    .clone()
-                    .map(SettingsDialog::Remove)
-            })
+        let wanted = self
+            .connectors
+            .confirm_remove
+            .clone()
+            .map(SettingsDialog::Remove)
             .or_else(|| {
                 self.sandbox
                     .confirm_undo
                     .clone()
                     .map(SettingsDialog::UndoRun)
-            })
-            .or_else(|| {
-                self.cli_dialog.clone().map(|dialog| match dialog {
-                    super::cli_install::CliDialog::Install(id) => SettingsDialog::CliInstall(id),
-                    super::cli_install::CliDialog::SignIn(id) => SettingsDialog::CliSignIn(id),
-                })
             })
             .or_else(|| {
                 self.add_subscription
@@ -254,7 +231,6 @@ impl SettingsView {
     pub(super) fn dialog_closed(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
         self.add_subscription = None;
-        self.export_chats = None;
         match &self.connectors.panel {
             Some(Panel::Key(field)) => self
                 .pending_clear_credential_inputs
@@ -266,12 +242,6 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
-        self.cli_dialog = None;
-        self.cli_command_copied = false;
-        self.stop_cli_sign_in(cx);
-        if self.move_data.as_ref().is_some_and(|data| !data.background) {
-            self.close_move_data(cx);
-        }
         if self
             .connectors
             .feedback
@@ -295,11 +265,6 @@ impl SettingsView {
             Some(SettingsDialog::AddSubscription) => self.subscription_sign_in_busy,
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
-            Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
-            Some(SettingsDialog::ExportChats) => {
-                self.export_chats.as_ref().is_some_and(|e| e.saving())
-            }
-            Some(SettingsDialog::CliInstall(_) | SettingsDialog::CliSignIn(_)) => false,
             Some(_) => self.connectors.busy,
             None => false,
         }
@@ -321,31 +286,8 @@ impl SettingsView {
             Some(SettingsDialog::Custom) => self.add_custom(window, cx),
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
-            Some(SettingsDialog::CliInstall(id)) => self.confirm_cli_install(id, cx),
-            Some(SettingsDialog::ExportChats) => {
-                if self
-                    .export_chats
-                    .as_ref()
-                    .is_some_and(|e| matches!(e.phase, super::export_chats::Phase::Saved { .. }))
-                {
-                    self.dialog_closed(cx);
-                    window.close_dialog(cx);
-                } else {
-                    self.start_export_chats(cx);
-                }
-            }
-            Some(SettingsDialog::CliSignIn(id)) => {
-                if self.signs_in_from_app(&id) {
-                    self.cli_sign_in_main(id, window, cx);
-                } else {
-                    self.check_cli_sign_in(cx);
-                }
-            }
-            // Enter never removes or applies/rolls back: only the explicit button does.
-            Some(
-                SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
-            )
-            | None => {}
+            // Enter never removes or rolls back: only the explicit button does.
+            Some(SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_)) | None => {}
         }
     }
 
@@ -376,31 +318,6 @@ impl SettingsView {
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
-            SettingsDialog::CliInstall(id) => self.cli_parts(&id, true, &rush, cx)?,
-            SettingsDialog::CliSignIn(id) if self.signs_in_from_app(&id) => {
-                self.cli_sign_in_parts(&id, &rush, cx)?
-            }
-            SettingsDialog::CliSignIn(id) => self.cli_parts(&id, false, &rush, cx)?,
-            SettingsDialog::MoveData => {
-                let (body, footer) = super::move_data::move_dialog_content(self, &rush, cx)?;
-                Parts {
-                    title: crate::theme::dialog_title("Move Data")
-                        .mr_6()
-                        .into_any_element(),
-                    body,
-                    footer,
-                }
-            }
-            SettingsDialog::ExportChats => {
-                let (body, footer) = super::export_chats::export_dialog_content(self, &rush, cx)?;
-                Parts {
-                    title: crate::theme::dialog_title("Export Chats")
-                        .mr_6()
-                        .into_any_element(),
-                    body,
-                    footer,
-                }
-            }
             SettingsDialog::Client {
                 connector,
                 setup_url,
@@ -853,356 +770,6 @@ impl SettingsView {
         })
     }
 
-    /// Install closes the dialog and runs in the CLI's row.
-    fn confirm_cli_install(&mut self, id: String, cx: &mut Context<Self>) {
-        self.cli_dialog = None;
-        self.start_cli_install(id, cx);
-    }
-
-    /// After signing in from a terminal: look for the CLIs again; the row shows the answer.
-    fn check_cli_sign_in(&mut self, cx: &mut Context<Self>) {
-        self.cli_dialog = None;
-        self.refresh_cli_providers_and_usage(cx);
-    }
-
-    /// Whether the server runs `id`'s sign-in itself and hands back the page to open.
-    fn signs_in_from_app(&self, id: &str) -> bool {
-        matches!(&self.cli_providers, Some(Ok(clis))
-            if clis.iter().any(|cli| cli.id == id && cli.sign_in_from_app))
-    }
-
-    /// The sign-in dialog's main button: start the sign-in, hand back the page's code, or start
-    /// again after one that ended without a sign-in.
-    fn cli_sign_in_main(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting_for_code = self.cli_sign_in.as_ref().is_some_and(|run| {
-            run.running()
-                && run
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.state == "waiting" && s.asks_for_code)
-        });
-        if waiting_for_code {
-            self.send_cli_sign_in_code(cx);
-        } else if !self
-            .cli_sign_in
-            .as_ref()
-            .is_some_and(super::cli_install::CliSignIn::running)
-        {
-            self.start_cli_sign_in(id, window, cx);
-        }
-    }
-
-    /// A CLI whose sign-in the server runs: what Sign in does and where; once it runs, the page
-    /// to open with the code to type there (Codex) or a field for the code it gives back
-    /// (Claude Code); and, before it starts or after it failed, the command to run by hand.
-    fn cli_sign_in_parts(
-        &mut self,
-        id: &str,
-        rush: &RushTheme,
-        cx: &mut Context<Self>,
-    ) -> Option<Parts> {
-        let cli = self
-            .cli_providers
-            .as_ref()?
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|cli| cli.id == id)?
-            .clone();
-        let place = if self.app_state.read(cx).server_is_remote() {
-            "on the server"
-        } else {
-            "on the local server"
-        };
-        let run = self.cli_sign_in.as_ref().filter(|run| run.cli == id);
-        let session = run.and_then(|run| run.session.as_ref());
-        let failure = run.and_then(|run| {
-            run.error
-                .clone()
-                .or_else(|| session.and_then(super::cli_install::sign_in_failure))
-        });
-        let running = run.is_some_and(super::cli_install::CliSignIn::running);
-        let waiting = running && session.is_some_and(|s| s.state == "waiting");
-        let busy = run.is_some_and(|run| run.busy);
-
-        let mut body = v_flex().w_full().gap_3();
-        if !waiting {
-            body = body.child(div().prose_size(TYPE_SECONDARY).child(format!(
-                "RushDino starts {name}'s own sign-in {place} and opens its sign-in page in your \
-                 browser. {name} keeps the sign-in; RushDino stores nothing.",
-                name = cli.name
-            )));
-        }
-        if let Some(session) = session.filter(|_| waiting) {
-            let page = session
-                .url
-                .clone()
-                .filter(|url| super::cli_install::openable_page(url));
-            if let Some(url) = page {
-                let host = super::cli_install::page_host(&url).unwrap_or_default();
-                body = body.child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .prose_size(TYPE_SECONDARY)
-                                .child(format!("Sign in on {host} in your browser.")),
-                        )
-                        .child(
-                            ghost_button("dialog-cli-open-page")
-                                .label("Open Page")
-                                .icon(IconName::ExternalLink)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
-                                })),
-                        ),
-                );
-            }
-            if let Some(code) = session.code.clone() {
-                let copy_text = code.clone();
-                let copied = self.cli_command_copied;
-                let copy = crate::theme::action_icon(
-                    "dialog-cli-copy-code",
-                    if copied {
-                        gpui_kit_assets::IconName::Check
-                    } else {
-                        gpui_kit_assets::IconName::Copy
-                    },
-                    if copied {
-                        "Code copied"
-                    } else {
-                        "Copy the code"
-                    },
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-                    this.cli_command_copied = true;
-                    cx.notify();
-                }));
-                body = body.child(form_field(
-                    "Code to type on that page",
-                    crate::theme::command_field(code, copy, rush),
-                    rush,
-                ));
-            }
-            if session.asks_for_code
-                && let Some(run) = run
-            {
-                body = body.child(form_field(
-                    "Code from that page",
-                    field_control(Input::new(&run.code_input), rush).disabled(busy),
-                    rush,
-                ));
-            }
-            body = body.child(note_line(
-                "The row turns Ready once the sign-in finishes.".to_owned(),
-                rush,
-            ));
-        } else if running {
-            body = body.child(note_line("Starting the sign-in…".to_owned(), rush));
-        }
-        if let Some(failure) = &failure {
-            body = body.child(error_line(failure, rush));
-        }
-        if !running {
-            let command = cli.login_command.clone();
-            let copied = self.cli_command_copied;
-            let copy_text = command.clone();
-            let copy = crate::theme::action_icon(
-                "dialog-cli-copy",
-                if copied {
-                    gpui_kit_assets::IconName::Check
-                } else {
-                    gpui_kit_assets::IconName::Copy
-                },
-                if copied {
-                    "Command copied"
-                } else {
-                    "Copy the command"
-                },
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-                this.cli_command_copied = true;
-                cx.notify();
-            }));
-            body = body.child(form_field(
-                "Or in a terminal",
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(crate::theme::command_field(command, copy, rush))
-                    .child(note_line(
-                        format!("Run this in a terminal {place}, then check again."),
-                        rush,
-                    )),
-                rush,
-            ));
-        }
-
-        let typed = run.is_some_and(|run| !run.code_input.read(cx).value().trim().is_empty());
-        let step = super::cli_install::SignInStep::of(run, typed);
-        let (main, disabled) = (step.label(), !step.enabled());
-        let target = cli.id.clone();
-        let footer = h_flex()
-            .w_full()
-            .items_center()
-            .gap_2()
-            .children(cli.install_guide.clone().map(|url| {
-                ghost_button("dialog-cli-guide")
-                    .label("Sign-In Guide")
-                    .icon(IconName::ExternalLink)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_state.update(cx, |s, _| s.open_external_url(&url));
-                    }))
-            }))
-            .child(div().flex_1())
-            .when(!running, |footer| {
-                footer.child(
-                    ghost_button("dialog-cli-check")
-                        .label("Check Again")
-                        .on_click(cx.listener(|this, _, _, cx| this.check_cli_sign_in(cx))),
-                )
-            })
-            .child(self.cancel_button("dialog-cli-cancel", false, cx))
-            .child(
-                main_button("dialog-cli-main", main, disabled).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.cli_sign_in_main(target.clone(), window, cx);
-                    },
-                )),
-            );
-        Some(Parts {
-            title: dialog_title(logo(&cli.id, rush, cx), format!("Sign In to {}", cli.name)),
-            body: body.into_any_element(),
-            footer: footer.into_any_element(),
-        })
-    }
-
-    /// A coding CLI's install (`install`) or sign-in: what happens and where, the command to
-    /// run by hand with a copy icon, the vendor's guide, Cancel and the main action.
-    fn cli_parts(
-        &mut self,
-        id: &str,
-        install: bool,
-        rush: &RushTheme,
-        cx: &mut Context<Self>,
-    ) -> Option<Parts> {
-        let cli = self
-            .cli_providers
-            .as_ref()?
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|cli| cli.id == id)?
-            .clone();
-        let remote = self.app_state.read(cx).server_is_remote();
-        let place = if remote {
-            "on the server"
-        } else {
-            "on the local server"
-        };
-        let (title, explain, label, command, after, main, guide_label) = if install {
-            let command = cli.install_command.clone()?;
-            let host = super::cli_install::script_host(&command).unwrap_or("its maker");
-            (
-                format!("Install {}?", cli.name),
-                format!(
-                    "RushDino downloads the official install script from {host} and runs it \
-                     {place}, as the account the server runs under. It installs into that \
-                     account's home folder and asks for no admin password."
-                ),
-                "What it runs",
-                command,
-                format!("To install it yourself instead, run this in a terminal {place}."),
-                "Install",
-                "Install Guide",
-            )
-        } else {
-            (
-                format!("Sign In to {}", cli.name),
-                format!(
-                    "{} keeps its own sign-in, so RushDino can't sign in for it. Run this in a \
-                     terminal {place} and finish signing in.",
-                    cli.name
-                ),
-                "Command",
-                cli.login_command.clone(),
-                "Then check again: the row turns Ready once it is signed in.".to_owned(),
-                "Check Again",
-                "Sign-In Guide",
-            )
-        };
-        let copied = self.cli_command_copied;
-        let copy_text = command.clone();
-        let copy = crate::theme::action_icon(
-            "dialog-cli-copy",
-            if copied {
-                gpui_kit_assets::IconName::Check
-            } else {
-                gpui_kit_assets::IconName::Copy
-            },
-            if copied {
-                "Command copied"
-            } else {
-                "Copy the command"
-            },
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-            this.cli_command_copied = true;
-            cx.notify();
-        }));
-        let body = v_flex()
-            .w_full()
-            .gap_3()
-            .child(div().prose_size(TYPE_SECONDARY).child(explain))
-            .child(form_field(
-                label,
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(crate::theme::command_field(command, copy, rush))
-                    .child(note_line(after, rush)),
-                rush,
-            ));
-        let target = cli.id.clone();
-        let footer = h_flex()
-            .w_full()
-            .items_center()
-            .gap_2()
-            .children(cli.install_guide.clone().map(|url| {
-                ghost_button("dialog-cli-guide")
-                    .label(guide_label)
-                    .icon(IconName::ExternalLink)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_state.update(cx, |s, _| s.open_external_url(&url));
-                    }))
-            }))
-            .child(div().flex_1())
-            .child(self.cancel_button("dialog-cli-cancel", false, cx))
-            .child(
-                main_button("dialog-cli-main", main, false).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if install {
-                            this.confirm_cli_install(target.clone(), cx);
-                        } else {
-                            this.check_cli_sign_in(cx);
-                        }
-                    },
-                )),
-            );
-        Some(Parts {
-            title: dialog_title(logo(&cli.id, rush, cx), title),
-            body: body.into_any_element(),
-            footer: footer.into_any_element(),
-        })
-    }
-
     fn client_parts(
         &mut self,
         connector: &str,
@@ -1294,23 +861,22 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
         let guard = settings.clone();
         let ok = settings.clone();
         let closed = settings.clone();
-        // Move data lists servers and linked Spaces beside its choices: the large width.
-        let width = match settings.read(cx).dialog_kind {
-            Some(SettingsDialog::MoveData) => DialogWidth::Large,
-            _ => DialogWidth::Medium,
-        };
-        dialog_frame(crate::theme::titled(dialog, parts.title), width, cx)
-            .child(parts.body)
-            .footer(parts.footer)
-            // Every one of them has its Cancel or Done.
-            .close_button(false)
-            // A save or add in flight keeps the dialog open, so its answer is never lost.
-            .on_cancel(move |_, _, cx| !guard.read(cx).dialog_busy())
-            .on_ok(move |_, window, cx| {
-                ok.update(cx, |view, cx| view.dialog_submit(window, cx));
-                false
-            })
-            .on_close(move |_, _, cx| closed.update(cx, |view, cx| view.dialog_closed(cx)))
+        dialog_frame(
+            crate::theme::titled(dialog, parts.title),
+            DialogWidth::Medium,
+            cx,
+        )
+        .child(parts.body)
+        .footer(parts.footer)
+        // Every one of them has its Cancel or Done.
+        .close_button(false)
+        // A save or add in flight keeps the dialog open, so its answer is never lost.
+        .on_cancel(move |_, _, cx| !guard.read(cx).dialog_busy())
+        .on_ok(move |_, window, cx| {
+            ok.update(cx, |view, cx| view.dialog_submit(window, cx));
+            false
+        })
+        .on_close(move |_, _, cx| closed.update(cx, |view, cx| view.dialog_closed(cx)))
     });
 }
 

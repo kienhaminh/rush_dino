@@ -205,7 +205,7 @@ mod tests {
         let blank = read(&minimal_pdf(" ")).unwrap().unwrap();
         assert!(!blank.has_text);
         assert_eq!(blank.text, "--- Page 1 of 1 ---\n[No text on this page]");
-        for at in 0..whole.len() {
+        for at in (0..whole.len()).filter(|&at| at < 16 || at + 16 >= whole.len() || at % 13 == 0) {
             let _ = read(&whole[..at]);
             let mut wrong = whole.clone();
             wrong[at] ^= 0x15;

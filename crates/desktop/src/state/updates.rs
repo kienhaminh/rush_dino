@@ -1,25 +1,13 @@
-//! Updates as the app sees them: fetching the server's update status and the latest releases
-//! (at launch, after each connect, hourly), the server actions both Settings › Server and the
-//! footer popover use, and the desktop's own update (check, verified download, confirmation,
-//! in-place install) that the footer and Settings › App both drive. The decisions are
-//! [`crate::runtime::updates::decide`]; the drawing is `shell::updates`.
+//! Desktop self-update lifecycle driven by `AppState` (check, verified download, confirmation,
+//! in-place install) plus live server API compatibility checks from `/healthz`.
 
-use gpui::{ClipboardItem, Context};
+use gpui::Context;
 
 use super::{AppState, ServerStatus};
 use crate::client::backend::CompatIssue;
-use crate::models::UpdateMode;
 use crate::models::agents::AgentMood;
-use crate::runtime::updates::decide::{
-    Action, Inputs, ServerPlacement, UpdateView, placement_for, present, server_offer,
-};
-use crate::runtime::updates::{AppPhase, Compatibility, REFRESH_EVERY, ServerWork, app_version};
-
-enum ServerAction {
-    Download,
-    Retry,
-    Mode(UpdateMode),
-}
+use crate::runtime::updates::decide::{Action, Inputs, UpdateView, present};
+use crate::runtime::updates::{AppPhase, Compatibility, REFRESH_EVERY, app_version};
 
 impl AppState {
     /// This desktop started the server itself, so the two update as one.
@@ -75,12 +63,6 @@ impl AppState {
     /// Everything the update decision reads, from the live state.
     pub fn update_inputs(&self) -> Inputs {
         let updates = &self.updates;
-        let host = updates.server_host.as_ref();
-        let server_version = updates
-            .server_status
-            .as_ref()
-            .map(|s| s.current_version.clone())
-            .or_else(|| self.health.as_ref().and_then(|h| h.version.clone()));
         Inputs {
             running: match &self.server_status {
                 ServerStatus::Ready(h) => Compatibility::running(h),
@@ -90,7 +72,6 @@ impl AppState {
                 .desktop_release
                 .as_ref()
                 .and_then(|r| r.compatibility),
-            target_server: updates.server_compatibility,
             app_version: app_version().to_owned(),
             app_latest: (!updates.desktop_checking && updates.desktop_check_error.is_none())
                 .then(|| updates.desktop_version())
@@ -101,18 +82,8 @@ impl AppState {
                     && !updates.desktop_checking)
                     .then(|| "Desktop has not been checked.".into())
             }),
-            server_check_error: updates.server_check_error.clone(),
-            server_work: updates.work,
-            server_latest: updates.latest_server.clone(),
-            server_version,
-            server_status: updates.server_status.clone(),
-            placement: updates.placement_override.clone().or_else(|| {
-                placement_for(
-                    self.server_is_app_bound(),
-                    updates.server_status.as_ref(),
-                    host,
-                )
-            }),
+            server_version: self.health.as_ref().and_then(|h| h.version.clone()),
+            app_bound: self.server_is_app_bound(),
             compat: self.compat_issue(),
             server_behind: self.server_behind_app(),
             working_bots: self
@@ -126,11 +97,6 @@ impl AppState {
                 })
                 .count(),
             app: updates.app.clone(),
-            server_error: updates
-                .feedback
-                .as_ref()
-                .filter(|(_, is_error)| *is_error)
-                .map(|(message, _)| message.clone()),
         }
     }
 
@@ -175,243 +141,18 @@ impl AppState {
 
     pub fn refresh_updates(&mut self, cx: &mut Context<Self>) {
         self.check_desktop_update(false, cx);
-        self.check_server_update(cx);
     }
 
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         self.updates.open = true;
-        self.check_desktop_update(false, cx);
-        self.check_server_update(cx);
+        self.check_desktop_update(true, cx);
         cx.notify();
-    }
-
-    /// Reading status must never stage a binary. Download Update is the only
-    /// explicit path to POST /version/check.
-    pub fn check_server_update(&mut self, cx: &mut Context<Self>) {
-        if self.server_is_app_bound() {
-            self.check_desktop_update(false, cx);
-            return;
-        }
-        let Some(revision) = self.updates.begin(ServerWork::Checking) else {
-            return;
-        };
-        let api = self.api.clone();
-        let fetch = self.updates.server_fetcher.clone();
-
-        self.updates.server_check_error = None;
-        self.spawn_tokio(
-            cx,
-            async move {
-                let read = async {
-                    let api = api?;
-                    let (status, host, health) = tokio::join!(
-                        api.get_version_status(),
-                        api.get_server_host(),
-                        api.health()
-                    );
-                    Some((status, host.ok(), health.ok()))
-                };
-                tokio::join!(read, fetch())
-            },
-            move |state, (response, latest), _| {
-                if !state.updates.finish(revision) {
-                    return;
-                }
-                let u = &mut state.updates;
-                let latest = latest.ok().flatten();
-                u.server_compatibility = latest.as_ref().and_then(|r| r.compatibility);
-                u.latest_server = latest.map(|r| r.version);
-                match response {
-                    Some((Ok(status), host, health)) => {
-                        u.server_host = host;
-                        u.server_status = Some(status);
-                        if let Some(health) = health
-                            && matches!(state.server_status, ServerStatus::Ready(_))
-                        {
-                            state.health = Some(health.clone());
-                            state.server_status = ServerStatus::Ready(health);
-                        }
-                    }
-                    Some((Err(err), _, _)) => {
-                        u.server_status = None;
-                        u.server_check_error =
-                            Some(if matches!(err.status_code, Some(401 | 403)) {
-                                "Ask the server administrator to check for a compatible release."
-                                    .into()
-                            } else {
-                                format!("Could not check the server. {}", err.message)
-                            });
-                    }
-                    None => {
-                        u.server_status = None;
-                        u.server_check_error =
-                            Some("Connect to a server to check its version.".into());
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    fn note_update_feedback(&mut self, message: String, is_error: bool, cx: &mut Context<Self>) {
-        self.updates.feedback = Some((message.clone(), is_error));
-        if is_error {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::theme::NOTE_HIDE_AFTER)
-                .await;
-            let _ = this.update(cx, |state, cx| {
-                if state.updates.feedback.as_ref() == Some(&(message, false)) {
-                    state.updates.feedback = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn server_action(&mut self, action: ServerAction, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        let inputs = self.update_inputs();
-        if inputs.placement != Some(ServerPlacement::Managed) || inputs.server_pending() {
-            return;
-        }
-        if inputs.server_status.is_none() || inputs.app == AppPhase::Working {
-            return;
-        }
-        let (work, note) = match action {
-            ServerAction::Download if inputs.offers(&Action::DownloadServer) => {
-                (ServerWork::Downloading, "Server download checked.")
-            }
-            ServerAction::Retry
-                if inputs
-                    .recovery()
-                    .is_some_and(|b| b.action == Action::RetryServer) =>
-            {
-                (
-                    ServerWork::Retrying,
-                    "Retry queued for the managed launcher.",
-                )
-            }
-            ServerAction::Mode(_) => (ServerWork::SavingMode, "Update setting saved."),
-            _ => return,
-        };
-        let Some(revision) = self.updates.begin(work) else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move {
-                match action {
-                    ServerAction::Download => api.post_version_check().await,
-                    ServerAction::Retry => api.post_version_retry().await,
-                    ServerAction::Mode(mode) => api.patch_version_mode(mode).await,
-                }
-            },
-            move |state, result, cx| {
-                if !state.updates.finish(revision) {
-                    return;
-                }
-                match result {
-                    Ok(status) => {
-                        let missing = work == ServerWork::Downloading
-                            && !status.staged.as_ref().is_some_and(|staged| {
-                                crate::runtime::updates::decide::newer(
-                                    &staged.version,
-                                    &status.current_version,
-                                )
-                            });
-                        state.updates.server_status = Some(status);
-                        if missing {
-                            state.note_update_feedback(
-                                "The server did not stage a newer release. Check again.".into(),
-                                true,
-                                cx,
-                            );
-                        } else {
-                            state.note_update_feedback(note.into(), false, cx);
-                        }
-                    }
-                    Err(err) => state.note_update_feedback(err.message, true, cx),
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    /// Bind both the request and the follow-up to the versions the operator saw.
-    fn install_server(&mut self, action: Action, then_app: bool, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        let inputs = self.update_inputs();
-        let Some(offer) = server_offer(&inputs) else {
-            return;
-        };
-        if !offer.action.as_ref().is_some_and(|b| b.action == action)
-            || inputs.app == AppPhase::Working
-            || (then_app && !inputs.can_pair())
-        {
-            return;
-        }
-        let old_id = inputs
-            .server_status
-            .as_ref()
-            .and_then(|s| s.hosted_update.as_ref())
-            .map(|h| h.deployment_id.clone());
-        let Some(revision) = self.updates.begin(ServerWork::Installing) else {
-            return;
-        };
-        let identity = self.server_identity();
-        let app = then_app
-            .then(|| self.updates.desktop_release.clone())
-            .flatten();
-        self.spawn_tokio(
-            cx,
-            async move {
-                crate::runtime::updates::verify::install(&api, &offer.to, old_id.as_deref()).await
-            },
-            move |state, result, cx| {
-                if !state.updates.finish(revision) || state.server_identity() != identity {
-                    return;
-                }
-                match result {
-                    Ok((status, health)) => {
-                        state.updates.server_status = Some(status);
-                        if matches!(state.server_status, ServerStatus::Ready(_)) {
-                            state.health = Some(health.clone());
-                            state.server_status = ServerStatus::Ready(health);
-                        }
-                        state.note_update_feedback("Server updated.".into(), false, cx);
-                        if let Some(release) = app {
-                            state.download_desktop(release, cx);
-                        }
-                    }
-                    Err(message) => {
-                        state.updates.server_status = None;
-                        state.note_update_feedback(message, true, cx);
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn deploy_hosted_update(&mut self, then_app: bool, cx: &mut Context<Self>) {
-        self.install_server(Action::DeployServer, then_app, cx);
-    }
-
-    pub fn set_server_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
-        self.server_action(ServerAction::Mode(mode), cx);
     }
 
     /// Looks for a newer desktop release (the same answer the footer and Settings › App show).
     /// An `explicit` check (the operator asked) also clears an earlier failure or saved note.
     pub fn check_desktop_update(&mut self, explicit: bool, cx: &mut Context<Self>) {
-        if self.updates.desktop_checking
-            || self.updates.app == AppPhase::Working
-            || self.updates.work == ServerWork::Installing
-        {
+        if self.updates.desktop_checking || self.updates.app == AppPhase::Working {
             return;
         }
         self.updates.desktop_checking = true;
@@ -443,7 +184,7 @@ impl AppState {
     /// The desktop's own update: download and verify the release, ask to continue (it warns to
     /// save open edits), install it, and quit when the install replaced the app.
     pub fn update_app(&mut self, cx: &mut Context<Self>) {
-        if self.update_inputs().server_pending() || self.updates.app == AppPhase::Working {
+        if self.updates.app == AppPhase::Working {
             return;
         }
         if self.update_inputs().app_latest.is_none() {
@@ -481,8 +222,7 @@ impl AppState {
         };
         let generation = self.connection_generation;
         let bundled = self.server_is_app_bound();
-        if inputs.server_pending() || !self.server_status.is_ready() || inputs.app_latest.is_none()
-        {
+        if !self.server_status.is_ready() || inputs.app_latest.is_none() {
             self.updates.app =
                 AppPhase::Failed("Check the connected server and release again.".into());
             return;
@@ -517,7 +257,6 @@ impl AppState {
         if generation != self.connection_generation
             || !self.server_status.is_ready()
             || self.updates.desktop_release.as_ref() != Some(release)
-            || self.update_inputs().server_pending()
         {
             self.updates.app =
                 AppPhase::Failed("The server or release changed. Check again.".into());
@@ -631,19 +370,7 @@ impl AppState {
         match action {
             Action::Later => self.set_updates_open(false, cx),
             Action::UpdateApp => self.update_app(cx),
-            Action::Check if self.server_gated() => self.check_server_update(cx),
             Action::Check => self.check_for_updates(cx),
-            Action::DownloadServer => self.server_action(ServerAction::Download, cx),
-            Action::InstallServer => self.install_server(Action::InstallServer, false, cx),
-            Action::DeployServer => self.deploy_hosted_update(false, cx),
-            Action::RetryServer => self.server_action(ServerAction::Retry, cx),
-            Action::UpdateBoth => self.install_server(Action::InstallServer, true, cx),
-            Action::DeployBoth => self.deploy_hosted_update(true, cx),
-            Action::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                self.set_updates_open(false, cx);
-                self.note_update_feedback(format!("Copied {text}"), false, cx);
-            }
         }
     }
 }
@@ -652,167 +379,33 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::runtime::updates::apply::DesktopRelease;
-    use crate::runtime::updates::decide::Part;
+    use crate::runtime::updates::decide::{FooterState, Part};
 
     #[test]
-    fn updates_popover_rechecks_a_hosted_server_before_offering_update_both() {
+    fn desktop_check_error_prevents_up_to_date_and_ready_release_offers_update() {
         let mut state = AppState::new_idle();
-        state.server_status=ServerStatus::Ready(serde_json::from_value(serde_json::json!({"status":"ok","api_version":3,"min_client_api_version":1,"api_level":Compatibility::desktop().api_level})).unwrap());
-        let updates = &mut state.updates;
-        updates.server_compatibility = Some(Compatibility::desktop());
-        updates.open = true;
-        updates.placement_override = Some(ServerPlacement::Hosted { image: true });
-        updates.desktop_release = Some(DesktopRelease::fixture("99.0.0"));
-        updates.desktop_release.as_mut().unwrap().compatibility = Some(Compatibility::desktop());
-        updates.latest_server = Some(semver::Version::new(0, 2, 0));
-        let snapshot = |version: &str| {
-            serde_json::from_value(serde_json::json!({
-                "currentVersion": version, "installSupported": false, "managedService": false,
-                "effectiveMode": "off", "hostedUpdate": {"deploymentId": version, "pending": false}
-            }))
-            .unwrap()
-        };
-        updates.server_status = Some(snapshot("0.1.10"));
-        assert_eq!(state.update_view().unwrap().popover.rows.len(), 2);
-        let revision = state.updates.begin(ServerWork::Checking).unwrap();
-        assert!(state.updates.begin(ServerWork::Checking).is_none());
-        assert_eq!(state.update_view().unwrap().popover.rows.len(), 1);
-        assert!(state.updates.finish(revision));
-        state.updates.server_status = Some(snapshot("0.2.0"));
-        let view = state.update_view().unwrap();
-        assert_eq!(view.popover.rows.len(), 1);
-        assert_eq!(view.popover.rows[0].part, Part::App);
-    }
-}
+        state.updates.open = true;
+        state.updates.desktop_checked = true;
+        assert_eq!(state.update_view().unwrap().footer, FooterState::UpToDate);
 
-#[cfg(test)]
-mod update_checks {
-    use super::*;
-    use crate::runtime::updates::decide::FooterState;
-    fn sample() -> AppState {
-        let mut s = AppState::new_idle();
-        s.updates.server_compatibility = Some(Compatibility::desktop());
-        s.updates.open = true;
-        s.updates.desktop_checked = true;
-        s.updates.server_status = Some(
-            serde_json::from_value(serde_json::json!({
-                "currentVersion":"0.1.10","installSupported":false,"managedService":false,
-                "effectiveMode":"off","hostedUpdate":{"deploymentId":"old","pending":false}
-            }))
-            .unwrap(),
-        );
-
-        s.updates.latest_server = Some(semver::Version::new(0, 1, 10));
-        s
-    }
-    #[test]
-    fn app_error_offers_a_fresh_check() {
-        let mut s = sample();
-        s.updates.desktop_check_error = Some("offline".into());
-        assert_ne!(s.update_view().unwrap().footer, FooterState::UpToDate);
-    }
-    #[test]
-    fn server_check_error_prevents_up_to_date_footer() {
-        let mut s = sample();
-        s.updates.server_check_error = Some("timeout".into());
-        assert_ne!(s.update_view().unwrap().footer, FooterState::UpToDate);
-    }
-    #[test]
-    fn missing_feed_is_not_up_to_date() {
-        let mut s = sample();
-        s.updates.latest_server = None;
-        assert_ne!(s.update_view().unwrap().footer, FooterState::UpToDate);
-    }
-    #[test]
-    fn failed_check_disables_a_stale_deploy() {
-        let mut s = sample();
-        s.updates.latest_server = Some(semver::Version::new(0, 2, 0));
-        s.updates.feedback = Some(("timeout".into(), true));
-        assert!(
-            !s.update_view()
-                .unwrap()
-                .popover
-                .buttons
-                .iter()
-                .any(|b| b.action == Action::DeployServer)
-        );
-    }
-    #[test]
-    fn checking_or_changing_mode_cannot_offer_a_cached_install() {
-        for work in [
-            ServerWork::Checking,
-            ServerWork::SavingMode,
-            ServerWork::Retrying,
-            ServerWork::Downloading,
-        ] {
-            let mut state = sample();
-            state.updates.latest_server = Some(semver::Version::new(0, 2, 0));
-            state.updates.begin(work).unwrap();
-            let view = state.update_view().unwrap();
-            assert_eq!(view.footer, FooterState::Checking);
-            assert_eq!(view.popover.title, work.label());
-            assert!(!state.update_inputs().offers(&Action::DeployServer));
-        }
-    }
-
-    #[test]
-    fn hosted_integration_survives_missing_host_info_and_app_check_failure() {
-        let mut state = sample();
         state.updates.desktop_check_error = Some("offline".into());
-        state.updates.latest_server = Some(semver::Version::new(0, 2, 0));
-        assert!(state.update_inputs().offers(&Action::DeployServer));
-        let view = state.update_view().unwrap();
-        assert_eq!(
-            view.popover.buttons.last().unwrap().action,
-            Action::DeployServer
-        );
-        assert!(view.popover.note.unwrap().contains("offline"));
-    }
+        assert_eq!(state.update_view().unwrap().footer, FooterState::Failed);
 
-    #[test]
-    fn managed_unstaged_server_offers_download_update() {
-        let mut s = sample();
-        s.updates.latest_server = Some(semver::Version::new(0, 2, 0));
-        let status = s.updates.server_status.as_mut().unwrap();
-        status.hosted_update = None;
-        status.managed_service = true;
-        status.install_supported = true;
-        assert!(s.update_inputs().offers(&Action::DownloadServer));
-        assert_ne!(s.update_view().unwrap().footer, FooterState::UpToDate);
-    }
-}
-
-#[cfg(test)]
-mod update_gate {
-    use super::*;
-    #[test]
-    fn hosted_server_already_at_latest_does_not_offer_deploy_when_behind() {
-        let mut s = AppState::new_idle();
-        s.updates.server_status = Some(
+        state.updates.desktop_check_error = None;
+        state.server_status = ServerStatus::Ready(
             serde_json::from_value(serde_json::json!({
-                "currentVersion":"0.2.0","installSupported":false,"managedService":false,
-                "effectiveMode":"off","hostedUpdate":{"deploymentId":"old","pending":false}
+                "status": "ok",
+                "api_version": 3,
+                "min_client_api_version": 1,
+                "api_level": Compatibility::desktop().api_level
             }))
             .unwrap(),
         );
-
-        s.updates.latest_server = Some(semver::Version::new(0, 2, 0));
-        let mut i = s.update_inputs();
-        i.server_behind = true;
-        assert!(server_offer(&i).is_none());
-        let v = crate::runtime::updates::decide::decide(&i).unwrap();
-        assert!(
-            !v.popover
-                .buttons
-                .iter()
-                .any(|b| b.action == Action::DeployServer),
-            "{:?}",
-            v.popover.buttons
-        );
-    }
-    #[test]
-    fn missing_release_cannot_install_from_connection_error() {
-        let s = AppState::new_idle();
-        assert!(s.compat_button(CompatIssue::ServerNeedsNewerApp).is_none());
+        let mut rel = DesktopRelease::fixture("99.0.0");
+        rel.compatibility = Some(Compatibility::desktop());
+        state.updates.desktop_release = Some(rel);
+        let view = state.update_view().unwrap();
+        assert_eq!(view.footer, FooterState::Ready);
+        assert_eq!(view.popover.rows[0].part, Part::App);
     }
 }

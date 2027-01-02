@@ -168,15 +168,6 @@ fn move_file(src: &Path, dst: &Path, replace: bool) -> Result<(), String> {
     Err(err(last_err.unwrap()))
 }
 
-pub(in crate::client) fn dir_identity(path: &Path) -> Result<(u64, u64), String> {
-    let h = open_handle_nofollow(path)?;
-    let info = file_info(&h)?;
-    if info.is_reparse() || !info.is_dir() {
-        return Err("Not a real directory".into());
-    }
-    Ok((info.device, info.inode))
-}
-
 fn verify_root(root: &Path) -> Result<FileInfo, String> {
     if !root.is_absolute() {
         return Err("Local root must be an absolute path".into());
@@ -283,8 +274,6 @@ fn entry(
         size: info.is_file().then_some(m.len()),
         modified_at: Some(revision(m)),
         child_count: None,
-        last_editor: None,
-        ..TreeEntry::default()
     })
 }
 
@@ -497,52 +486,6 @@ fn verify_render_source(root: &Path, source: &RenderSource) -> Result<(), String
     Ok(())
 }
 
-/// Publish through a verified parent directory with exclusive destination creation.
-pub(in crate::client) fn publish_render(
-    root: &Path,
-    path: &str,
-    output: &Path,
-    sources: &[RenderSource],
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(), String> {
-    let (dir_path, leaf) = parent_dir(root, path)?;
-    let temp_path = dir_path.join(format!(".rushdino-render-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        let mut dest = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .share_mode(FILE_SHARE_ALL)
-            .open(&temp_path)
-            .map_err(err)?;
-        let mut source = File::open(output).map_err(err)?;
-        let mut buffer = [0u8; 65536];
-        loop {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("Render cancelled".into());
-            }
-            let n = source.read(&mut buffer).map_err(err)?;
-            if n == 0 {
-                break;
-            }
-            dest.write_all(&buffer[..n]).map_err(err)?;
-        }
-        dest.sync_all().map_err(err)?;
-        drop(dest);
-        drop(source);
-        for source in sources {
-            verify_render_source(root, source)?;
-        }
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("Render cancelled".into());
-        }
-        move_file(&temp_path, &dir_path.join(leaf), false)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
-}
-
 fn checked_parent<'a>(
     root: &Path,
     path: &'a str,
@@ -556,26 +499,6 @@ fn checked_parent<'a>(
         }
     }
     Ok((dir_path, leaf))
-}
-
-pub(in crate::client) fn folder_output(
-    root: &Path,
-    path: &str,
-    expected_parent: Option<(&str, &str)>,
-    create: bool,
-) -> Result<(String, u64, String, bool), String> {
-    let (dir, leaf) = checked_parent(root, path, expected_parent)?;
-    let target = dir.join(leaf);
-    if create {
-        fs::create_dir(&target).map_err(err)?;
-    }
-    let folder = open_handle_nofollow(&target)?;
-    let info = file_info(&folder)?;
-    if info.is_reparse() || !info.is_dir() {
-        return Err("Not a real directory".into());
-    }
-    let m = folder.metadata().map_err(err)?;
-    Ok((id(&info, &m), m.len(), revision(&m), false))
 }
 
 pub(in crate::client) fn create_bytes_identified(
@@ -824,11 +747,7 @@ pub(in crate::client) fn inspect(root: &Path, path: &str) -> Result<(String, u64
     Ok((id, size, revision))
 }
 
-/// Identity and revision of a created file or directory, opened without following links.
-pub(in crate::client) fn inspect_created(
-    root: &Path,
-    path: &str,
-) -> Result<(String, u64, String, bool), String> {
+fn inspect_created(root: &Path, path: &str) -> Result<(String, u64, String, bool), String> {
     let (_, info, m) = existing_path_and_info(root, path)?;
     Ok((id(&info, &m), m.len(), revision(&m), info.is_file()))
 }
@@ -894,14 +813,6 @@ fn copy_whole(source: &Path, target: &Path) -> Result<(), String> {
     staged
 }
 
-/// Puts another file or folder like the one at `path` at `to`, where nothing is yet. What is
-/// private in a folder is not copied.
-pub(in crate::client) fn copy(root: &Path, path: &str, to: &str) -> Result<(), String> {
-    let (source, _, _) = existing_path_and_info(root, path)?;
-    let (target, leaf) = parent_dir(root, to)?;
-    copy_whole(&source, &target.join(leaf))
-}
-
 /// Copy explicit local sources into a folder, choosing a new name for collisions.
 pub(in crate::client) fn import(
     root: &Path,
@@ -961,10 +872,4 @@ pub(in crate::client) fn rename(root: &Path, path: &str, to: &str) -> Result<Tre
     move_file(&src_path, &dst_parent.join(dst_leaf), false)?;
     let (verified, info, meta) = existing_path_and_info(root, to)?;
     entry(to, &verified, &info, &meta)
-}
-
-/// Physical identity used to reconcile atomic replacements in the local catalog.
-pub(in crate::client) fn identity(root: &Path, path: &str) -> Result<String, String> {
-    let (_, info, meta) = existing_path_and_info(root, path)?;
-    Ok(id(&info, &meta))
 }

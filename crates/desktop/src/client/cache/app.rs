@@ -1,33 +1,33 @@
 //! Per-server client-side cache for the desktop app (stale-while-revalidate).
 //!
-//! Data is split into five domain buckets under `<config>/rushdino-desktop/client-cache/<server>/`
-//! so frequent chat writes never rewrite large Space trees or Brain records:
-//! - `workspace.json`: bots, conversations list, tasks, attention, telegram, activity, models, notes
+//! Data is split into six domain buckets under `<config>/rushdino-desktop/client-cache/<server>/`
+//! so frequent chat writes never rewrite large Space trees, Brain skills, or Settings snapshots:
+//! - `workspace.json`: bots, conversations list, direct previews, provider profiles/models, capabilities
 //! - `chats.json`: recent messages for Home conversations and peer direct chats
-//! - `spaces.json`: Space list, folder trees, presence, and opened file details
-//! - `brain.json`: the bots' notes, pins, changelog, and skills
-//! - `social.json`: groups list/details, channels list/picked/details, and bot routines/skills
+//! - `spaces.json`: Space metadata and folder trees
+//! - `brain.json`: installed skills
+//! - `social.json`: bot routines and routine skills
+//! - `settings.json`: non-secret Settings and Usage snapshots (credentials scrubbed on save)
 //!
 //! In-memory reads stay zero-copy-fast and disk writes are coalesced per bucket on Tokio's
 //! blocking pool so the UI thread never waits on disk I/O.
 
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
 
-use crate::models::brain::{BrainChange, NoteRecord, PinnedInstruction, SkillRecord};
-use crate::models::spaces::{FileDetail, FolderSpace, SpacePresence, SpaceTree};
+use crate::client::util::{create_private_dir_all, sha256_hex, write_json_atomic};
+use crate::models::brain::SkillRecord;
+use crate::models::chat::ServerHost;
+use crate::models::spaces::{FolderSpace, SpaceTree};
 use crate::models::{
-    AgentSummary, AttentionItem, AvailableModel, BotTelegramStatus, ChatMessage,
-    ConversationSummary, ProviderProfileSummary, SystemCapabilitiesResponse, TeamMessage,
+    AgentSummary, AvailableModel, ChatMessage, ConversationSummary, ProviderProfileSummary,
+    SystemCapabilitiesResponse, TeamMessage,
 };
 use crate::state::ServerIdentity;
 
@@ -39,18 +39,14 @@ const MAX_CACHED_CONVERSATIONS: usize = 12;
 const MAX_CACHED_CONVERSATION_MESSAGES: usize = 80;
 const MAX_CACHED_DIRECT_BOTS: usize = 12;
 const MAX_CACHED_DIRECT_MESSAGES: usize = 50;
-const MAX_CACHED_FILE_DETAILS: usize = 60;
-const MAX_CACHED_GROUP_DETAILS: usize = 20;
-const MAX_CACHED_CHANNEL_DETAILS: usize = 15;
 const MAX_CACHED_ROUTINES: usize = 16;
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 static WORKSPACE_BUCKET: OnceLock<BucketCache<WorkspaceCache>> = OnceLock::new();
 static CHATS_BUCKET: OnceLock<BucketCache<ChatsCache>> = OnceLock::new();
 static SPACES_BUCKET: OnceLock<BucketCache<SpacesCache>> = OnceLock::new();
 static BRAIN_BUCKET: OnceLock<BucketCache<BrainCache>> = OnceLock::new();
 static SOCIAL_BUCKET: OnceLock<BucketCache<SocialCache>> = OnceLock::new();
+static SETTINGS_BUCKET: OnceLock<BucketCache<SettingsCache>> = OnceLock::new();
 
 fn workspace_bucket() -> &'static BucketCache<WorkspaceCache> {
     WORKSPACE_BUCKET.get_or_init(BucketCache::default)
@@ -70,6 +66,10 @@ fn brain_bucket() -> &'static BucketCache<BrainCache> {
 
 fn social_bucket() -> &'static BucketCache<SocialCache> {
     SOCIAL_BUCKET.get_or_init(BucketCache::default)
+}
+
+fn settings_bucket() -> &'static BucketCache<SettingsCache> {
+    SETTINGS_BUCKET.get_or_init(BucketCache::default)
 }
 
 pub fn cache_root_dir() -> PathBuf {
@@ -93,7 +93,7 @@ pub fn cache_root_dir() -> PathBuf {
 
 pub(crate) fn server_dir_name(identity: &ServerIdentity) -> String {
     let encoded = serde_json::to_string(identity).expect("ServerIdentity serializes");
-    hex::encode(Sha256::digest(encoded.as_bytes()))
+    sha256_hex(encoded.as_bytes())
 }
 
 fn bucket_path(identity: &ServerIdentity, file: &str) -> PathBuf {
@@ -149,23 +149,13 @@ fn prune_old_server_dirs(root: &Path) {
     }
 }
 
-fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder.create(path)
-}
-
 pub(crate) trait VersionedCache:
     Default + Serialize + DeserializeOwned + Clone + Send + 'static
 {
     fn version(&self) -> u32;
     fn set_version(&mut self, version: u32);
     fn touch(&mut self, updated_at_ms: i64);
+    fn sanitize(&mut self) {}
 }
 
 pub(crate) fn load_json_from<T: VersionedCache>(path: &Path) -> T {
@@ -194,34 +184,8 @@ pub(crate) fn save_json_to<T: VersionedCache>(path: &Path, value: &T) -> anyhow:
 
     let mut stamped = value.clone();
     stamped.set_version(CURRENT_VERSION);
-    let json = serde_json::to_string(&stamped)?;
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("app-cache");
-    let tmp = path.with_file_name(format!("{stem}.tmp.{}.{seq}", std::process::id()));
-
-    let write_res = (|| -> anyhow::Result<()> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp)?;
-        file.write_all(json.as_bytes())?;
-        file.flush()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-
-    if write_res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    write_res
+    stamped.sanitize();
+    write_json_atomic(path, &stamped)
 }
 
 struct BucketCache<T> {
@@ -296,10 +260,6 @@ pub struct WorkspaceCache {
     pub agents: Option<Vec<AgentSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversations: Option<Vec<ConversationSummary>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_items: Option<Vec<AttentionItem>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub telegram_status: HashMap<String, BotTelegramStatus>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub peer_direct_previews: HashMap<String, TeamMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -317,8 +277,6 @@ impl Default for WorkspaceCache {
             updated_at_ms: 0,
             agents: None,
             conversations: None,
-            attention_items: None,
-            telegram_status: HashMap::new(),
             peer_direct_previews: HashMap::new(),
             provider_profiles: None,
             provider_models: HashMap::new(),
@@ -429,14 +387,6 @@ impl VersionedCache for ChatsCache {
 
 // --- Bucket 3: Spaces ---
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CachedFileDetail {
-    #[serde(default)]
-    pub updated_at_ms: i64,
-    pub detail: FileDetail,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpacesCache {
@@ -447,10 +397,6 @@ pub struct SpacesCache {
     pub spaces: Option<Vec<FolderSpace>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub trees: HashMap<String, SpaceTree>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub presence: HashMap<String, Vec<SpacePresence>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub file_details: HashMap<String, CachedFileDetail>,
 }
 
 impl Default for SpacesCache {
@@ -460,49 +406,14 @@ impl Default for SpacesCache {
             updated_at_ms: 0,
             spaces: None,
             trees: HashMap::new(),
-            presence: HashMap::new(),
-            file_details: HashMap::new(),
         }
     }
 }
 
-pub(crate) fn file_detail_key(space_id: &str, path: &str) -> String {
-    format!("{space_id}\0{path}")
-}
-
-/// Restores skipped/narrowed fields on a deserialized [`SpaceTree`].
-/// `FileKind::Slides`/`Table`/`Office` serialize as coarser server kinds, and
-/// `local_owner`/`local_available` are skipped during serialization.
-pub(crate) fn restore_hydrated_tree(space_id: &str, tree: &mut SpaceTree) {
-    let is_personal = space_id == FolderSpace::PERSONAL_ID;
+/// Restores narrowed kinds on a deserialized [`SpaceTree`].
+pub(crate) fn restore_hydrated_tree(tree: &mut SpaceTree) {
     for entry in &mut tree.entries {
         entry.kind = entry.kind.of(&entry.path);
-        if is_personal {
-            entry.local_owner = true;
-            entry.local_available = true;
-            if entry.device_name.is_none() {
-                entry.device_name = Some("This computer".into());
-            }
-        }
-    }
-}
-
-pub(crate) fn restore_hydrated_file_detail(detail: &mut FileDetail) {
-    detail.file.kind = detail.file.kind.of(&detail.file.path);
-}
-
-impl SpacesCache {
-    pub fn put_file_detail(&mut self, space_id: &str, path: &str, detail: FileDetail) {
-        self.file_details.insert(
-            file_detail_key(space_id, path),
-            CachedFileDetail {
-                updated_at_ms: now_ms(),
-                detail,
-            },
-        );
-        prune_map_by_ts(&mut self.file_details, MAX_CACHED_FILE_DETAILS, |v| {
-            v.updated_at_ms
-        });
     }
 }
 
@@ -527,12 +438,6 @@ pub struct BrainCache {
     #[serde(default)]
     pub updated_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub records: Option<Vec<NoteRecord>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pins: Option<Vec<PinnedInstruction>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub changes: Option<Vec<BrainChange>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<SkillRecord>>,
 }
 
@@ -541,9 +446,6 @@ impl Default for BrainCache {
         Self {
             version: CURRENT_VERSION,
             updated_at_ms: 0,
-            records: None,
-            pins: None,
-            changes: None,
             skills: None,
         }
     }
@@ -561,7 +463,7 @@ impl VersionedCache for BrainCache {
     }
 }
 
-// --- Bucket 5: Social (Groups, Channels, Routines) ---
+// --- Bucket 5: Social (Routines) ---
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -571,35 +473,12 @@ pub struct CachedJsonEntry {
     pub value: Value,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CachedChannelDetail {
-    #[serde(default)]
-    pub updated_at_ms: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub people: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held: Option<Value>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SocialCache {
     pub version: u32,
     #[serde(default)]
     pub updated_at_ms: i64,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub group_details: HashMap<String, CachedJsonEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channels_list: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picked_channel: Option<String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub channel_details: HashMap<String, CachedChannelDetail>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub routines: HashMap<String, CachedJsonEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -611,10 +490,6 @@ impl Default for SocialCache {
         Self {
             version: CURRENT_VERSION,
             updated_at_ms: 0,
-            group_details: HashMap::new(),
-            channels_list: None,
-            picked_channel: None,
-            channel_details: HashMap::new(),
             routines: HashMap::new(),
             routine_skills: None,
         }
@@ -622,35 +497,6 @@ impl Default for SocialCache {
 }
 
 impl SocialCache {
-    pub fn put_group_detail(&mut self, group_id: &str, value: Value) {
-        self.group_details.insert(
-            group_id.to_owned(),
-            CachedJsonEntry {
-                updated_at_ms: now_ms(),
-                value,
-            },
-        );
-        prune_map_by_ts(&mut self.group_details, MAX_CACHED_GROUP_DETAILS, |v| {
-            v.updated_at_ms
-        });
-    }
-
-    pub fn update_channel_detail(
-        &mut self,
-        channel_id: &str,
-        mutate: impl FnOnce(&mut CachedChannelDetail),
-    ) {
-        let entry = self
-            .channel_details
-            .entry(channel_id.to_owned())
-            .or_default();
-        mutate(entry);
-        entry.updated_at_ms = now_ms();
-        prune_map_by_ts(&mut self.channel_details, MAX_CACHED_CHANNEL_DETAILS, |v| {
-            v.updated_at_ms
-        });
-    }
-
     pub fn put_routines(&mut self, agent_id: &str, value: Value) {
         self.routines.insert(
             agent_id.to_owned(),
@@ -672,6 +518,98 @@ impl VersionedCache for SocialCache {
     }
     fn touch(&mut self, updated_at_ms: i64) {
         self.updated_at_ms = updated_at_ms;
+    }
+}
+
+// --- Bucket 6: Settings & Usage ---
+
+/// Cached non-secret Settings and Usage responses for a single server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsCache {
+    pub version: u32,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_host: Option<ServerHost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<ProviderProfileSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors_status: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors_presets: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_checkpoints: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_grants: Option<Value>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub usage_overviews: HashMap<String, Value>,
+}
+
+impl Default for SettingsCache {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            updated_at_ms: 0,
+            config: None,
+            server_host: None,
+            credentials: None,
+            profiles: None,
+            connectors_status: None,
+            connectors_presets: None,
+            sandbox_checkpoints: None,
+            sandbox_grants: None,
+            usage_overviews: HashMap::new(),
+        }
+    }
+}
+
+impl SettingsCache {
+    /// Stores credentials presence flags after scrubbing any non-empty string values to `"***"`.
+    pub fn set_credentials(&mut self, value: &Value) {
+        self.credentials = Some(scrub_credentials_value(value));
+    }
+}
+
+/// Defense-in-depth scrub ensuring raw secret strings are never written to the cache file.
+/// Non-empty strings become `"***"`, empty/whitespace strings become `""`.
+pub(crate) fn scrub_credentials_value(value: &Value) -> Value {
+    match value {
+        Value::String(s) => {
+            if s.trim().is_empty() {
+                Value::String(String::new())
+            } else {
+                Value::String("***".to_owned())
+            }
+        }
+        Value::Array(items) => Value::Array(items.iter().map(scrub_credentials_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), scrub_credentials_value(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+impl VersionedCache for SettingsCache {
+    fn version(&self) -> u32 {
+        self.version
+    }
+    fn set_version(&mut self, version: u32) {
+        self.version = version;
+    }
+    fn touch(&mut self, updated_at_ms: i64) {
+        self.updated_at_ms = updated_at_ms;
+    }
+    fn sanitize(&mut self) {
+        if let Some(creds) = self.credentials.take() {
+            self.credentials = Some(scrub_credentials_value(&creds));
+        }
     }
 }
 
@@ -713,20 +651,6 @@ pub(crate) fn update_spaces(
     spaces_bucket().update(bucket_path(identity, "spaces.json"), rt, mutate);
 }
 
-pub(crate) fn load_file_detail(
-    identity: &ServerIdentity,
-    space_id: &str,
-    path: &str,
-) -> Option<FileDetail> {
-    let mut cache = load_spaces(identity);
-    let mut detail = cache
-        .file_details
-        .remove(&file_detail_key(space_id, path))?
-        .detail;
-    restore_hydrated_file_detail(&mut detail);
-    Some(detail)
-}
-
 pub(crate) fn load_brain(identity: &ServerIdentity) -> BrainCache {
     brain_bucket().load(&bucket_path(identity, "brain.json"))
 }
@@ -751,10 +675,22 @@ pub(crate) fn update_social(
     social_bucket().update(bucket_path(identity, "social.json"), rt, mutate);
 }
 
+pub(crate) fn load_settings(identity: &ServerIdentity) -> SettingsCache {
+    settings_bucket().load(&bucket_path(identity, "settings.json"))
+}
+
+pub(crate) fn update_settings(
+    identity: &ServerIdentity,
+    rt: &tokio::runtime::Handle,
+    mutate: impl FnOnce(&mut SettingsCache),
+) {
+    settings_bucket().update(bucket_path(identity, "settings.json"), rt, mutate);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::spaces::{FileKind, SpaceFile, TreeEntry};
+    use crate::models::spaces::{FileKind, TreeEntry};
     use serde_json::json;
 
     fn test_identity(profile_id: &str, endpoint: &str) -> ServerIdentity {
@@ -767,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn all_five_buckets_round_trip_and_use_private_permissions() {
+    fn all_six_buckets_round_trip_and_use_private_permissions() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("client-cache");
         let server = root.join(server_dir_name(&test_identity("a", "https://a.example")));
@@ -803,38 +739,23 @@ mod tests {
         save_json_to(&chats_path, &chats).expect("save chats");
         assert_eq!(load_json_from::<ChatsCache>(&chats_path), chats);
 
-        let mut spaces = SpacesCache {
+        let spaces = SpacesCache {
             spaces: Some(vec![FolderSpace {
                 id: FolderSpace::PERSONAL_ID.into(),
-                name: "My Space".into(),
+                name: "Space".into(),
                 path: "/tmp/space".into(),
                 ..Default::default()
             }]),
             ..Default::default()
         };
-        spaces.put_file_detail(
-            FolderSpace::PERSONAL_ID,
-            "notes.md",
-            FileDetail {
-                pending_check: None,
-                file: SpaceFile {
-                    id: "f1".into(),
-                    space_id: FolderSpace::PERSONAL_ID.into(),
-                    path: "notes.md".into(),
-                    kind: FileKind::Doc,
-                    conversation_id: "c1".into(),
-                    group_id: Some("g1".into()),
-                },
-            },
-        );
         let spaces_path = server.join("spaces.json");
         save_json_to(&spaces_path, &spaces).expect("save spaces");
         assert_eq!(load_json_from::<SpacesCache>(&spaces_path), spaces);
 
         let brain = BrainCache {
-            records: Some(vec![NoteRecord {
-                id: "r1".into(),
-                text: "Remember concise replies".into(),
+            skills: Some(vec![SkillRecord {
+                name: "review".into(),
+                description: "Review diffs".into(),
                 ..Default::default()
             }]),
             ..Default::default()
@@ -843,15 +764,33 @@ mod tests {
         save_json_to(&brain_path, &brain).expect("save brain");
         assert_eq!(load_json_from::<BrainCache>(&brain_path), brain);
 
-        let mut social = SocialCache {
-            picked_channel: Some("ch-1".into()),
-            ..Default::default()
-        };
-        social.put_group_detail("g1", json!({ "messages": [] }));
+        let mut social = SocialCache::default();
         social.put_routines("main", json!({ "items": [] }));
         let social_path = server.join("social.json");
         save_json_to(&social_path, &social).expect("save social");
         assert_eq!(load_json_from::<SocialCache>(&social_path), social);
+
+        let mut settings = SettingsCache {
+            config: Some(json!({ "model": "gpt-5" })),
+            server_host: Some(ServerHost {
+                name: "vps-a".into(),
+                os: "linux".into(),
+                arch: "x86_64".into(),
+                version: "0.1.9".into(),
+                platform: Some("Railway".into()),
+            }),
+            ..Default::default()
+        };
+        settings.set_credentials(&json!({
+            "gemini_api_key": "sk-secret",
+            "tinyfish_api_key": ""
+        }));
+        settings
+            .usage_overviews
+            .insert("7d".into(), json!({ "since": "2026-12-18" }));
+        let settings_path = server.join("settings.json");
+        save_json_to(&settings_path, &settings).expect("save settings");
+        assert_eq!(load_json_from::<SettingsCache>(&settings_path), settings);
 
         #[cfg(unix)]
         {
@@ -862,15 +801,57 @@ mod tests {
     }
 
     #[test]
-    fn restore_hydrated_tree_recovers_narrowed_kinds_and_personal_flags() {
+    fn settings_credentials_are_scrubbed_on_set_and_on_save() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+
+        let raw_creds = json!({
+            "gemini_api_key": "AIza-super-secret",
+            "tinyfish_api_key": "   ",
+            "typesafe_api_key": "",
+            "profiles": {
+                "prof-1": {
+                    "api_key": "sk-or-v1-raw-key",
+                    "empty_key": ""
+                }
+            }
+        });
+
+        assert_eq!(
+            scrub_credentials_value(&raw_creds),
+            json!({
+                "gemini_api_key": "***",
+                "tinyfish_api_key": "",
+                "typesafe_api_key": "",
+                "profiles": {
+                    "prof-1": {
+                        "api_key": "***",
+                        "empty_key": ""
+                    }
+                }
+            })
+        );
+
+        let settings = SettingsCache {
+            credentials: Some(raw_creds),
+            ..Default::default()
+        };
+        save_json_to(&path, &settings).expect("save_json_to");
+
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(!text.contains("AIza-super-secret"));
+        assert!(!text.contains("sk-or-v1-raw-key"));
+        assert!(text.contains("***"));
+    }
+
+    #[test]
+    fn restore_hydrated_tree_recovers_narrowed_kinds() {
         let raw = SpaceTree {
             space: None,
             entries: vec![
                 TreeEntry {
                     path: "deck.slides".into(),
                     kind: FileKind::Canvas,
-                    local_available: false,
-                    local_owner: false,
                     ..Default::default()
                 },
                 TreeEntry {
@@ -888,24 +869,13 @@ mod tests {
         };
         let encoded = serde_json::to_string(&raw).expect("serialize");
         let mut decoded: SpaceTree = serde_json::from_str(&encoded).expect("deserialize");
-        assert!(!decoded.entries[0].local_available);
 
-        restore_hydrated_tree(FolderSpace::PERSONAL_ID, &mut decoded);
+        restore_hydrated_tree(&mut decoded);
         assert_eq!(decoded.entries[0].kind, FileKind::Slides);
         assert_eq!(decoded.entries[1].kind, FileKind::Table);
         if cfg!(target_os = "macos") {
             assert_eq!(decoded.entries[2].kind, FileKind::Office);
         }
-        assert!(
-            decoded
-                .entries
-                .iter()
-                .all(|e| e.local_available && e.local_owner)
-        );
-        assert_eq!(
-            decoded.entries[0].device_name.as_deref(),
-            Some("This computer")
-        );
     }
 
     #[test]
@@ -941,52 +911,7 @@ mod tests {
         assert_eq!(chats.conversations.len(), MAX_CACHED_CONVERSATIONS);
         assert!(!chats.conversations.contains_key("c-0"));
 
-        let mut spaces = SpacesCache::default();
-        for i in 0..(MAX_CACHED_FILE_DETAILS + 2) {
-            spaces.file_details.insert(
-                format!("f-{i}"),
-                CachedFileDetail {
-                    updated_at_ms: i as i64,
-                    detail: FileDetail::default(),
-                },
-            );
-        }
-        prune_map_by_ts(&mut spaces.file_details, MAX_CACHED_FILE_DETAILS, |v| {
-            v.updated_at_ms
-        });
-        assert_eq!(spaces.file_details.len(), MAX_CACHED_FILE_DETAILS);
-
         let mut social = SocialCache::default();
-        for i in 0..(MAX_CACHED_GROUP_DETAILS + 2) {
-            social.group_details.insert(
-                format!("g-{i}"),
-                CachedJsonEntry {
-                    updated_at_ms: i as i64,
-                    value: json!({}),
-                },
-            );
-        }
-        prune_map_by_ts(&mut social.group_details, MAX_CACHED_GROUP_DETAILS, |v| {
-            v.updated_at_ms
-        });
-        assert_eq!(social.group_details.len(), MAX_CACHED_GROUP_DETAILS);
-
-        for i in 0..(MAX_CACHED_CHANNEL_DETAILS + 2) {
-            social.channel_details.insert(
-                format!("ch-{i}"),
-                CachedChannelDetail {
-                    updated_at_ms: i as i64,
-                    ..Default::default()
-                },
-            );
-        }
-        prune_map_by_ts(
-            &mut social.channel_details,
-            MAX_CACHED_CHANNEL_DETAILS,
-            |v| v.updated_at_ms,
-        );
-        assert_eq!(social.channel_details.len(), MAX_CACHED_CHANNEL_DETAILS);
-
         for i in 0..(MAX_CACHED_ROUTINES + 2) {
             social.routines.insert(
                 format!("r-{i}"),

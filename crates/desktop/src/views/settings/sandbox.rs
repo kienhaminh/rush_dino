@@ -1,7 +1,8 @@
-//! Settings › Sandbox: undoing a bot's run from the snapshot taken before it first changed a
-//! repository (`GET /api/security/checkpoints`, `POST /api/security/checkpoints/:id/restore`),
-//! and the folders and hosts bots were granted beyond their turn's own (`GET` and `DELETE
-//! /api/security/grants`).
+//! Settings › Sandbox: pending folder/host approval requests (`GET /api/security/pending`,
+//! `POST /api/security/pending/:id/resolve`), undoing a bot's run from the snapshot taken before
+//! it first changed a repository (`GET /api/security/checkpoints`,
+//! `POST /api/security/checkpoints/:id/restore`), and the folders and hosts bots were granted
+//! beyond their turn's own (`GET` and `DELETE /api/security/grants`).
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use gpui_component::{Disableable as _, v_flex};
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::ApiClient;
-use crate::theme::{RushTheme, action_icon};
+use crate::theme::{RushTheme, action_icon, ghost_button, secondary_button};
 
 use super::SettingsView;
 use super::components::{
@@ -42,10 +43,44 @@ pub struct GrantEntry {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingEntry {
+    pub id: String,
+    pub bot_id: String,
+    #[serde(default)]
+    pub conversation_id: String,
+    /// `path` or `host`.
+    pub kind: String,
+    pub value: String,
+    #[serde(default)]
+    pub reason: String,
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingDecision {
+    Once,
+    Always,
+    Deny,
+}
+
+impl PendingDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Always => "always",
+            Self::Deny => "deny",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SandboxState {
     pub checkpoints: Option<Result<Vec<CheckpointEntry>, String>>,
     pub grants: Option<Result<Vec<GrantEntry>, String>>,
+    pub pending: Option<Result<Vec<PendingEntry>, String>>,
     pub loading: bool,
     pub busy: bool,
     pub feedback: Option<(String, bool)>,
@@ -69,6 +104,10 @@ pub fn parse_grants(value: &Value) -> Result<Vec<GrantEntry>, String> {
     items(value, "grant")
 }
 
+pub fn parse_pending(value: &Value) -> Result<Vec<PendingEntry>, String> {
+    items(value, "pending approval")
+}
+
 /// The last folder of a repository path: `/Users/kim/code/app` is `app`.
 pub fn repo_name(repo: &str) -> &str {
     repo.trim_end_matches(['/', '\\'])
@@ -78,28 +117,56 @@ pub fn repo_name(repo: &str) -> &str {
         .unwrap_or(repo)
 }
 
-/// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago" for an RFC 3339 time.
-pub fn ago(at: &str, now_secs: i64) -> String {
+fn kind_noun(kind: &str) -> &'static str {
+    if kind == "path" { "folder" } else { "host" }
+}
+
+/// "expired", "< 1 min left", "15 min left", "2 h left" for an RFC 3339 expiry time.
+pub fn expires_in(at: &str, now_secs: i64) -> String {
     let Ok(then) = chrono::DateTime::parse_from_rfc3339(at) else {
-        return at.to_owned();
+        return String::new();
     };
-    let secs = (now_secs - then.timestamp()).max(0);
-    match secs {
-        0..120 => "just now".to_owned(),
-        120..3_600 => format!("{} min ago", secs / 60),
-        3_600..86_400 => format!("{} h ago", secs / 3_600),
-        86_400..172_800 => "yesterday".to_owned(),
-        _ => format!("{} days ago", secs / 86_400),
+    let secs = then.timestamp() - now_secs;
+    let Ok(left) = u64::try_from(secs) else {
+        return "expired".to_owned();
+    };
+    match left {
+        0 => "expired".to_owned(),
+        1..60 => "< 1 min left".to_owned(),
+        60..3_600 => format!("{} min left", left.div_ceil(60)),
+        _ => format!("{} h left", left.div_ceil(3_600)),
+    }
+}
+
+/// The line under a pending request: which bot asks, what it is, and why.
+pub fn pending_detail(pending: &PendingEntry) -> String {
+    let what = kind_noun(&pending.kind);
+    let mut detail = format!("{}, {what}", pending.bot_id);
+    let reason = pending.reason.trim();
+    if !reason.is_empty() {
+        detail.push_str(": ");
+        detail.push_str(reason);
+    }
+    detail
+}
+
+/// Inline confirmation after resolving a pending sandbox request.
+pub fn pending_feedback(pending: &PendingEntry, decision: PendingDecision) -> String {
+    match decision {
+        PendingDecision::Once => {
+            format!("Allowed {} to use {} once.", pending.bot_id, pending.value)
+        }
+        PendingDecision::Always => format!(
+            "Allowed {} to use {} beyond this turn.",
+            pending.bot_id, pending.value
+        ),
+        PendingDecision::Deny => format!("Denied {} access to {}.", pending.bot_id, pending.value),
     }
 }
 
 /// The line under a grant: who has it, what it is and why.
 pub fn grant_detail(grant: &GrantEntry) -> String {
-    let what = if grant.kind == "path" {
-        "folder"
-    } else {
-        "host"
-    };
+    let what = kind_noun(&grant.kind);
     let by = match grant.granted_by.as_str() {
         "operator" => "allowed by you",
         "reviewer" => "allowed by the reviewer",
@@ -150,10 +217,11 @@ impl SettingsView {
             async move {
                 tokio::join!(
                     api.get_json("/api/security/checkpoints?limit=30"),
-                    api.get_json("/api/security/grants")
+                    api.get_json("/api/security/grants"),
+                    api.get_json("/api/security/pending")
                 )
             },
-            move |view, (checkpoints, grants), cx| {
+            move |view, (checkpoints, grants, pending), cx| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
@@ -173,6 +241,13 @@ impl SettingsView {
                     .and_then(parse_grants);
                 view.sandbox.grants = crate::models::keep_loaded(prev_grants, next_grants);
 
+                let prev_pending = view.sandbox.pending.take();
+                let next_pending = pending
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_pending);
+                view.sandbox.pending = crate::models::keep_loaded(prev_pending, next_pending);
+
                 let cached_checkpoints = checkpoints.ok();
                 let cached_grants = grants.ok();
                 if cached_checkpoints.is_some() || cached_grants.is_some() {
@@ -185,6 +260,40 @@ impl SettingsView {
                         }
                     });
                 }
+            },
+        );
+    }
+
+    fn resolve_pending(
+        &mut self,
+        pending: PendingEntry,
+        decision: PendingDecision,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.sandbox.busy {
+            return;
+        }
+        self.sandbox.busy = true;
+        self.sandbox.feedback = None;
+        let path = format!(
+            "/api/security/pending/{}/resolve",
+            ApiClient::path_segment(&pending.id)
+        );
+        let body = json!({ "decision": decision.as_str() });
+        self.spawn_api(
+            cx,
+            async move { api.post_json::<Value>(&path, Some(&body)).await },
+            move |view, result, cx| {
+                view.sandbox.busy = false;
+                view.sandbox.feedback = Some(match result {
+                    Ok(_) => (pending_feedback(&pending, decision), false),
+                    Err(err) => (err.message, true),
+                });
+                view.hide_note_later(|v| Some(&mut v.sandbox.feedback), cx);
+                view.refresh_sandbox(cx);
             },
         );
     }
@@ -270,9 +379,88 @@ pub fn render_sandbox_section(
     if let Some((message, is_error)) = view.sandbox.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
+    if let Some(pending) = render_pending(view, rush, cx) {
+        root = root.child(pending);
+    }
     root.child(render_checkpoints(view, rush, cx))
         .child(render_grants(view, rush, cx))
         .into_any_element()
+}
+
+fn render_pending(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let list = view.sandbox.pending.as_ref()?.as_ref().ok()?;
+    if list.is_empty() {
+        return None;
+    }
+    let busy = view.sandbox.busy;
+    let now = chrono::Utc::now().timestamp();
+    let rows: Vec<AnyElement> = list
+        .iter()
+        .enumerate()
+        .map(|(idx, pending)| {
+            let what = kind_noun(&pending.kind);
+            let expiry = expires_in(&pending.expires_at, now);
+            let deny_entry = pending.clone();
+            let once_entry = pending.clone();
+            let always_entry = pending.clone();
+            settings_row(
+                pending.value.clone(),
+                Some(status_line(
+                    DotTone::Attention,
+                    "Waiting",
+                    (!expiry.is_empty()).then_some(expiry.as_str()),
+                    false,
+                    rush,
+                )),
+                Some(pending_detail(pending)),
+                [
+                    ghost_button(("pending-deny", idx))
+                        .label("Deny")
+                        .tooltip("Refuse this request.")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.resolve_pending(deny_entry.clone(), PendingDecision::Deny, cx);
+                        }))
+                        .into_any_element(),
+                    secondary_button(("pending-allow-once", idx))
+                        .label("Allow Once")
+                        .tooltip(format!("Allow this {what} for one turn."))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.resolve_pending(once_entry.clone(), PendingDecision::Once, cx);
+                        }))
+                        .into_any_element(),
+                    secondary_button(("pending-allow-always", idx))
+                        .label("Allow Always")
+                        .tooltip(format!("Allow this {what} for future runs."))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.resolve_pending(always_entry.clone(), PendingDecision::Always, cx);
+                        }))
+                        .into_any_element(),
+                ],
+                rush,
+            )
+            .into_any_element()
+        })
+        .collect();
+    Some(
+        settings_group(
+            Some("Waiting for Approval"),
+            None,
+            Some(
+                "A bot asks before writing outside its allowed folders or reaching an unfamiliar \
+                 host.",
+            ),
+            rows,
+            rush,
+        )
+        .into_any_element(),
+    )
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
@@ -312,7 +500,7 @@ fn render_checkpoints(
                 let mut trailing: Vec<AnyElement> = Vec::new();
                 let mut status = None;
                 let detail = if let Some(restored) = &checkpoint.restored_at {
-                    let when = ago(restored, now);
+                    let when = crate::models::format::ago_verbose(restored, now);
                     status = Some(status_line(
                         DotTone::Idle,
                         "Undone",
@@ -323,7 +511,7 @@ fn render_checkpoints(
                     format!(
                         "{}'s run: {}",
                         checkpoint.bot_id,
-                        ago(&checkpoint.created_at, now)
+                        crate::models::format::ago_verbose(&checkpoint.created_at, now)
                     )
                 } else {
                     let id = checkpoint.id.clone();
@@ -339,7 +527,7 @@ fn render_checkpoints(
                     format!(
                         "{}'s run: {}",
                         checkpoint.bot_id,
-                        ago(&checkpoint.created_at, now)
+                        crate::models::format::ago_verbose(&checkpoint.created_at, now)
                     )
                 };
                 settings_row(

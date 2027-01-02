@@ -2,8 +2,15 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use rushdino_agent::{
-    bootstrap, dreaming::DreamStore, memory::MemoryStore, plugin::PluginManager,
-    react_loop::ModelClient, routine::RoutineStore, session::SessionStore, task::TaskStore,
+    bootstrap,
+    dreaming::DreamStore,
+    memory::MemoryStore,
+    plugin::PluginManager,
+    react_loop::ModelClient,
+    routine::RoutineStore,
+    sandbox::{Sandbox, SandboxConfig},
+    session::SessionStore,
+    task::TaskStore,
     trace::TraceStore,
 };
 use rushdino_common::{
@@ -34,6 +41,7 @@ pub struct AppState {
     pub routines: RoutineStore,
     pub tasks: TaskStore,
     pub task_dispatcher: Arc<TaskDispatcher>,
+    pub sandbox: Arc<Sandbox>,
     pub providers: Arc<ProviderHub>,
     pub oauth: Arc<OAuthManager>,
     pub openrouter: Arc<OpenRouterAuth>,
@@ -91,9 +99,12 @@ impl AppState {
         let routines = RoutineStore::from_pool(pool.clone()).await?;
         let tasks = TaskStore::from_pool(pool.clone()).await?;
         let _ = tasks.reset_stale_in_progress().await?;
-        let plugins = PluginManager::new(pool, home.join("skills"), home.join("plugins")).await?;
+        let plugins =
+            PluginManager::new(pool.clone(), home.join("skills"), home.join("plugins")).await?;
 
         let work_dir = init::work_dir(&config.data_dir);
+        let sandbox =
+            Arc::new(Sandbox::new(pool, SandboxConfig::from_app_config(&config, &work_dir)).await?);
         let providers = Arc::new(ProviderHub::from_disk(
             config_path,
             credentials_path,
@@ -112,6 +123,7 @@ impl AppState {
             routines,
             tasks,
             task_dispatcher: Arc::new(TaskDispatcher::new()),
+            sandbox,
             providers,
             oauth: Arc::new(OAuthManager::new()),
             openrouter: Arc::new(OpenRouterAuth::new()),
@@ -152,6 +164,13 @@ impl AppState {
             data_dir: work_dir.clone(),
             ..AppConfig::default()
         };
+        let sandbox = Arc::new(
+            Sandbox::new(
+                store.pool().clone(),
+                SandboxConfig::from_app_config(&config, &work_dir),
+            )
+            .await?,
+        );
         let providers = Arc::new(ProviderHub::for_test(
             work_dir.join("config.toml"),
             work_dir.join("credentials.toml"),
@@ -169,6 +188,7 @@ impl AppState {
             routines,
             tasks,
             task_dispatcher: Arc::new(TaskDispatcher::new()),
+            sandbox,
             providers,
             oauth: Arc::new(OAuthManager::new()),
             openrouter: Arc::new(OpenRouterAuth::new()),

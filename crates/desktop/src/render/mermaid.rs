@@ -1,6 +1,6 @@
 use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window};
 
-use super::diagram::{DiagramInput, NativeDiagram};
+use super::diagram::NativeDiagram;
 use crate::theme::RushTheme;
 
 use super::{part_frame, render_mono_source, source_copy, source_toggle};
@@ -45,14 +45,8 @@ impl RenderOnce for MermaidCardBubble {
             let lines = render_mono_source(id("src"), &self.source, self.rush);
             return part_frame(lines, buttons, self.rush).into_any_element();
         }
-        NativeDiagram::new(
-            id("canvas"),
-            None,
-            DiagramInput::Mermaid(self.source),
-            self.rush,
-            None,
-        )
-        .controls(buttons)
-        .into_any_element()
+        NativeDiagram::new(id("canvas"), self.source, self.rush)
+            .controls(buttons)
+            .into_any_element()
     }
 }

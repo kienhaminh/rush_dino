@@ -26,14 +26,6 @@ fn sample() -> Song {
 }
 
 #[test]
-fn reads_the_song_and_its_length() {
-    let song = sample();
-    assert_eq!(song.total_bars(), 8);
-    assert_eq!(song.beats_per_bar(), 4.0);
-    assert_eq!(clock(song.duration_secs()), "0:21");
-}
-
-#[test]
 fn groups_syllables_into_lines_with_their_chords() {
     let song = sample();
     let chorus = song.sections[1].clone();
@@ -46,10 +38,29 @@ fn groups_syllables_into_lines_with_their_chords() {
 }
 
 #[test]
-fn refuses_other_formats() {
-    assert!(Song::parse("{\"format\":\"other\"}").is_err());
-    assert!(Song::parse("not json").is_err());
+fn song_parse_validates_format_versions_bounds_and_fractional_duration() {
+    for invalid in [
+        r#"{"format":"other"}"#,
+        "not json",
+        r#"{"format":"rushdino.song","version":2}"#,
+        r#"{"sections":[{"name":"Verse","startBar":1,"bars":4294967295}]}"#,
+    ] {
+        assert!(Song::parse(invalid).is_err(), "{invalid}");
+    }
+    assert!(Song::parse(r#"{"format":"rushdino.song"}"#).is_ok());
     assert_eq!(part_label("bass"), "Bass");
+
+    let mut song = Song::empty("Fractional");
+    song.tempo = 120.0;
+    song.notes.push(Note {
+        bar: 1,
+        beat: 4.5,
+        pitch: Some("C4".into()),
+        duration: 2.0,
+        syllable: None,
+        extra: Map::new(),
+    });
+    assert_eq!(song.duration_secs(), 2.75);
 }
 
 #[test]
@@ -77,15 +88,16 @@ fn editing_old_song_preserves_existing_content_and_extensions() {
 }
 
 #[test]
-fn empty_song_can_become_an_audible_draft() {
-    let mut song = Song::empty("Draft");
-    song.add_section().unwrap();
-    song.add_note(1, 1.0, 60).unwrap();
-    assert_eq!(song.sections[0].start_bar, 1);
-    assert_eq!(song.sections[0].bars, 4);
-    assert_eq!(song.notes[0].pitch.as_deref(), Some("C4"));
+fn drafts_and_duplicated_sections_initialize_and_preserve_extensions() {
+    let mut draft = Song::empty("Draft");
+    draft.add_section().unwrap();
+    draft.add_note(1, 1.0, 60).unwrap();
+    assert_eq!(draft.sections[0].start_bar, 1);
+    assert_eq!(draft.sections[0].bars, 4);
+    assert_eq!(draft.notes[0].pitch.as_deref(), Some("C4"));
     assert!(
-        song.tracks
+        draft
+            .tracks
             .iter()
             .any(|track| track.part == "melody" && !track.mute)
     );
@@ -93,36 +105,7 @@ fn empty_song_can_become_an_audible_draft() {
     old.add_section().unwrap();
     old.add_note(1, 1.0, 69).unwrap();
     assert_eq!(old.tracks[0].part, "melody");
-}
 
-#[test]
-fn rejects_invalid_edits_and_handles_extreme_remote_dimensions() {
-    let mut song: Song = serde_json::from_value(json!({"meter":"999999999/4", "sections":[{"name":"bad", "startBar":4294967295u32, "bars":4294967295u32}], "notes":[{"bar":4294967295u32,"beat":1,"pitch":"C4","duration":1,"syllable":"word"}]})).unwrap();
-    assert_eq!(song.total_bars(), MAX_BARS);
-    assert_eq!(song.beats_per_bar(), 4.0);
-    assert_eq!(song.lyric_lines(&song.sections[0])[0].text, "word");
-    assert!(song.add_section().is_err());
-    assert!(song.add_note(0, 1.0, 60).is_err());
-    assert!(song.add_note(1, f64::NAN, 60).is_err());
-    assert!(song.transpose_note(0, i16::MAX).is_err());
-    assert!(!song.set_tempo(f64::NAN));
-    assert!(!song.set_track_volume(0, 2.0));
-}
-
-#[test]
-fn pitch_conversion_validates_boundaries_and_accidentals() {
-    assert_eq!(pitch_to_midi("C-1"), Some(0));
-    assert_eq!(pitch_to_midi("Bb3"), Some(58));
-    assert_eq!(pitch_to_midi("G9"), Some(127));
-    assert_eq!(pitch_to_midi("C10"), None);
-    assert_eq!(pitch_to_midi("H4"), None);
-    assert_eq!(midi_to_pitch(0).as_deref(), Some("C-1"));
-    assert_eq!(midi_to_pitch(127).as_deref(), Some("G9"));
-    assert_eq!(midi_to_pitch(128), None);
-}
-
-#[test]
-fn duplicate_section_copies_material_and_extensions_to_the_end() {
     let mut song = sample();
     song.sections[1].extra.insert("color".into(), json!("blue"));
     song.notes[0]
@@ -141,19 +124,33 @@ fn duplicate_section_copies_material_and_extensions_to_the_end() {
 }
 
 #[test]
-fn duration_uses_meter_and_includes_note_tail() {
-    let mut song = Song::empty("Waltz");
-    song.meter = "6/8".into();
-    song.tempo = 120.0;
-    song.notes.push(Note {
-        bar: 1,
-        beat: 6.0,
-        pitch: Some("C4".into()),
-        duration: 3.0,
-        syllable: None,
-        extra: Map::new(),
-    });
-    assert_eq!(song.duration_secs(), 2.0);
+fn rejects_invalid_edits_and_handles_extreme_remote_dimensions() {
+    let mut song: Song = serde_json::from_value(json!({"meter":"999999999/4", "sections":[{"name":"bad", "startBar":4294967295u32, "bars":4294967295u32}], "notes":[{"bar":4294967295u32,"beat":1,"pitch":"C4","duration":1,"syllable":"word"}]})).unwrap();
+    assert_eq!(song.total_bars(), MAX_BARS);
+    assert_eq!(song.beats_per_bar(), 4.0);
+    assert_eq!(song.lyric_lines(&song.sections[0])[0].text, "word");
+    assert!(song.add_section().is_err());
+    assert!(song.add_note(0, 1.0, 60).is_err());
+    assert!(song.add_note(1, f64::NAN, 60).is_err());
+    assert!(song.transpose_note(0, i16::MAX).is_err());
+    assert!(!song.set_tempo(f64::NAN));
+    assert!(!song.set_track_volume(0, 2.0));
+}
+
+#[test]
+fn pitch_conversion_validates_boundaries_and_accidentals() {
+    for (pitch, expected) in [
+        ("C-1", Some(0)),
+        ("Bb3", Some(58)),
+        ("G9", Some(127)),
+        ("C10", None),
+        ("H4", None),
+    ] {
+        assert_eq!(pitch_to_midi(pitch), expected, "{pitch}");
+    }
+    for (midi, expected) in [(0, Some("C-1")), (127, Some("G9")), (128, None)] {
+        assert_eq!(midi_to_pitch(midi).as_deref(), expected, "{midi}");
+    }
 }
 
 #[test]
@@ -183,29 +180,5 @@ fn drum_patterns_are_lazy_bounded_and_preserve_extension_data() {
             .unwrap()
             .len(),
         16
-    );
-}
-
-#[test]
-fn rejects_future_versions_and_includes_fractional_last_beat() {
-    assert!(Song::parse(r#"{"format":"rushdino.song","version":2}"#).is_err());
-    assert!(Song::parse(r#"{"format":"rushdino.song"}"#).is_ok());
-    let mut song = Song::empty("Fractional");
-    song.tempo = 120.0;
-    song.notes.push(Note {
-        bar: 1,
-        beat: 4.5,
-        pitch: Some("C4".into()),
-        duration: 2.0,
-        syllable: None,
-        extra: Map::new(),
-    });
-    assert_eq!(song.duration_secs(), 2.75);
-}
-
-#[test]
-fn song_parse_rejects_overflowing_section_bar_count() {
-    assert!(
-        Song::parse(r#"{"sections":[{"name":"Verse","startBar":1,"bars":4294967295}]}"#).is_err()
     );
 }

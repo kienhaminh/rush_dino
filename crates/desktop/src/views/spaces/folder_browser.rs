@@ -35,7 +35,7 @@ impl SpacesView {
                 .px(px(TRAIL_PAD_X))
                 .truncate()
                 .text_color(rush.text)
-                .child(MY_SPACE);
+                .child(SPACE_NAME);
             return h_flex().flex_1().min_w_0().child(title).into_any_element();
         }
         let title = open_step(file_name(folder).to_owned(), &rush)
@@ -160,17 +160,15 @@ impl SpacesView {
         );
     }
 
-    /// One line per folder or file: icon and name, then who changed it last (or the bot
-    /// at work in it now), its size or item count, and when it changed.
+    /// One line per folder or file: icon and name, size or item count, and when it changed.
     #[allow(clippy::too_many_arguments)]
     fn entry_row(
         &self,
         space: &FolderSpace,
         entry: &TreeEntry,
         parent: &str,
-        working: Option<&SpacePresence>,
         now: chrono::DateTime<chrono::Utc>,
-        columns: Columns,
+        show_size: bool,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -198,45 +196,6 @@ impl SpacesView {
             .as_deref()
             .map(|t| ago(t, now))
             .unwrap_or_default();
-        let who = match working {
-            Some(p) => Some(
-                h_flex()
-                    .min_w_0()
-                    .gap_1p5()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(6.0))
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.accent),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rush.accent_text)
-                            .child(format!(
-                                "{} is {}",
-                                if p.bot_name.is_empty() {
-                                    &p.bot_id
-                                } else {
-                                    &p.bot_name
-                                },
-                                working_verb(entry.kind)
-                            )),
-                    )
-                    .into_any_element(),
-            ),
-            None if columns.who => Some(
-                div()
-                    .truncate()
-                    .text_color(rush.text_subtle)
-                    .child(entry.last_editor.clone().unwrap_or_default())
-                    .into_any_element(),
-            ),
-            None => None,
-        };
         let body = h_flex()
             .w_full()
             .h(LIST_ROW_HEIGHT)
@@ -277,19 +236,7 @@ impl SpacesView {
                         )
                     }),
             )
-            .when_some(who, |row, who| {
-                row.child(
-                    div()
-                        .w(px(WHO_WIDTH))
-                        .flex_shrink_0()
-                        .min_w_0()
-                        .type_size(TYPE_MICRO)
-                        .child(who),
-                )
-            })
-            .when(columns.size, |row| {
-                row.child(column(size, SIZE_WIDTH, rush))
-            })
+            .when(show_size, |row| row.child(column(size, SIZE_WIDTH, rush)))
             .child(column(when, WHEN_WIDTH, rush));
         self.entry_surface(body, space, entry, rush, cx)
     }
@@ -339,12 +286,11 @@ impl SpacesView {
         parent: &str,
         contents: &FolderContents<'_>,
         truncated: bool,
-        columns: Columns,
+        show_size: bool,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
         let now = chrono::Utc::now();
-        let people = self.app_state.read(cx).spaces.presence.get(&space.id);
         let draft = self
             .new_entry
             .as_ref()
@@ -352,12 +298,12 @@ impl SpacesView {
         let empty = contents.folders.is_empty() && contents.files.is_empty() && draft.is_none();
         if empty && !truncated {
             let title = if parent == ROOT {
-                "My Space is empty"
+                "Space is empty"
             } else {
                 "This folder is empty"
             };
             let detail = if parent == ROOT {
-                "Create a file or drag files here to copy them into My Space."
+                "Create a file or drag files here to copy them into Space."
             } else {
                 ""
             };
@@ -395,16 +341,7 @@ impl SpacesView {
                 .iter()
                 .take(self.folder_limit)
                 .map(|folder| {
-                    // A folder says when a bot is at work in a file somewhere inside it.
-                    let inside = format!("{}/", folder.entry.path);
-                    let working = people.and_then(|people| {
-                        people.iter().find(|p| {
-                            p.path
-                                .as_deref()
-                                .is_some_and(|path| path.starts_with(&inside))
-                        })
-                    });
-                    self.entry_row(space, folder.entry, parent, working, now, columns, rush, cx)
+                    self.entry_row(space, folder.entry, parent, now, show_size, rush, cx)
                 }),
         );
         if contents.folders.len() > self.folder_limit {
@@ -418,14 +355,13 @@ impl SpacesView {
                 rush,
             ));
         }
-        rows.extend(contents.files.iter().take(self.file_limit).map(|file| {
-            let working = people.and_then(|people| {
-                people
-                    .iter()
-                    .find(|p| p.path.as_deref() == Some(file.path.as_str()))
-            });
-            self.entry_row(space, file, parent, working, now, columns, rush, cx)
-        }));
+        rows.extend(
+            contents
+                .files
+                .iter()
+                .take(self.file_limit)
+                .map(|file| self.entry_row(space, file, parent, now, show_size, rush, cx)),
+        );
         if contents.files.len() > self.file_limit {
             rows.push(more_row(
                 "more-files",
@@ -440,8 +376,7 @@ impl SpacesView {
         v_flex().w_full().children(rows).into_any_element()
     }
 
-    /// The current folder's files in the main column, and
-    /// what happens around them in the side panel (or under the files in a narrow window).
+    /// The current folder's files.
     pub(super) fn render_folder(
         &mut self,
         space: &FolderSpace,
@@ -455,19 +390,7 @@ impl SpacesView {
         let tree = spaces.trees.get(&space.id);
 
         let action_error = spaces.action_error.clone();
-        let panel = self.render_presence(space, rush, cx);
-        let (side, stacked) = if work >= super::panel::PANEL_DOCK_MIN {
-            (panel.map(|section| self.render_panel(section, rush)), None)
-        } else {
-            (None, panel)
-        };
-        let file_width = work
-            - 2.0 * f32::from(padding)
-            - if side.is_some() {
-                super::panel::PANEL_WIDTH
-            } else {
-                0.0
-            };
+        let file_width = work - 2.0 * f32::from(padding);
 
         let mount_available = self.target_available(&space.id, cx);
         let mut parent = self.target_folder.clone();
@@ -490,14 +413,6 @@ impl SpacesView {
 
         let mut tools = h_flex().flex_shrink_0().items_center().gap_2();
         let listing = match tree {
-            Some(Load::Ready(_)) if !mount_available => self
-                .unavailable(
-                    "Check that your personal folder is accessible on this computer.",
-                    &rush,
-                    cx,
-                )
-                .py_8()
-                .into_any_element(),
             Some(Load::Ready(tree)) => {
                 let mut contents = folder_contents(&tree.entries, &parent, self.filter);
                 if self.filter != FileFilter::All
@@ -521,10 +436,7 @@ impl SpacesView {
                         &parent,
                         &contents,
                         tree.truncated,
-                        Columns {
-                            who: file_width >= WHO_COLUMN_MIN,
-                            size: file_width >= SIZE_COLUMN_MIN,
-                        },
+                        file_width >= SIZE_COLUMN_MIN,
                         rush,
                         cx,
                     ))
@@ -541,7 +453,7 @@ impl SpacesView {
             }
             Some(Load::Failed(TreeError::FolderMissing)) => self
                 .unavailable(
-                    "Your personal folder couldn't be found on this computer.",
+                    "Space folder couldn't be found on this computer.",
                     &rush,
                     cx,
                 )
@@ -572,11 +484,9 @@ impl SpacesView {
                         .child(tools),
                 )
                 .child(listing);
-        let main = div()
+        div()
             .id("spaces-body")
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.folder_scroll)
             .when(mount_available, |body| {
@@ -597,13 +507,8 @@ impl SpacesView {
                                 .into_any_element(),
                         )
                     })
-                    .child(files)
-                    .children(stacked),
-            );
-        h_flex()
-            .size_full()
-            .child(main)
-            .when_some(side, |row, side| row.child(side))
+                    .child(files),
+            )
             .into_any_element()
     }
 }
@@ -611,19 +516,10 @@ impl SpacesView {
 /// Side inset of list rows, so icons, names and labels line up down the page.
 pub(super) const ROW_PAD_X: f32 = 2.0;
 /// Trailing columns of a file row.
-const WHO_WIDTH: f32 = 132.0;
 const SIZE_WIDTH: f32 = 64.0;
 const WHEN_WIDTH: f32 = 64.0;
-/// The files column is wide enough for every trailing column from this width.
+/// The files column is wide enough for the size column from this width.
 const SIZE_COLUMN_MIN: f32 = 560.0;
-const WHO_COLUMN_MIN: f32 = 440.0;
-
-/// Which trailing columns a file row shows. A bot at work in a file always shows.
-#[derive(Clone, Copy)]
-pub(super) struct Columns {
-    who: bool,
-    size: bool,
-}
 
 fn filtered_subfolder_label(
     is_folder: bool,
@@ -681,7 +577,7 @@ mod tests {
     fn filtered_subfolder_label_keeps_full_parent_path() {
         assert_eq!(
             filtered_subfolder_label(false, FileFilter::Media, "Photos/2026", "Photos"),
-            Some("My Space/Photos/2026".into())
+            Some("Space/Photos/2026".into())
         );
         assert_eq!(
             filtered_subfolder_label(false, FileFilter::Media, "Photos", "Photos"),

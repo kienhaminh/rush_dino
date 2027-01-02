@@ -9,7 +9,6 @@ pub const SONG_FORMAT: &str = "rushdino.song";
 /// Upper bound on dimensions exposed to the editor for untrusted song files.
 pub const MAX_BARS: u32 = 4096;
 pub mod audio;
-pub mod changes;
 pub mod rhythm;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

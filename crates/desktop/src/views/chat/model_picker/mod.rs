@@ -30,7 +30,6 @@ use crate::models::{
     AgentSetupPatch, ProviderProfileSummary, effort_label, effort_options, saved_effort,
     selected_effort_index,
 };
-use crate::shell::quota::exhausted_quotas;
 use crate::shell::tray::bot_name;
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::logos::render_provider_logo;
@@ -502,14 +501,7 @@ impl Render for ModelPicker {
             .and_then(|agent| choice_of(agent, default_profile));
         let in_use = models_in_use(&state.agents, &agent_id, default_profile, bot_name);
         let loading = state.setup_catalog_loading();
-        let now = chrono::Utc::now();
-        let spent: Vec<Spent> = exhausted_quotas(&state.subscriptions, now)
-            .into_iter()
-            .map(|quota| Spent {
-                note: quota.note(now.with_timezone(&chrono::Local)).into(),
-                provider: quota.profile_id,
-            })
-            .collect();
+        let spent: Vec<Spent> = Vec::new();
 
         let whole = self.catalog.rows(&in_use, chosen.as_ref(), &self.unfolded);
         // One height for as long as it is open, whatever a search leaves or a catalog adds.

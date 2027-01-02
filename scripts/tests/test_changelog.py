@@ -1,21 +1,26 @@
 """Unit tests for scripts/changelog.py."""
 
+import contextlib
+import importlib.util
+import io
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "changelog.py"
+_SPEC = importlib.util.spec_from_file_location("rushdino_changelog", SCRIPT)
+assert _SPEC and _SPEC.loader
+_CHANGELOG = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_CHANGELOG)
 
 
-def run_changelog(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+def run_changelog(*args: str) -> SimpleNamespace:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        returncode = _CHANGELOG.main(list(args))
+    return SimpleNamespace(returncode=returncode, stdout=stdout.getvalue(), stderr=stderr.getvalue())
 
 
 class ChangelogScriptTests(unittest.TestCase):

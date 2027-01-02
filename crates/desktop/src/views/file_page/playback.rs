@@ -1191,13 +1191,83 @@ fn run_sound(receiver: mpsc::Receiver<Sound>, ready: Arc<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::OnceLock;
     use std::time::{Duration, Instant};
+
+    fn has_tool(name: &str) -> bool {
+        crate::models::video_media::tool(name)
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok()
+    }
+
+    fn has_ffmpeg() -> bool {
+        static AVAILABLE: OnceLock<bool> = OnceLock::new();
+        *AVAILABLE.get_or_init(|| has_tool("ffmpeg"))
+    }
+
+    fn has_ffplay() -> bool {
+        static AVAILABLE: OnceLock<bool> = OnceLock::new();
+        *AVAILABLE.get_or_init(|| has_tool("ffplay"))
+    }
+
+    fn encode_mp4(args: &[&str]) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.mp4");
+        let status = crate::models::video_media::tool("ffmpeg")
+            .args(["-v", "error"])
+            .args(args)
+            .args(["-y"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::read(&path).unwrap()
+    }
+
+    fn write_fixture(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn tiny_testsrc_12f() -> &'static [u8] {
+        static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+        BYTES.get_or_init(|| {
+            encode_mp4(&[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=64x36:rate=30",
+                "-frames:v",
+                "12",
+                "-c:v",
+                "mpeg4",
+            ])
+        })
+    }
+
+    fn tiny_testsrc_60f() -> &'static [u8] {
+        static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+        BYTES.get_or_init(|| {
+            encode_mp4(&[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=64x36:rate=30:duration=2",
+                "-c:v",
+                "mpeg4",
+            ])
+        })
+    }
 
     fn wait_for_frame(player: &mut Player) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while player.needs_tick() && Instant::now() < deadline {
             player.tick();
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(2));
         }
         player.tick();
         assert!(!player.needs_tick(), "decoder timed out");
@@ -1353,36 +1423,26 @@ mod tests {
 
     #[tokio::test]
     async fn playing_from_a_late_seek_starts_promptly_and_runs_at_timeline_speed() {
-        for name in ["ffmpeg", "ffplay"] {
-            if crate::models::video_media::tool(name)
-                .arg("-version")
-                .output()
-                .is_err()
-            {
-                return;
-            }
+        if !has_ffmpeg() || !has_ffplay() {
+            return;
         }
         // Only one keyframe. Starting four seconds in should not play through
         // four seconds of discarded pictures before showing the next frame.
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("long-gop.mp4");
-        let status = crate::models::video_media::tool("ffmpeg")
-            .args([
-                "-v",
-                "error",
+        static LONG_GOP: OnceLock<Vec<u8>> = OnceLock::new();
+        let bytes = LONG_GOP.get_or_init(|| {
+            encode_mp4(&[
                 "-f",
                 "lavfi",
                 "-i",
-                "color=blue:s=160x90:r=30:d=6",
+                "color=blue:s=64x36:r=30:d=6",
                 "-c:v",
                 "mpeg4",
                 "-g",
                 "300",
             ])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = write_fixture(&directory, "long-gop.mp4", bytes);
         let mut player = Player::default();
         player.load(path, 180, &Aspect::Landscape, 0);
         player.seek(120);
@@ -1416,33 +1476,11 @@ mod tests {
 
     #[test]
     fn rapid_seek_keeps_latest_frame_and_clear_discards_it() {
-        if crate::models::video_media::tool("ffmpeg")
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_err()
-        {
+        if !has_ffmpeg() {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("proxy.mp4");
-        let status = crate::models::video_media::tool("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=360x640:rate=30:duration=2",
-                "-c:v",
-                "mpeg4",
-                "-y",
-            ])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let path = write_fixture(&directory, "proxy.mp4", tiny_testsrc_60f());
         let mut player = Player::default();
         player.load(path, 60, &Aspect::Portrait, 0);
         player.seek(5);
@@ -1451,7 +1489,7 @@ mod tests {
         assert_eq!(player.position(), 40);
         player.seek(15);
         player.clear();
-        thread::sleep(Duration::from_millis(100));
+        thread::yield_now();
         player.tick();
         assert_eq!(player.position(), 0);
         assert!(player.image().is_none());
@@ -1470,43 +1508,18 @@ mod tests {
 
     #[test]
     fn decodes_each_preview_aspect_at_its_native_dimensions() {
-        if crate::models::video_media::tool("ffmpeg")
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_err()
-        {
+        if !has_ffmpeg() {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
+        let path = write_fixture(&directory, "sample.mp4", tiny_testsrc_12f());
         for (aspect, width, height, frames) in [
             (Aspect::Portrait, 360_u32, 640_u32, 3),
             (Aspect::Landscape, 640, 360, 12),
             (Aspect::Square, 640, 640, 3),
         ] {
-            let path = directory.path().join(format!("{width}x{height}.mp4"));
-            let source = format!("testsrc=size={width}x{height}:rate=30");
-            let status = crate::models::video_media::tool("ffmpeg")
-                .args([
-                    "-v",
-                    "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    &source,
-                    "-frames:v",
-                    &frames.to_string(),
-                    "-c:v",
-                    "mpeg4",
-                    "-y",
-                ])
-                .arg(&path)
-                .status()
-                .unwrap();
-            assert!(status.success());
             let mut player = Player::default();
-            player.load(path, frames, &aspect, 0);
+            player.load(path.clone(), frames, &aspect, 0);
             wait_for_frame(&mut player);
             assert_eq!(
                 player.shown.as_ref().unwrap().image.size(0),
@@ -1541,19 +1554,12 @@ mod tests {
 
     #[test]
     fn dragging_a_preview_tracks_both_directions_without_restarting_playback() {
-        if crate::models::video_media::tool("ffmpeg")
-            .arg("-version")
-            .output()
-            .is_err()
-        {
+        if !has_ffmpeg() {
             return;
         }
-        let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join("scrub.mp4");
-        let status = crate::models::video_media::tool("ffmpeg")
-            .args([
-                "-v",
-                "error",
+        static SCRUB: OnceLock<Vec<u8>> = OnceLock::new();
+        let bytes = SCRUB.get_or_init(|| {
+            encode_mp4(&[
                 "-f",
                 "lavfi",
                 "-i",
@@ -1571,10 +1577,9 @@ mod tests {
                 "-g",
                 "12",
             ])
-            .arg(&file)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let file = write_fixture(&directory, "scrub.mp4", bytes);
         let mut player = Player::default();
         player.load(file, 60, &Aspect::Landscape, 42);
         wait_for_frame(&mut player);

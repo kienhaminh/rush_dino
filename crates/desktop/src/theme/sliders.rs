@@ -6,9 +6,9 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
-use gpui_component::{ThemeStyled as _, h_flex, slider::SliderState, v_flex};
+use gpui_component::{ThemeStyled as _, slider::SliderState};
 
-use super::{RADIUS_PILL, RushTheme, TYPE_MICRO, TypeScale as _};
+use super::{RADIUS_PILL, RushTheme};
 
 /// The thumb is round.
 const THUMB: Pixels = px(14.0);
@@ -17,73 +17,12 @@ const TRACK: Pixels = px(4.0);
 /// How tall the part that takes the pointer is.
 const REACH: Pixels = px(20.0);
 
-/// A whole amount as a slider shows it, with a real minus sign.
-pub fn slider_amount(amount: f64) -> String {
-    let amount = amount.round();
-    if amount < 0.0 {
-        format!("−{}", amount.abs())
-    } else {
-        format!("{}", amount.abs())
-    }
-}
-
 /// What part of its track a slider fills, in shares from the left: from 0, wherever that is on
 /// the track, to the value.
 fn filled(min: f32, max: f32, value: f32) -> (f32, f32) {
     let place = |value: f32| ((value - min) / (max - min).max(f32::EPSILON)).clamp(0.0, 1.0);
     let (zero, value) = (place(0.0), place(value));
     (zero.min(value), zero.max(value))
-}
-
-/// A slider in a panel: its name on the left, the amount on the right and the track under them.
-/// One that goes below 0 fills from its middle. The arrow keys, Page Up, Page Down, Home and End
-/// move it; a press leaves the focus where it is.
-pub fn slider_row(
-    name: impl Into<SharedString>,
-    state: &Entity<SliderState>,
-    rush: &RushTheme,
-) -> SliderRow {
-    SliderRow {
-        name: name.into(),
-        state: state.clone(),
-        rush: *rush,
-    }
-}
-
-#[derive(IntoElement)]
-pub struct SliderRow {
-    name: SharedString,
-    state: Entity<SliderState>,
-    rush: RushTheme,
-}
-
-impl RenderOnce for SliderRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rush = self.rush;
-        let value = self.state.read(cx).value().end();
-        v_flex()
-            .w_full()
-            .type_size(TYPE_MICRO)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rush.text)
-                            .child(self.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(rush.text_muted)
-                            .child(slider_amount(f64::from(value))),
-                    ),
-            )
-            .child(slider(self.name, &self.state, &rush))
-    }
 }
 
 /// The track alone, for a slider whose name and amount are shown beside it some other way. `name`
@@ -340,13 +279,6 @@ mod tests {
         assert_eq!(filled(-50.0, 50.0, -50.0), (0.0, 0.5));
         assert_eq!(filled(10.0, 20.0, 15.0), (0.0, 0.5));
     }
-
-    #[test]
-    fn slider_amount_rounds_and_normalizes_negative_zero() {
-        assert_eq!(slider_amount(40.0), "40");
-        assert_eq!(slider_amount(-12.0), "−12");
-        assert_eq!(slider_amount(-0.2), "0");
-    }
 }
 
 #[cfg(all(test, feature = "visual-snapshot"))]
@@ -364,7 +296,7 @@ mod interaction_tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
                 .w(px(100.0) + THUMB)
-                .child(slider_row("Smooth", &self.0, &RushTheme::light()))
+                .child(slider("Smooth", &self.0, &RushTheme::light()))
         }
     }
 

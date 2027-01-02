@@ -55,6 +55,11 @@ fn transient(err: &ApiError) -> bool {
             .is_some_and(|s| s == 408 || s == 429 || s >= 500)
 }
 
+#[cfg(not(test))]
+const RETRY_BACKOFF_MS: u64 = 250;
+#[cfg(test)]
+const RETRY_BACKOFF_MS: u64 = 1;
+
 pub(crate) async fn retry<T, F, Fut>(mut operation: F) -> Result<T, ApiError>
 where
     F: FnMut() -> Fut,
@@ -63,7 +68,7 @@ where
     for attempt in 0..3 {
         match operation().await {
             Err(e) if attempt < 2 && transient(&e) => {
-                tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await
+                tokio::time::sleep(Duration::from_millis(RETRY_BACKOFF_MS * (attempt + 1))).await
             }
             result => return result,
         }
@@ -97,7 +102,6 @@ pub(crate) async fn deliver_pending(
                 } => peer
                     .as_ref()
                     .map_or_else(|| conversation.clone(), |id| format!("bot:{id}")),
-                DraftTarget::Space { conversation, .. } => conversation.clone(),
             };
             let prepared = if let Some(prepared) = record.prepared.clone() {
                 prepared
@@ -107,19 +111,8 @@ pub(crate) async fn deliver_pending(
                     .await
                     .map_err(|e| e.message)?;
                 let body = crate::views::composer::attached_source_text(&record.text, &refs);
-                let serialized = match &record.target {
-                    DraftTarget::Space { path, parent, .. } => {
-                        serde_json::to_string(&crate::models::spaces::FileMessageRequest {
-                            path: path.clone(),
-                            message: body.clone(),
-                            parent_id: parent.clone(),
-                        })
-                        .map_err(|e| e.to_string())?
-                    }
-                    _ => body.clone(),
-                };
                 let prepared = PreparedDraft {
-                    request_id: admission_id(&record.id, &serialized),
+                    request_id: admission_id(&record.id, &body),
                     body,
                 };
                 store
@@ -156,23 +149,6 @@ pub(crate) async fn deliver_pending(
                             skill_names,
                             &prepared.request_id,
                         )
-                    })
-                    .await
-                    .map_err(|e| e.message)?;
-                }
-                DraftTarget::Space {
-                    space_id,
-                    path,
-                    parent,
-                    ..
-                } => {
-                    let request = crate::models::spaces::FileMessageRequest {
-                        path: path.clone(),
-                        message: prepared.body.clone(),
-                        parent_id: parent.clone(),
-                    };
-                    retry(|| {
-                        api.space_file_message(space_id, request.clone(), &prepared.request_id)
                     })
                     .await
                     .map_err(|e| e.message)?;

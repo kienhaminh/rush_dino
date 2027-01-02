@@ -1,14 +1,14 @@
 //! An Office file from the inside: a zip of XML parts that name each other by id.
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    io::{BufReader, Cursor, Read, Seek, Write as _},
+    collections::HashMap,
+    io::{BufReader, Read, Seek},
 };
 
 // zip's deflate-flate2 feature needs our direct dependency to enable the Rust backend.
 use flate2 as _;
 use roxmltree::{Document, Node, ParsingOptions};
-use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
+use zip::{ZipArchive, result::ZipError};
 
 use crate::{DocumentKind, INVALID, LOCKED, Problem, TOO_LARGE};
 
@@ -38,8 +38,6 @@ pub(crate) fn kind(source: impl Read + Seek) -> Option<DocumentKind> {
 pub(crate) struct Package<R> {
     archive: ZipArchive<R>,
     left: u64,
-    /// Parts as they are to be, by their names. Without a text, one that goes.
-    changed: BTreeMap<String, Option<String>>,
 }
 
 /// A part another one uses.
@@ -67,49 +65,7 @@ impl<R: Read + Seek> Package<R> {
         Ok(Self {
             archive,
             left: MAX_UNPACKED,
-            changed: BTreeMap::new(),
         })
-    }
-
-    /// Gives the part another text, or adds it.
-    pub(crate) fn put(&mut self, name: &str, text: String) {
-        self.changed.insert(name.to_owned(), Some(text));
-    }
-
-    pub(crate) fn remove(&mut self, name: &str) {
-        self.changed.insert(name.to_owned(), None);
-    }
-
-    pub(crate) fn has(&self, start: &str) -> bool {
-        self.archive
-            .file_names()
-            .any(|name| name.starts_with(start))
-    }
-
-    /// The file with its changes. Everything else in it stays as it is packed.
-    pub(crate) fn save(mut self) -> Result<Vec<u8>, Problem> {
-        let mut out = ZipWriter::new(Cursor::new(Vec::new()));
-        let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        for at in 0..self.archive.len() {
-            let part = self.archive.by_index_raw(at).map_err(|_| INVALID)?;
-            match self.changed.remove(part.name()) {
-                None => out.raw_copy_file(part).map_err(|_| INVALID)?,
-                Some(None) => {}
-                Some(Some(text)) => {
-                    let name = part.name().to_owned();
-                    out.start_file(name, packed).map_err(|_| INVALID)?;
-                    out.write_all(text.as_bytes()).map_err(|_| INVALID)?;
-                }
-            }
-        }
-        for (name, text) in self.changed {
-            if let Some(text) = text {
-                out.start_file(name, packed).map_err(|_| INVALID)?;
-                out.write_all(text.as_bytes()).map_err(|_| INVALID)?;
-            }
-        }
-        let file = out.finish().map_err(|_| INVALID)?;
-        Ok(file.into_inner())
     }
 
     /// Hands the part to `with` as it unpacks. `None` when there is no such part.
@@ -118,10 +74,6 @@ impl<R: Read + Seek> Package<R> {
         name: &str,
         with: impl FnOnce(&mut dyn std::io::BufRead) -> Result<T, Problem>,
     ) -> Result<Option<T>, Problem> {
-        if let Some(changed) = self.changed.get(name) {
-            let changed = changed.as_deref().map(|text| with(&mut text.as_bytes()));
-            return changed.transpose();
-        }
         let part = match self.archive.by_name(name) {
             Ok(part) => part,
             Err(ZipError::FileNotFound) => return Ok(None),

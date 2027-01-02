@@ -697,33 +697,6 @@ mod tests {
         serde_json::from_str(text).unwrap()
     }
 
-    #[test]
-    fn said_messages_deserialize_from_board_json() {
-        assert_eq!(said(r#"{"said":"ready"}"#), Said::Ready);
-        assert_eq!(
-            said(r#"{"said":"command","name":"stop-using"}"#),
-            Said::Command {
-                name: Command::StopUsing
-            }
-        );
-        assert_eq!(
-            said(r#"{"said":"boxes","path":"a","boxes":[[3,[1,2,3,4]],[9,null]]}"#),
-            Said::Boxes {
-                path: "a".into(),
-                boxes: vec![(3, Some([1.0, 2.0, 3.0, 4.0])), (9, None)]
-            }
-        );
-        let Said::Select { info, .. } = said(
-            r#"{"said":"select","frames":["a"],"path":"a","info":{"node":4,"chain":[4,1],
-                "tag":"p","box":[0,1,2,3],"text":"Hi","svg":false,"way":"flow","sizable":true,
-                "style":{"color":"rgb(1, 2, 3)"}}}"#,
-        ) else {
-            panic!("a selection")
-        };
-        let info = info.unwrap();
-        assert_eq!((info.node, info.way), (4, Some(Way::Flow)));
-    }
-
     // Failure case: an edit of a text with new lines renames the elements after it, and the next
     // change in the same edit lands on another element.
     #[test]

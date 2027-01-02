@@ -28,7 +28,6 @@ use crate::runtime::sandbox::LookAt;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{ICON_SM, RushTheme, TYPE_MICRO, growing_field};
-use crate::views::chat::avatar::render_bot_avatar;
 
 const THUMB_WIDTH: f32 = 176.0;
 const NUMBER_WIDTH: f32 = 20.0;
@@ -660,7 +659,6 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.drop_old_pictures(window, cx);
-        let bots = self.bots_on_slides(cx);
         let shown = self.canvas.slide.clone();
         let placed = self.canvas.placed();
         let rows: Vec<_> = placed
@@ -700,14 +698,7 @@ impl FilePage {
                     .child(div().absolute().inset_0().map(|ring| match on {
                         true => ring.border_2().border_color(rush.accent),
                         false => ring.border_1().border_color(rush.border),
-                    }))
-                    .child(h_flex().absolute().right_1().bottom_1().gap_0p5().children(
-                        bots.get(&path).into_iter().flatten().map(|bot| {
-                            let state = self.app_state.read(cx);
-                            let known = state.agents.iter().find(|agent| agent.id == *bot);
-                            render_bot_avatar(known, bot, 18.0, cx)
-                        }),
-                    ));
+                    }));
                 let menu = cx.entity().downgrade();
                 let on_menu = path.clone();
                 h_flex()
@@ -788,20 +779,6 @@ impl FilePage {
             .bg(rush.surface)
             .children(rows)
             .into_any_element()
-    }
-
-    /// The bots at work on each slide.
-    fn bots_on_slides(&self, cx: &gpui::App) -> HashMap<String, Vec<String>> {
-        let placed = self.canvas.placed();
-        let mut bots: HashMap<String, Vec<String>> = HashMap::new();
-        for cursor in self.shown_cursors(cx) {
-            if let Some(at) = self.frame_of_cursor(&cursor, &placed) {
-                bots.entry(at.frame.path.clone())
-                    .or_default()
-                    .push(cursor.bot_id.clone());
-            }
-        }
-        bots
     }
 }
 

@@ -1,11 +1,5 @@
+#[cfg(feature = "visual-snapshot")]
 use super::*;
-use crate::shell::tray::shape::SHEET_RADIUS;
-use crate::theme::RADIUS_CAPSULE;
-
-#[test]
-fn sheet_radius_equals_capsule_radius_plus_row_inset() {
-    assert_eq!(SHEET_RADIUS, RADIUS_CAPSULE + ROW_SIDE);
-}
 
 /// The panel in motion, on the test's clock.
 #[cfg(feature = "visual-snapshot")]

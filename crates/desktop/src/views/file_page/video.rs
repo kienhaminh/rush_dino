@@ -19,7 +19,7 @@ use gpui_component::input::InputState;
 use rushdino_video::{Edit, Project};
 
 use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
-use super::{FilePage, Picked, playback, spawn_api};
+use super::{FilePage, playback, spawn_api};
 use crate::models::spaces::{FileKind, TreeEntry, file_name};
 
 #[derive(Default)]
@@ -116,27 +116,6 @@ impl VideoState {
     fn has_current_preview(&self) -> bool {
         self.has_timeline()
             || (self.frame_at == Some(self.position) && self.player.holds() && self.job.is_none())
-    }
-
-    pub(super) fn selection(&self) -> Option<Picked> {
-        if !self.picked {
-            return None;
-        }
-        let project = self.project.as_ref()?;
-        let (index, start) = project.clip_at(self.position)?;
-        let clip = &project.clips[index];
-        let source = changes::source_us(clip, self.position - start);
-        Some(Picked {
-            label: format!("Clip {}, {}", index + 1, time(self.position)),
-            place: Some(format!(
-                "timeline frame {} at 30 fps, clip frames {}–{}, source {:.6} s, {}×",
-                self.position,
-                start,
-                start + clip.frames - 1,
-                source as f64 / 1e6,
-                clip.speed,
-            )),
-        })
     }
 
     pub(super) fn is_saving(&self) -> bool {
@@ -396,11 +375,6 @@ impl FilePage {
                                         None => state.picked = false,
                                     }
                                 }
-                                this.cursors.note_changes(
-                                    &this.path,
-                                    changes::changes(old, &project),
-                                    std::time::Instant::now(),
-                                );
                             }
                             let preview = (1..=AUTO_PREVIEW_FRAMES).contains(&project.frames());
                             state.project = Some(project);
@@ -755,42 +729,5 @@ impl FilePage {
             }
         })
         .detach();
-    }
-}
-
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-
-    #[test]
-    fn video_selection_formats_timeline_and_source_clock_for_composer() {
-        let mut project = Project::new("Talk");
-        project
-            .apply(Edit::Append {
-                path: "clip.mp4".into(),
-                duration_us: 4_000_000,
-            })
-            .unwrap();
-        project.apply(Edit::Split { at: 60 }).unwrap();
-        project
-            .apply(Edit::Speed {
-                index: 1,
-                speed: 2.0,
-            })
-            .unwrap();
-        let mut state = VideoState {
-            project: Some(project),
-            position: 75,
-            ..Default::default()
-        };
-        assert!(state.selection().is_none());
-        state.picked = true;
-        let picked = state.selection().unwrap();
-        assert_eq!(picked.label, "Clip 2, 00:02.500");
-        let message = crate::views::composer::selected_text("Cắt ở đây", Some(&picked));
-        assert_eq!(
-            message,
-            "Cắt ở đây\n\nSelected in the file: Clip 2, 00:02.500 (timeline frame 75 at 30 fps, clip frames 60–89, source 3.000000 s, 2×)"
-        );
     }
 }

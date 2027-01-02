@@ -2,7 +2,7 @@
 
 use gpui::Context;
 
-use crate::models::plugins::PluginsLoad;
+use crate::models::Load;
 use crate::state::AppState;
 
 impl AppState {
@@ -28,7 +28,7 @@ impl AppState {
                 match result {
                     Ok(items) => {
                         let could_browse = s.plugins.view_enabled("space");
-                        s.plugins.items = PluginsLoad::Ready(items);
+                        s.plugins.items = Load::Ready(items);
                         if !could_browse && s.plugins.view_enabled("space") {
                             s.refresh_spaces(cx);
                         }
@@ -56,8 +56,8 @@ impl AppState {
                         s.plugins.error = None;
                     }
                     Err(err) => {
-                        if !matches!(s.plugins.items, PluginsLoad::Ready(_)) {
-                            s.plugins.items = PluginsLoad::Failed(err.message);
+                        if !matches!(s.plugins.items, Load::Ready(_)) {
+                            s.plugins.items = Load::Failed(err.message);
                         } else {
                             s.plugins.error = Some(err.message);
                         }
@@ -106,7 +106,7 @@ impl AppState {
             return false;
         }
         let mut next = self.plugins.clone();
-        if let PluginsLoad::Ready(items) = &mut next.items
+        if let Load::Ready(items) = &mut next.items
             && let Some(plugin) = items.iter_mut().find(|item| item.id == id)
         {
             plugin.enabled = false;

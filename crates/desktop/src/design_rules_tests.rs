@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 /// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
 /// file pages, the desktop update restart and the copy/upload choices in Spaces follow the
@@ -18,10 +18,7 @@ const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
 ];
 
 /// Files that may still parse legacy or server-supplied `" · "` labels via `.split_once(`.
-const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &[
-    "crates/desktop/src/views/chat/roster.rs",
-    "crates/desktop/src/views/settings/usage/quota.rs",
-];
+const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &["crates/desktop/src/views/chat/roster.rs"];
 
 /// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
 const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
@@ -32,7 +29,7 @@ const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loadin
 const THEME_ONLY_CALLS: &[(&str, &str)] = &[
     ("Switch::new(", "theme::toggle"),
     ("Checkbox::new(", "theme::checkbox"),
-    ("Slider::new(", "theme::slider_row"),
+    ("Slider::new(", "theme::slider"),
     ("TabBar::new(", "theme::segmented_control"),
     (".tab_index(", "theme::KeyboardStop"),
     (".label(\"Cancel\")", "crate::theme::cancel_button"),
@@ -41,24 +38,35 @@ const THEME_ONLY_CALLS: &[(&str, &str)] = &[
     ("gpui_component::popover", "theme::popover::Popover"),
 ];
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new() -> Self {
-        let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("rushdino-design-rules-{}-{id}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
+fn desktop_src_files() -> &'static [(String, String)] {
+    static CACHE: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        collect_rs_files(&desktop_root.join("src"), &mut files);
+        files
+            .into_iter()
+            .map(|path| {
+                let rel = format!(
+                    "crates/desktop/{}",
+                    path.strip_prefix(desktop_root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                );
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                (rel, text)
+            })
+            .collect()
+    })
 }
 
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn design_rules_doc() -> &'static str {
+    static DOC: OnceLock<String> = OnceLock::new();
+    DOC.get_or_init(|| {
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DESIGN_RULES.md"))
+            .expect("DESIGN_RULES.md")
+    })
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -412,23 +420,13 @@ fn has_inline_separator(text: &str, allow_split_once_dot: bool) -> bool {
     false
 }
 
-fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
+fn check_desktop_sources<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut files = Vec::new();
-    collect_rs_files(&desktop_root.join("src"), &mut files);
 
-    for path in files {
-        let rel = format!(
-            "crates/desktop/{}",
-            path.strip_prefix(desktop_root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/")
-        );
+    for (rel, text) in files {
         if rel == "crates/desktop/src/design_rules_tests.rs" {
             continue;
         }
-        let text = fs::read_to_string(&path).unwrap_or_default();
 
         if [
             "FontWeight::BOLD",
@@ -443,7 +441,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
-        if !rel.ends_with("_tests.rs") && has_generic_button_label(&text) {
+        if !rel.ends_with("_tests.rs") && has_generic_button_label(text) {
             errors.push(format!(
                 "{rel}: generic button labels ('OK'/'Submit') are disallowed; use verb-first labels"
             ));
@@ -458,7 +456,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             }
         }
 
-        if !rel.ends_with("_tests.rs") && has_row_button_in_footer(&text) {
+        if !rel.ends_with("_tests.rs") && has_row_button_in_footer(text) {
             errors.push(format!(
                 "{rel}: a dialog footer confirms a removal with destructive_button, never removal_button or icon_button_xs"
             ));
@@ -515,22 +513,19 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
                     "{rel}: corners are RADIUS_SM / MD / LG / PILL (RADIUS_MARK for data marks)"
                 ));
             }
-            if has_hand_sized_icon(&text) {
+            if has_hand_sized_icon(text) {
                 errors.push(format!(
                     "{rel}: icons are ICON_SM / ICON_MD / ICON_LG (ICON_TILE in place of a logo)"
                 ));
             }
-            if has_resized_button(&text) {
+            if has_resized_button(text) {
                 errors.push(format!(
                     "{rel}: theme buttons keep their size; use icon_button_xs for a dense row"
                 ));
             }
         }
 
-        if !test_file
-            && text.contains(".prompt(")
-            && !NATIVE_PROMPT_ALLOWLIST.contains(&rel.as_str())
-        {
+        if !test_file && text.contains(".prompt(") && !NATIVE_PROMPT_ALLOWLIST.contains(&rel) {
             errors.push(format!(
                 "{rel}: confirm with theme::confirm_dialog, not a native prompt"
             ));
@@ -539,7 +534,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         if rel != ANIMATION_FILE
             && !test_file
             && !rel.ends_with("/tests.rs")
-            && has_animation_timing(&text)
+            && has_animation_timing(text)
         {
             errors.push(format!(
                 "{rel}: animation timing (duration, easing, spring) lives in theme/animation.rs; take a name from there"
@@ -549,24 +544,24 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         let chrome = (rel.starts_with("crates/desktop/src/views/")
             || rel.starts_with("crates/desktop/src/shell/"))
             && !test_file;
-        if chrome && has_nested_container(&text) {
+        if chrome && has_nested_container(text) {
             errors.push(format!(
                 "{rel}: a container holds another container; separate inside it with spacing, a heading or one hairline"
             ));
         }
-        if chrome && has_emoji(&text) {
+        if chrome && has_emoji(text) {
             errors.push(format!(
                 "{rel}: emoji in the app's own UI; use an icon from the icon set (emoji belong to user content)"
             ));
         }
-        if chrome && has_filler_copy(&text) {
+        if chrome && has_filler_copy(text) {
             errors.push(format!(
                 "{rel}: marketing filler in UI copy; say what it does with a specific verb"
             ));
         }
         if !test_file
             && !rel.ends_with("/tests.rs")
-            && has_inline_separator(&text, LEGACY_DOT_PARSE_ALLOWLIST.contains(&rel.as_str()))
+            && has_inline_separator(text, LEGACY_DOT_PARSE_ALLOWLIST.contains(&rel))
         {
             errors.push(format!(
                 "{rel}: inline separator punctuation ('·', ' • ', ' | ') is disallowed; follow DESIGN_RULES.md (left/right layout, kv_row(), meta_row(), or natural punctuation)"
@@ -579,129 +574,16 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
 
 #[test]
 fn desktop_crate_satisfies_non_clippy_design_rules() {
-    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let errors = check_desktop_design_rules(desktop_root);
+    let errors = check_desktop_sources(
+        desktop_src_files()
+            .iter()
+            .map(|(rel, text)| (rel.as_str(), text.as_str())),
+    );
     assert!(
         errors.is_empty(),
         "desktop design rule violations:\n{}",
         errors.join("\n")
     );
-}
-
-#[test]
-fn rejects_bold_and_generic_labels() {
-    let tmp = TempDirGuard::new();
-    let view = tmp.0.join("src/views/sample.rs");
-    fs::create_dir_all(view.parent().unwrap()).unwrap();
-    fs::write(
-        &view,
-        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save changes\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
-    )
-    .unwrap();
-
-    let errors = check_desktop_design_rules(&tmp.0);
-    assert!(
-        errors.iter().any(|e| e.contains("FontWeight::BOLD")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("generic button labels")),
-        "{errors:?}"
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("use crate::theme::cancel_button")),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn a_control_is_named_as_macos_names_it() {
-    assert_eq!(
-        plain_case_labels(
-            "b(\"a\").label(\"Save changes\"); MenuItem::new(\"copy\"); dialog_title(\"New bot\")"
-        ),
-        ["Save changes", "copy", "New bot"]
-    );
-    for fine in [
-        "b(\"a\").label(\"Save and Sign In\")",
-        "MenuItem::new(\"Sign In with OpenRouter\")",
-        "b(\"a\").label(\"Đặt Lại\")",
-        "dialog_title(\"Apply tuned prompt?\")",
-        "checkbox(\"a\").checked(on).label(\"Stay quiet if nothing new\")",
-    ] {
-        assert_eq!(plain_case_labels(fine), Vec::<&str>::new(), "{fine}");
-    }
-}
-
-#[test]
-fn a_dialog_footer_confirms_a_removal_with_the_solid_destructive() {
-    assert!(!has_row_button_in_footer(
-        "dialog_footer().child(cancel_button(\"c\")).child(destructive_button(\"d\").label(\"Delete\"))"
-    ));
-    assert!(has_row_button_in_footer(
-        "dialog_footer().child(cancel_button(\"c\")).child(removal_button(\"d\").label(\"Delete\"))"
-    ));
-    assert!(has_row_button_in_footer(
-        "theme::dialog_footer().child(theme::icon_button_xs(\"c\"))"
-    ));
-}
-
-#[test]
-fn rejects_hand_picked_lines_corners_icon_sizes_and_button_sizes() {
-    let tmp = TempDirGuard::new();
-    let root = tmp.0.as_path();
-    let views = root.join("src").join("views");
-    fs::create_dir_all(&views).unwrap();
-    fs::write(
-        views.join("bad.rs"),
-        "fn ui() {\n  div().text_size(TYPE_MICRO).rounded(px(6.0));\n  Icon::new(IconName::Plus)\n      .size(px(15.0))\n      .text_color(c);\n  ghost_button(\"g\").label(\"Go\").small();\n}\n",
-    )
-    .unwrap();
-    let errors = check_desktop_design_rules(root);
-    for needle in ["TypeScale", "corners are", "icons are", "keep their size"] {
-        assert!(
-            errors.iter().any(|e| e.contains(needle)),
-            "missing {needle}: {errors:?}"
-        );
-    }
-}
-
-#[test]
-fn tokens_pass_the_scale_rules() {
-    let text = "fn ui() {\n  div().type_size(TYPE_MICRO).rounded(RADIUS_SM);\n  Icon::new(IconName::Plus).size(ICON_MD).text_color(c);\n  Icon::new(IconName::Plus).size(crate::theme::ICON_SM);\n  icon_button_xs(\"t\").icon(IconName::Search);\n  Spinner::new().small();\n}\n";
-    assert!(!has_hand_sized_icon(text));
-    assert!(!has_resized_button(text));
-    assert!(has_hand_sized_icon("Icon::new(x).small()"));
-    assert!(has_resized_button(
-        "icon_button(id).icon(i).xsmall().tooltip(t)"
-    ));
-}
-
-#[test]
-fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
-    let tmp = TempDirGuard::new();
-    let view = tmp.0.join("src/views/sample.rs");
-    fs::create_dir_all(view.parent().unwrap()).unwrap();
-    fs::write(
-        &view,
-        "fn error_line(m: &str) {}\nfn ui() {\n  secondary_button(\"r\").label(\"Retry\");\n  window.open_dialog(cx, |d, _, _| d);\n  window.prompt(PromptLevel::Warning, \"Remove?\", None, &[\"Remove\"], cx);\n}\n",
-    )
-    .unwrap();
-
-    let errors = check_desktop_design_rules(&tmp.0);
-    for expected in [
-        "defined once in the theme",
-        "Try Again",
-        "dialog_frame",
-        "confirm_dialog",
-    ] {
-        assert!(
-            errors.iter().any(|e| e.contains(expected)),
-            "{expected}: {errors:?}"
-        );
-    }
 }
 
 /// The app gives gpui no HTTP client, so `img()` and Markdown never fetch a web address: a
@@ -710,25 +592,14 @@ fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
 /// (`render_web_image_card` in chat bubbles, `web_images_as_links` in Markdown).
 #[test]
 fn desktop_never_gives_gpui_an_http_client() {
-    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    collect_rs_files(&desktop_root.join("src"), &mut files);
     let needles = [
         concat!("set_", "http_client("),
         concat!("with_", "http_client("),
     ];
-    let offenders: Vec<String> = files
+    let offenders: Vec<&str> = desktop_src_files()
         .iter()
-        .filter(|path| {
-            let text = fs::read_to_string(path).unwrap_or_default();
-            needles.iter().any(|needle| text.contains(needle))
-        })
-        .map(|path| {
-            path.strip_prefix(desktop_root)
-                .unwrap_or(path)
-                .display()
-                .to_string()
-        })
+        .filter(|(_, text)| needles.iter().any(|needle| text.contains(needle)))
+        .map(|(rel, _)| rel.as_str())
         .collect();
     assert!(
         offenders.is_empty(),
@@ -765,27 +636,15 @@ fn cited_names(doc: &str) -> (Vec<String>, Vec<String>) {
     (helpers, tokens)
 }
 
-fn desktop_sources(desktop_root: &Path) -> String {
-    let mut files = Vec::new();
-    collect_rs_files(&desktop_root.join("src"), &mut files);
-    files
-        .iter()
-        .map(|path| fs::read_to_string(path).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[test]
 fn design_docs_cite_only_helpers_and_tokens_that_exist() {
-    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sources = desktop_sources(desktop_root);
-    let text =
-        fs::read_to_string(desktop_root.join("../../DESIGN_RULES.md")).expect("DESIGN_RULES.md");
-    let (helpers, tokens) = cited_names(&text);
+    let files = desktop_src_files();
+    let any_contains = |needle: &str| files.iter().any(|(_, text)| text.contains(needle));
+    let (helpers, tokens) = cited_names(design_rules_doc());
     let mut missing: Vec<String> = helpers
         .into_iter()
         .filter(|name| {
-            !sources.contains(&format!("fn {name}(")) && !sources.contains(&format!("fn {name}<"))
+            !any_contains(&format!("fn {name}(")) && !any_contains(&format!("fn {name}<"))
         })
         .map(|name| format!("`{name}()`"))
         .collect();
@@ -793,8 +652,8 @@ fn design_docs_cite_only_helpers_and_tokens_that_exist() {
         tokens
             .into_iter()
             .filter(|token| !match token.strip_suffix('*') {
-                Some(prefix) => sources.contains(&format!("const {prefix}")),
-                None => sources.contains(&format!("const {token}:")),
+                Some(prefix) => any_contains(&format!("const {prefix}")),
+                None => any_contains(&format!("const {token}:")),
             }),
     );
     assert!(
@@ -806,8 +665,7 @@ fn design_docs_cite_only_helpers_and_tokens_that_exist() {
 #[test]
 fn design_docs_point_at_files_that_exist() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let text = fs::read_to_string(repo_root.join("DESIGN_RULES.md")).expect("DESIGN_RULES.md");
-    let broken: Vec<&str> = text
+    let broken: Vec<&str> = design_rules_doc()
         .split('`')
         .skip(1)
         .step_by(2)
@@ -851,10 +709,7 @@ fn spelled_values(doc: &str) -> Vec<String> {
 
 #[test]
 fn design_docs_name_tokens_rather_than_values() {
-    let text =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DESIGN_RULES.md"))
-            .expect("DESIGN_RULES.md");
-    let spelled = spelled_values(&text);
+    let spelled = spelled_values(design_rules_doc());
     assert!(
         spelled.is_empty(),
         "DESIGN_RULES.md: name the token instead; its value lives in the theme's doc comment: \
@@ -863,16 +718,89 @@ fn design_docs_name_tokens_rather_than_values() {
 }
 
 #[test]
-fn spelled_values_finds_colours_sizes_times_and_ratios() {
-    let found = spelled_values(
-        "A 28px button, 28 px high, `#4F46E5` fill, 200 ms fade, 4.5:1 labels, 13/18 text, \
-         one `CONTROL_HEIGHT`, 3 kinds and step 2.",
+fn design_rule_linter_rejects_violations_and_accepts_scale_tokens() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "crates/desktop/src/views/labels.rs",
+            "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save changes\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
+            &[
+                "FontWeight::BOLD",
+                "generic button labels",
+                "use crate::theme::cancel_button",
+                "Save changes",
+            ],
+        ),
+        (
+            "crates/desktop/src/views/scales.rs",
+            "fn ui() {\n  div().text_size(TYPE_MICRO).rounded(px(6.0));\n  Icon::new(IconName::Plus)\n      .size(px(15.0))\n      .text_color(c);\n  ghost_button(\"g\").label(\"Go\").small();\n}\n",
+            &["TypeScale", "corners are", "icons are", "keep their size"],
+        ),
+        (
+            "crates/desktop/src/views/patterns.rs",
+            "fn error_line(m: &str) {}\nfn ui() {\n  secondary_button(\"r\").label(\"Retry\");\n  window.open_dialog(cx, |d, _, _| d);\n  window.prompt(PromptLevel::Warning, \"Remove?\", None, &[\"Remove\"], cx);\n}\n",
+            &[
+                "defined once in the theme",
+                "Try Again",
+                "dialog_frame",
+                "confirm_dialog",
+            ],
+        ),
+    ];
+    for (rel, src, expected) in cases {
+        let errors = check_desktop_sources([(*rel, *src)]);
+        for needle in *expected {
+            assert!(
+                errors.iter().any(|e| e.contains(needle)),
+                "{rel} missing {needle}: {errors:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        plain_case_labels(
+            "b(\"a\").label(\"Save changes\"); MenuItem::new(\"copy\"); dialog_title(\"New bot\")"
+        ),
+        ["Save changes", "copy", "New bot"]
     );
-    assert_eq!(found, ["28px", "28", "#4F46E5", "200", "4.5:1", "13/18"]);
+    for fine in [
+        "b(\"a\").label(\"Save and Sign In\")",
+        "MenuItem::new(\"Sign In with OpenRouter\")",
+        "b(\"a\").label(\"Đặt Lại\")",
+        "dialog_title(\"Apply tuned prompt?\")",
+        "checkbox(\"a\").checked(on).label(\"Stay quiet if nothing new\")",
+    ] {
+        assert_eq!(plain_case_labels(fine), Vec::<&str>::new(), "{fine}");
+    }
+
+    assert!(!has_row_button_in_footer(
+        "dialog_footer().child(cancel_button(\"c\")).child(destructive_button(\"d\").label(\"Delete\"))"
+    ));
+    assert!(has_row_button_in_footer(
+        "dialog_footer().child(cancel_button(\"c\")).child(removal_button(\"d\").label(\"Delete\"))"
+    ));
+    assert!(has_row_button_in_footer(
+        "theme::dialog_footer().child(theme::icon_button_xs(\"c\"))"
+    ));
+
+    let valid_tokens = "fn ui() {\n  div().type_size(TYPE_MICRO).rounded(RADIUS_SM);\n  Icon::new(IconName::Plus).size(ICON_MD).text_color(c);\n  Icon::new(IconName::Plus).size(crate::theme::ICON_SM);\n  icon_button_xs(\"t\").icon(IconName::Search);\n  Spinner::new().small();\n}\n";
+    assert!(!has_hand_sized_icon(valid_tokens));
+    assert!(!has_resized_button(valid_tokens));
+    assert!(has_hand_sized_icon("Icon::new(x).small()"));
+    assert!(has_resized_button(
+        "icon_button(id).icon(i).xsmall().tooltip(t)"
+    ));
 }
 
 #[test]
-fn rejects_a_container_inside_a_container() {
+fn design_rule_helpers_detect_nested_containers_copy_timing_separators_and_doc_values() {
+    assert_eq!(
+        spelled_values(
+            "A 28px button, 28 px high, `#4F46E5` fill, 200 ms fade, 4.5:1 labels, 13/18 text, \
+             one `CONTROL_HEIGHT`, 3 kinds and step 2."
+        ),
+        ["28px", "28", "#4F46E5", "200", "4.5:1", "13/18"]
+    );
+
     let card = "div().p_3().rounded(RADIUS_LG).bg(rush.item)";
     assert!(has_nested_container(&format!(
         "{card}.child(div().rounded(RADIUS_MD).border_1().child(\"x\"))"
@@ -880,64 +808,55 @@ fn rejects_a_container_inside_a_container() {
     assert!(has_nested_container(&format!(
         "{card}.child(theme::detail_list(rows, &rush))"
     )));
-    // Spacing, a hairline and an icon tile inside a container are fine.
     assert!(!has_nested_container(&format!(
         "{card}.child(div().size(px(40.0)).rounded(RADIUS_MD).bg(tile)).child(v_flex().gap_2().border_t_1())"
     )));
-    // Siblings are not nested.
     assert!(!has_nested_container(&format!(
         "v_flex().gap_4().child({card}).child({card})"
     )));
-}
 
-#[test]
-fn rejects_emoji_and_filler_in_app_copy() {
     assert!(has_emoji("label(\"\u{1F680} Launch\")"));
     assert!(!has_emoji("// \u{1F680} in a comment\nlabel(\"Launch\")"));
     assert!(has_filler_copy("note(\"Seamlessly sync your files\")"));
     assert!(!has_filler_copy(
         "note(\"Sync your files\"); let powerful = 1;"
     ));
-}
 
-#[test]
-fn rejects_animation_timing_outside_the_animation_file() {
-    assert!(has_animation_timing(
-        ".with_animation(\"wave\", Animation::new(Duration::from_millis(900)).repeat(), f)"
-    ));
-    assert!(has_animation_timing(
-        ".transition(Transition::new(d).easing(Easing::EaseOut))"
-    ));
-    assert!(has_animation_timing("fn ease_in(t: f32) -> f32 { t * t }"));
-    assert!(!has_animation_timing("SpringAnimation::new(theme_spring)"));
-    assert!(!has_animation_timing(
-        "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)"
-    ));
-    assert!(!has_animation_timing("crate::theme::ease_out_quart(t)"));
-}
+    for bad in [
+        ".with_animation(\"wave\", Animation::new(Duration::from_millis(900)).repeat(), f)",
+        ".transition(Transition::new(d).easing(Easing::EaseOut))",
+        "fn ease_in(t: f32) -> f32 { t * t }",
+    ] {
+        assert!(has_animation_timing(bad), "{bad}");
+    }
+    for ok in [
+        "SpringAnimation::new(theme_spring)",
+        "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)",
+        "crate::theme::ease_out_quart(t)",
+    ] {
+        assert!(!has_animation_timing(ok), "{ok}");
+    }
 
-#[test]
-fn rejects_inline_dot_bullet_and_pipe_separators() {
-    assert!(has_inline_separator(
-        "div().child(\"P3 · Watching\")",
-        false
-    ));
-    assert!(has_inline_separator("div().child(\"·\")", false));
-    assert!(has_inline_separator(
-        "div().child(\"A \\u{00b7} B\")",
-        false
-    ));
-    assert!(has_inline_separator("div().child(\"A \\u{B7} B\")", false));
-    assert!(has_inline_separator("div().child(\"A • B\")", false));
-    assert!(has_inline_separator("div().child(\"A | B\")", false));
-    assert!(has_inline_separator("s.split_once(\" · \")", false));
-    assert!(!has_inline_separator("s.split_once(\" · \")", true));
-    assert!(!has_inline_separator(
-        "// A · B in a comment\nlet prefix = \"• \";\nlet bullet = \"•\";",
-        false
-    ));
-    assert!(!has_inline_separator(
-        "let ok = \"1 task, 2 occurrences\";\nlet kv = \"Suggested action: check logs\";\nlet sent = \"Can't reach the server. Attachments saved.\";\n#[cfg(test)]\nmod tests { const TABLE: &str = \"| a | b |\"; }",
-        false
-    ));
+    for (src, allow_split, expected) in [
+        ("div().child(\"P3 · Watching\")", false, true),
+        ("div().child(\"·\")", false, true),
+        ("div().child(\"A \\u{00b7} B\")", false, true),
+        ("div().child(\"A \\u{B7} B\")", false, true),
+        ("div().child(\"A • B\")", false, true),
+        ("div().child(\"A | B\")", false, true),
+        ("s.split_once(\" · \")", false, true),
+        ("s.split_once(\" · \")", true, false),
+        (
+            "// A · B in a comment\nlet prefix = \"• \";\nlet bullet = \"•\";",
+            false,
+            false,
+        ),
+        (
+            "let ok = \"1 task, 2 occurrences\";\nlet kv = \"Suggested action: check logs\";\nlet sent = \"Can't reach the server. Attachments saved.\";\n#[cfg(test)]\nmod tests { const TABLE: &str = \"| a | b |\"; }",
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(has_inline_separator(src, allow_split), expected, "{src}");
+    }
 }

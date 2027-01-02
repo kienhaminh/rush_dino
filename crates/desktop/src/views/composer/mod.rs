@@ -4,12 +4,11 @@
 //! scrolls) and a toolbar below, so nothing moves when a message wraps or a file is attached.
 //! Attachments sit above the text. The toolbar's left holds Attach and @, which types `@` like
 //! the keyboard does and opens the picker of files, folders, Spaces (and, in a group, members)
-//! right above the box. Its right holds the mic and Send, which stays in place: tonal while
-//! there is nothing to send, indigo once there is. While the team works and the box is empty,
-//! Stop takes Send's place. Dictation keeps the same box: its wave and timer take the toolbar.
+//! right above the box. Its right holds Send, which stays in place: tonal while there is nothing
+//! to send, indigo once there is. While the team works and the box is empty, Stop takes Send's
+//! place.
 
 mod clipboard;
-mod dictation;
 pub mod mention;
 mod skill_picker;
 
@@ -17,14 +16,13 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Instant,
 };
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    Window, canvas, div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, h_flex,
@@ -37,11 +35,9 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::cache::composer::{ComposerDraft, ComposerDraftStore, ComposerToken};
-use crate::models::brain::{BrainLoad, SkillRecord};
+use crate::models::Load;
+use crate::models::brain::SkillRecord;
 use crate::models::spaces::FileKind;
-use crate::runtime::dictation::{
-    DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge,
-};
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -54,21 +50,10 @@ use mention::{
 };
 use skill_picker::{MAX_SELECTED_SKILLS, matching_skills, skill_query};
 
-/// Every button in the toolbar (attach, @, mic, send, stop): one round size.
+/// Every button in the toolbar (attach, @, send, stop): one round size.
 const ROUND: f32 = 28.0;
 /// Rows of text before the box scrolls.
 const MAX_LINES: usize = 8;
-
-pub(crate) enum DictationSession {
-    Realtime(DictationWsSession),
-    Record,
-}
-
-pub(crate) struct ActiveDictation {
-    anchor: DictationDraftAnchor,
-    bridge: WebRtcBridge,
-    session: DictationSession,
-}
 
 /// Semantic file category used for composer previews, drop overlays, and sent cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,17 +195,7 @@ impl AttachmentCategory {
     }
 }
 
-pub(crate) fn format_file_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{} KB", (bytes as f64 / 1024.0).round() as u64)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
-}
+pub(crate) use crate::models::format::human_size as format_file_size;
 
 /// Supported raster/vector extensions rendered with inline image previews.
 pub(crate) fn is_image_attachment_path(path: &str) -> bool {
@@ -628,12 +603,6 @@ pub struct Composer {
     on_glass: bool,
     id: SharedString,
 
-    pub(crate) dictation_phase: DictationPhase,
-    pub(crate) dictation_error: Option<String>,
-    pub(crate) dictation_nonce: u64,
-    pub(crate) dictation: Option<ActiveDictation>,
-    pub(crate) dictation_task: Option<gpui::Task<()>>,
-    dictation_started: Option<Instant>,
     /// What the open @ menu was built from (see [`mention_spaces_key`]): Spaces load the first
     /// time @ is typed, and the menu fills in as they arrive.
     mention_spaces: (bool, usize, usize),
@@ -700,7 +669,7 @@ impl Composer {
                 this.refresh_mention(cx);
                 changed = true;
             }
-            let skills_ready = matches!(state.read(cx).brain.skills, BrainLoad::Ready(_));
+            let skills_ready = matches!(state.read(cx).brain.skills, Load::Ready(_));
             if this.skill_picker.is_some() && skills_ready != this.skill_picker_loaded {
                 this.refresh_skill_picker(cx);
                 changed = true;
@@ -740,22 +709,8 @@ impl Composer {
             layout: ComposerLayout::Standard,
             on_glass: false,
             id: id.into(),
-            dictation_phase: DictationPhase::Idle,
-            dictation_error: None,
-            dictation_nonce: 0,
-            dictation: None,
-            dictation_task: None,
-            dictation_started: None,
             mention_spaces: (false, 0, 0),
             _subscriptions: vec![input_sub, spaces_sub],
-        }
-    }
-
-    pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if self.group_members != ids {
-            self.group_members = ids;
-            self.mention = None;
-            cx.notify();
         }
     }
 
@@ -1494,9 +1449,7 @@ impl Composer {
         self.app_state
             .update(cx, |state, cx| state.ensure_skills(cx));
         let (loaded, items) = match &self.app_state.read(cx).brain.skills {
-            BrainLoad::Ready(skills) => {
-                (true, matching_skills(skills, &self.selected_skills, query))
-            }
+            Load::Ready(skills) => (true, matching_skills(skills, &self.selected_skills, query)),
             _ => (false, Vec::new()),
         };
         self.skill_picker_loaded = loaded;
@@ -1704,9 +1657,7 @@ impl Composer {
             cx.notify();
             return;
         }
-        if self.dictation_phase.is_active()
-            || (!self.app_state.read(cx).server_status.is_ready() && self.attachments.is_empty())
-        {
+        if !self.app_state.read(cx).server_status.is_ready() && self.attachments.is_empty() {
             return;
         }
         let text = self.message_text(cx);
@@ -1866,17 +1817,6 @@ impl Composer {
                 self.tool_button("mention", Icon::new(KitIcon::AtSign), mention_tip, rush)
                     .on_click(cx.listener(|this, _, window, cx| this.start_mention(window, cx))),
             )
-            .into_any_element()
-    }
-
-    fn render_mic(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let busy = matches!(
-            self.dictation_phase,
-            DictationPhase::Checking | DictationPhase::Connecting
-        );
-        self.tool_button("mic", Icon::new(KitIcon::Mic), "Dictate", rush)
-            .when(busy, |button| button.opacity(DISABLED_OPACITY))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
             .into_any_element()
     }
 
@@ -2453,121 +2393,6 @@ impl Composer {
                 .into_any_element(),
         )
     }
-
-    fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let listening = self.dictation_phase == DictationPhase::Listening;
-        let finishing = self.dictation_phase == DictationPhase::Finalizing;
-        let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
-        let timer = if listening {
-            format!("{}:{:02}", elapsed / 60, elapsed % 60)
-        } else {
-            self.dictation_phase.label().to_owned()
-        };
-        // The wave runs the toolbar's whole width, from the text's inset to the timer. It is drawn
-        // bar by bar so it fills any width; under Reduce Motion it holds still.
-        let started = self.dictation_started;
-        let moving = listening && crate::theme::motion_allowed(cx);
-        let color = rush.accent;
-        let wave = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let t = if moving {
-                    started.map_or(0.0, |s| s.elapsed().as_secs_f32())
-                } else {
-                    0.0
-                };
-                let count = (bounds.size.width / px(WAVE_STEP)).floor().max(0.0) as usize;
-                let middle = bounds.center().y;
-                for i in 0..count {
-                    let height = px(wave_bar_height(i, count, t));
-                    let x = bounds.left() + px(i as f32 * WAVE_STEP);
-                    window.paint_quad(
-                        gpui::fill(
-                            gpui::Bounds::new(
-                                gpui::point(x, middle - height / 2.0),
-                                gpui::size(px(WAVE_BAR), height),
-                            ),
-                            color,
-                        )
-                        .corner_radii(px(WAVE_BAR / 2.0)),
-                    );
-                }
-            },
-        )
-        .flex_1()
-        .min_w_0()
-        .h(px(WAVE_HEIGHT));
-        let cancel = self
-            .tool_button(
-                "dictation-cancel",
-                Icon::new(IconName::Close),
-                "Cancel dictation",
-                rush,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)));
-        let done = div()
-            .id(SharedString::from(format!("{}-dictation-done", self.id)))
-            .size(px(ROUND))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(RADIUS_PILL)
-            .bg(rush.primary)
-            .text_color(rush.on_primary)
-            .when(!listening || finishing, |s| s.opacity(DISABLED_OPACITY))
-            .when(listening && !finishing, |s| {
-                s.cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
-            })
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx)
-            })
-            .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
-        let timer = div()
-            .flex_shrink_0()
-            .px_1p5()
-            .type_size(TYPE_SECONDARY)
-            .text_color(rush.text_subtle)
-            .child(timer);
-        v_flex()
-            .w_full()
-            .gap_0p5()
-            .when(
-                self.layout != ComposerLayout::OneRow || self.has_text,
-                |rows| rows.child(self.render_textarea(rush, cx)),
-            )
-            .child(
-                h_flex()
-                    .h(px(ROUND))
-                    .gap_0p5()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().pl_1p5().flex().child(wave))
-                    .child(timer)
-                    .child(cancel)
-                    .child(done),
-            )
-            .into_any_element()
-    }
-}
-
-/// Dictation wave: 2px bars on a 4px pitch, up to 16px tall.
-const WAVE_BAR: f32 = 2.0;
-const WAVE_STEP: f32 = 4.0;
-const WAVE_HEIGHT: f32 = 16.0;
-const WAVE_REST: f32 = 3.0;
-
-/// Bar `i` of `count` at `t` seconds: each bar swings at its own pace, like speech, and the
-/// first and last few taper so the wave fades in and out at its ends.
-fn wave_bar_height(i: usize, count: usize, t: f32) -> f32 {
-    let x = i as f32;
-    // Each bar has its own pace (0.6-1.2 s) and start, so neighbours never move in step, and a
-    // slow swell travels along the wave.
-    let pace = 0.6 + ((i * 37) % 11) as f32 * 0.06;
-    let start = ((i * 7919) % 101) as f32 * 0.0622;
-    let swing = (t * std::f32::consts::TAU / pace + start).sin().abs();
-    let swell = 0.45 + 0.55 * (x * 0.09 - t * 1.4).sin().abs();
-    let taper = ((i + 1).min(count.saturating_sub(i)) as f32 / 6.0).min(1.0);
-    WAVE_REST + (WAVE_HEIGHT - WAVE_REST) * swing * swell * taper
 }
 
 /// What the @ button types at the caret: `@`, after a space when the caret ends a word, since
@@ -2622,24 +2447,13 @@ impl Drop for Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rush = *cx.rush_theme();
         let page = rush;
         if self.on_glass {
             rush = rush.on_glass();
         }
-        if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
-            self.dictation_started = Some(Instant::now());
-        } else if !self.dictation_phase.is_active() {
-            self.dictation_started = None;
-        }
-        if self.dictation_phase == DictationPhase::Listening {
-            // The timer ticks while listening.
-            window.request_animation_frame();
-        }
-        let body = if self.dictation_phase.is_active() {
-            self.render_dictation(rush, cx)
-        } else if self.layout != ComposerLayout::Standard {
+        let body = if self.layout != ComposerLayout::Standard {
             v_flex()
                 .w_full()
                 .gap_0p5()
@@ -2672,11 +2486,6 @@ impl Render for Composer {
                         )
                         .when(
                             self.layout == ComposerLayout::ArtifactThread
-                                || !(self.has_content() || self.working),
-                            |row| row.child(self.render_mic(rush, cx)),
-                        )
-                        .when(
-                            self.layout == ComposerLayout::ArtifactThread
                                 || self.has_content()
                                 || self.working,
                             |row| row.child(self.render_send(rush, cx)),
@@ -2701,7 +2510,6 @@ impl Render for Composer {
                         .items_center()
                         .child(self.render_tools(rush, cx))
                         .child(div().flex_1())
-                        .child(self.render_mic(rush, cx))
                         .child(self.render_send(rush, cx)),
                 )
                 .into_any_element()
@@ -2788,9 +2596,6 @@ impl Render for Composer {
                 if this.mention.take().is_some() || this.skill_picker.take().is_some() {
                     cx.notify();
                     cx.stop_propagation();
-                } else if this.dictation_phase.is_active() {
-                    this.cancel_dictation(cx);
-                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &Enter, window, cx| {
@@ -2859,28 +2664,6 @@ impl Render for Composer {
                         .text_color(rush.danger)
                         .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message)),
-                )
-            })
-            .when_some(self.dictation_error.clone(), |this, message| {
-                this.child(
-                    h_flex()
-                        .gap_2()
-                        .px_1()
-                        .items_center()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
-                        .child(div().flex_1().min_w_0().child(message))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("{}-dictation-dismiss", self.id)))
-                                .cursor_pointer()
-                                .text_color(rush.text_subtle)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.dismiss_dictation_error(cx)),
-                                )
-                                .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
-                        ),
                 )
             })
             .when_some(self.selection.clone(), |this, selection| {

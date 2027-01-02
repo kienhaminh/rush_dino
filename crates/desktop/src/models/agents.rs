@@ -191,43 +191,6 @@ pub struct PersistAgentRequest {
     pub create: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AttentionItem {
-    pub id: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AttentionResponse {
-    #[serde(default)]
-    pub items: Vec<AttentionItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BotTelegramStatus {
-    pub state: String,
-    #[serde(default)]
-    pub bot_username: Option<String>,
-}
-
-/// Telegram row status line (web `BotCommunication`).
-pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
-    let username = status
-        .and_then(|s| s.bot_username.as_deref())
-        .filter(|u| !u.is_empty());
-    match (status.map(|s| s.state.as_str()), username) {
-        (Some("connected"), Some(user)) => format!("Connected as @{user}"),
-        (Some("pairing"), Some(user)) => format!("Waiting to pair (@{user})"),
-        (Some("disconnected"), Some(user)) => format!("Off (@{user})"),
-        (Some("connected"), None) => "Connected".to_owned(),
-        (Some("pairing"), None) => "Waiting to pair".to_owned(),
-        (Some("error"), _) => "Connection error".to_owned(),
-        _ => "Chat with this bot".to_owned(),
-    }
-}
-
 /// Peer bots in flat alphabetical team order (all peers sit at depth 1).
 pub fn team_order<'a>(
     _agents: &'a [AgentSummary],

@@ -1,12 +1,8 @@
-use std::collections::HashSet;
-
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::SharedString;
-use serde_json::Value;
 
 use crate::models::{
-    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputRequestSpec,
-    OUTSIDE_CHAT_PREFIX, TeamMessage,
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, OUTSIDE_CHAT_PREFIX, TeamMessage,
 };
 
 pub const INITIAL_VISIBLE_TURNS: usize = 60;
@@ -318,28 +314,6 @@ pub fn format_day_label_with_today(timestamp: Option<&str>, today: NaiveDate) ->
     }
 }
 
-/// The one field a question asks: its choices, or none when the person answers in the chat.
-/// `None` for a spec of several fields, which only an older server sends.
-pub fn question_field(spec: &InputRequestSpec) -> Option<&InputFieldSpec> {
-    match spec.fields.as_slice() {
-        [field] => Some(field),
-        _ => None,
-    }
-}
-
-/// The answer for the choices ticked on a pick-any question, in the order the question lists
-/// them.
-pub fn ticked_answer(field: &InputFieldSpec, ticked: &HashSet<String>) -> Value {
-    Value::Array(
-        field
-            .options
-            .iter()
-            .filter(|option| ticked.contains(&option.value))
-            .map(|option| Value::String(option.value.clone()))
-            .collect(),
-    )
-}
-
 pub fn is_human(actor: &str) -> bool {
     matches!(actor, "operator" | "user")
 }
@@ -372,66 +346,4 @@ pub fn visible_peer_chat_messages(messages: &[TeamMessage]) -> Vec<&TeamMessage>
         .iter()
         .filter(|item| shows_in_peer_chat(item))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::{InputFieldOption, InputFieldType};
-
-    fn spec(fields: Vec<InputFieldSpec>) -> InputRequestSpec {
-        InputRequestSpec {
-            kind: "question".to_owned(),
-            version: 1,
-            columns: 1,
-            sections: Vec::new(),
-            title: "Pick one".to_owned(),
-            description: None,
-            submit_label: None,
-            cancel_label: None,
-            fields,
-        }
-    }
-
-    fn field(name: &str, field_type: InputFieldType) -> InputFieldSpec {
-        InputFieldSpec {
-            name: name.to_owned(),
-            label: "Mode".to_owned(),
-            description: None,
-            field_type,
-            required: true,
-            placeholder: None,
-            default_value: None,
-            options: ["fast", "safe", "slow"]
-                .into_iter()
-                .map(|value| InputFieldOption {
-                    label: value.to_uppercase(),
-                    value: value.to_owned(),
-                    ..Default::default()
-                })
-                .collect(),
-            section: None,
-            visible_when: None,
-            min: None,
-            max: None,
-            min_length: None,
-            max_length: None,
-        }
-    }
-
-    #[test]
-    fn question_field_requires_single_field_and_ticked_answer_preserves_option_order() {
-        let pick = field("mode", InputFieldType::Multiselect);
-        let one = spec(vec![pick.clone()]);
-        assert_eq!(question_field(&one), Some(&pick));
-        assert_eq!(
-            question_field(&spec(vec![pick.clone(), field("b", InputFieldType::Text)])),
-            None
-        );
-        let ticked = HashSet::from(["slow".to_owned(), "fast".to_owned()]);
-        assert_eq!(
-            ticked_answer(&pick, &ticked),
-            serde_json::json!(["fast", "slow"])
-        );
-    }
 }

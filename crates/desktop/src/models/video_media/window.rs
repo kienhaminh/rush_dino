@@ -310,6 +310,8 @@ mod tests {
                     "sine=frequency=500:sample_rate=48000:duration=2",
                     "-c:v",
                     "libx264",
+                    "-preset",
+                    "ultrafast",
                     "-crf",
                     "0",
                     "-c:a",

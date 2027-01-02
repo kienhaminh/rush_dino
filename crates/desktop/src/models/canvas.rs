@@ -5,7 +5,6 @@
 //! recurses on the input, and stops at fixed bounds.
 
 pub mod board;
-pub mod cursors;
 pub mod deck;
 pub mod edit;
 pub mod index;

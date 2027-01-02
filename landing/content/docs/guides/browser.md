@@ -35,10 +35,10 @@ The Built-in Browser runs on **Chromium (CEF)** with full DevTools support:
 
 ## Security and isolation
 
-The Built-in Browser is completely separate from **My Space** pages:
+The Built-in Browser is completely separate from **Space** pages:
 
 - It uses its own browser storage (and private tabs use an ephemeral store).
-- It never exposes `window.rush`, connector tools, or My Space files to web pages.
+- It never exposes `window.rush` or Space files to web pages.
 - When connected to a local RushDino server, web pages are blocked from reaching that server's API port while unrelated `localhost` dev servers continue to work normally.
 
 <Note>

@@ -32,7 +32,7 @@ class CheckScriptTests(unittest.TestCase):
         self.bin.mkdir()
         self._stub(
             "cargo",
-            f'echo "wrapper=${{RUSTC_WRAPPER:-}} args=$*" >> "{self.log}"\n'
+            f'echo "wrapper=${{RUSTC_WRAPPER:-}} inc=${{CARGO_INCREMENTAL:-}} jobs=${{CARGO_BUILD_JOBS:-}} args=$*" >> "{self.log}"\n'
             'if [[ "$1" == nextest ]]; then exit 1; fi\n'
             'exit 0\n',
         )
@@ -54,9 +54,10 @@ class CheckScriptTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "RUSHDINO_NO_NEXTEST": "1",
-            **extra_env,
         }
-        env.pop("RUSTC_WRAPPER", None)
+        for key in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_JOBS"):
+            env.pop(key, None)
+        env.update(extra_env)
         return subprocess.run(
             ["bash", str(self.root / "scripts/check.sh"), *args],
             cwd=self.root,
@@ -70,15 +71,62 @@ class CheckScriptTests(unittest.TestCase):
         res = self.run_check("focus", "server", "--lib", "migration")
         self.assertEqual(res.returncode, 0, res.stderr)
         log = self.log.read_text()
-        self.assertIn("wrapper=sccache args=clippy --locked -p rushdino-server --lib", log)
-        self.assertIn("args=test -p rushdino-server --lib migration -- --test-threads=3", log)
+        self.assertIn("wrapper=sccache inc= jobs= args=clippy --locked -p rushdino-server --lib", log)
+        self.assertIn("args=test -p rushdino-server --lib migration\n", log)
+        self.assertNotIn("--test-threads=3", log)
 
-    def test_fast_runs_only_changed_crate_tests_and_falls_back_when_sccache_fails(self):
+    def test_focus_without_lib_skips_doctests_and_preserves_caller_jobs(self):
+        res = self.run_check("focus", "desktop", CARGO_BUILD_JOBS="8")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        log = self.log.read_text()
+        self.assertIn("jobs=8 args=test --lib --tests\n", log)
+
+        self.log.write_text("")
+        res_lib = self.run_check("focus", "desktop", "--lib", "chat")
+        self.assertEqual(res_lib.returncode, 0, res_lib.stderr)
+        self.assertIn("args=test --lib chat\n", self.log.read_text())
+
+    def test_fast_runs_only_changed_crate_clippy_and_tests_with_incremental_fallback(self):
         res = self.run_check(CHANGED="crates/agent/src/lib.rs", SCCACHE_STATUS="1")
         self.assertEqual(res.returncode, 0, res.stderr)
         log = self.log.read_text()
-        self.assertIn("wrapper= args=test -p rushdino-agent -- --test-threads=3", log)
+        self.assertIn("wrapper= inc=1 jobs= args=clippy --locked -p rushdino-agent --all-targets", log)
+        self.assertIn("wrapper= inc=1 jobs= args=test -p rushdino-agent --lib --tests\n", log)
         self.assertNotIn("rushdino-server", log)
+        self.assertNotIn("--workspace", log)
+
+    def test_fast_skips_workspace_clippy_when_only_desktop_or_scripts_changed(self):
+        res = self.run_check(CHANGED="scripts/check.sh")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        log = self.log.read_text()
+        self.assertNotIn("args=clippy", log)
+        self.assertNotIn("args=test", log)
+
+        self.log.write_text("")
+        res_all = self.run_check(CHANGED="Cargo.toml")
+        self.assertEqual(res_all.returncode, 0, res_all.stderr)
+        log_all = self.log.read_text()
+        self.assertIn("args=clippy --workspace --all-targets --locked", log_all)
+        self.assertIn("args=test --workspace --lib --tests\n", log_all)
+
+    def test_focus_scripts_runs_modules_in_parallel_and_propagates_failure(self):
+        tests_dir = self.root / "scripts/tests"
+        tests_dir.mkdir(parents=True)
+        (tests_dir / "test_ok.py").write_text(
+            "import unittest\nclass Ok(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n"
+        )
+        (tests_dir / "test_bad.py").write_text(
+            "import unittest\nclass Bad(unittest.TestCase):\n    def test_bad(self): self.fail('boom')\n"
+        )
+        res = self.run_check("focus", "scripts")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("boom", res.stderr)
+        self.assertIn("ok test_ok.py", res.stdout)
+
+        (tests_dir / "test_bad.py").unlink()
+        ok_res = self.run_check("focus", "scripts")
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        self.assertIn("ok test_ok.py", ok_res.stdout)
 
     def test_unknown_focus_target_fails_fast(self):
         res = self.run_check("focus", "nonexistent")

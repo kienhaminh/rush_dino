@@ -12,20 +12,14 @@ use futures::channel::oneshot;
 
 /// Frames taller or wider than this many points are drawn cut to it, so a huge declared size
 /// cannot ask for an unbounded bitmap.
-pub const MAX_SNAPSHOT_SIDE: f64 = 6000.0;
+const MAX_SNAPSHOT_SIDE: f64 = 6000.0;
 /// Frames are drawn at twice their size so they stay sharp on Retina screens, up to this many
 /// pixels wide.
-pub const SNAPSHOT_SCALE: f64 = 2.0;
-pub const MAX_SNAPSHOT_PIXELS_WIDE: f64 = 4096.0;
+const SNAPSHOT_SCALE: f64 = 2.0;
+const MAX_SNAPSHOT_PIXELS_WIDE: f64 = 4096.0;
 /// A drawing holds at most this many pixels (about 64 MB as RGBA); a larger frame is drawn at a
 /// lower scale.
-pub const MAX_SNAPSHOT_PIXELS: f64 = 16_000_000.0;
-
-/// How many pixels wide a frame of `width` × `height` points is drawn: twice its width, less when
-/// that would pass the width or pixel-count caps.
-pub fn snapshot_width(width: f64, height: f64) -> f64 {
-    snapshot_width_at_scale(width, height, SNAPSHOT_SCALE)
-}
+const MAX_SNAPSHOT_PIXELS: f64 = 16_000_000.0;
 
 fn snapshot_width_at_scale(width: f64, height: f64, scale: f64) -> f64 {
     let by_area = (MAX_SNAPSHOT_PIXELS / (width * height).max(1.0)).sqrt();
@@ -33,15 +27,6 @@ fn snapshot_width_at_scale(width: f64, height: f64, scale: f64) -> f64 {
     (width * scale.clamp(0.01, SNAPSHOT_SCALE).min(by_area).min(by_width))
         .max(1.0)
         .floor()
-}
-
-/// The PNG of `html` drawn at `width` × `height` points. Call on the main thread.
-pub fn render_html(
-    html: &str,
-    width: f64,
-    height: f64,
-) -> oneshot::Receiver<Result<Vec<u8>, String>> {
-    render_html_at_scale(html, width, height, SNAPSHOT_SCALE)
 }
 
 /// Draw for the displayed pixel density, avoiding GPU minification without mipmaps.
@@ -99,9 +84,9 @@ fn svg_sample_width(width: f64, height: f64, scale: f64) -> f64 {
     if doubled <= limit { doubled } else { displayed }
 }
 
-/// An SVG frame as the page `render_html` draws: the SVG as a `data:` image, the way the web draws
-/// it, so its scripts never run and it loads nothing outside itself.
-pub fn svg_page(svg: &str, width: f64, height: f64) -> String {
+/// An SVG frame as the page `render_html_at_scale` draws: the SVG as a `data:` image, the way the
+/// web draws it, so its scripts never run and it loads nothing outside itself.
+fn svg_page(svg: &str, width: f64, height: f64) -> String {
     use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD.encode(svg);
     format!(
@@ -110,7 +95,7 @@ pub fn svg_page(svg: &str, width: f64, height: f64) -> String {
 }
 
 /// Blocks every load except the frame itself and `data:` URLs (docs: frames are self-contained).
-pub const CONTENT_RULES: &str = r#"[
+const CONTENT_RULES: &str = r#"[
   {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
   {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
   {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}
@@ -536,7 +521,7 @@ mod tests {
     #[test]
     fn invalid_geometry_is_rejected_before_a_web_view_is_created() {
         for mut reply in [
-            render_html("", f64::NAN, 200.0),
+            render_html_at_scale("", f64::NAN, 200.0, SNAPSHOT_SCALE),
             render_svg_at_scale("", 300.0, 200.0, f64::NAN),
         ] {
             assert_eq!(
@@ -566,15 +551,18 @@ mod tests {
 
     #[test]
     fn snapshot_width_doubles_frame_within_pixel_caps() {
-        assert_eq!(snapshot_width(400.0, 300.0), 800.0);
-        assert_eq!(snapshot_width(1440.0, 900.0), 2880.0);
+        assert_eq!(snapshot_width_at_scale(400.0, 300.0, SNAPSHOT_SCALE), 800.0);
+        assert_eq!(
+            snapshot_width_at_scale(1440.0, 900.0, SNAPSHOT_SCALE),
+            2880.0
+        );
         for (w, h) in [
             (6000.0, 6000.0),
             (1440.0, 6000.0),
             (6000.0, 100.0),
             (390.0, 6000.0),
         ] {
-            let wide = snapshot_width(w, h);
+            let wide = snapshot_width_at_scale(w, h, SNAPSHOT_SCALE);
             let tall = wide * h / w;
             assert!(wide <= MAX_SNAPSHOT_PIXELS_WIDE, "{w}x{h}: {wide} wide");
             assert!(

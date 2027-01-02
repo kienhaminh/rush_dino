@@ -1,4 +1,4 @@
-//! Where a folder or a file sits in My Space: the folders above it, each leading there, then
+//! Where a folder or a file sits in Space: the folders above it, each leading there, then
 //! the open one as the page's title. The folder page and a file's page share it, so going into
 //! a file only adds one step at the end.
 
@@ -8,7 +8,7 @@ use gpui::{AnyElement, App, IntoElement as _, ParentElement as _, Styled as _, W
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use super::{MY_SPACE, ROOT};
+use super::{ROOT, SPACE_NAME};
 use crate::models::spaces::{file_name, parent_path};
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, TypeScale as _, action_icon, ghost_button};
@@ -66,7 +66,7 @@ pub(crate) fn trail(
             .on_click(move |_, window, cx| go(&path, window, cx))
             .into_any_element()
     };
-    let mut route = vec![(ROOT.to_owned(), MY_SPACE.to_owned())];
+    let mut route = vec![(ROOT.to_owned(), SPACE_NAME.to_owned())];
     route.extend(folders_to(folder));
     let last = route.len() - 1;
     // My Space and the closest folder always show; the ones between them fold first.

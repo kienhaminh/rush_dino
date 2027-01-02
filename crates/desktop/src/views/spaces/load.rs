@@ -1,5 +1,4 @@
-//! The Spaces section's reads and actions on [`AppState`]: the Space list, each Space's tree,
-//! presence, and the tree edits the Space screen makes.
+//! Local Space reads and folder actions on [`AppState`].
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -14,9 +13,7 @@ use crate::state::AppState;
 type SeqMap<K> = LazyLock<Mutex<HashMap<K, u64>>>;
 
 static LIST_SEQ: SeqMap<EntityId> = LazyLock::new(Mutex::default);
-static RELINK_SEQ: SeqMap<EntityId> = LazyLock::new(Mutex::default);
 static TREE_SEQ: SeqMap<(EntityId, String)> = LazyLock::new(Mutex::default);
-static PRESENCE_SEQ: SeqMap<(EntityId, String)> = LazyLock::new(Mutex::default);
 static EDIT_SEQ: SeqMap<(EntityId, String)> = LazyLock::new(Mutex::default);
 
 fn next_seq<K: Eq + Hash>(map: &Mutex<HashMap<K, u64>>, key: K) -> u64 {
@@ -146,23 +143,7 @@ impl AppState {
     ) {
         use crate::client::local::coordinator::SpaceEvent;
         match event {
-            SpaceEvent::SyncStatusChanged { space_id, status } => {
-                if space_id == FolderSpace::PERSONAL_ID && self.spaces.sync_status != status {
-                    self.spaces.sync_status = status;
-                    cx.notify();
-                }
-            }
-            SpaceEvent::Relinked { .. } => {
-                self.refresh_spaces(cx);
-            }
             SpaceEvent::CatalogChanged { space_id } => {
-                if let Some(api) = self.api.as_ref() {
-                    let status = api.local_sync_status(FolderSpace::PERSONAL_ID);
-                    if self.spaces.sync_status != status {
-                        self.spaces.sync_status = status;
-                        cx.notify();
-                    }
-                }
                 if !self.spaces.loaded || self.spaces.space(&space_id).is_none() {
                     self.refresh_spaces(cx);
                 } else {
@@ -201,37 +182,7 @@ impl AppState {
         }
     }
 
-    /// Re-bind My Space to `~/.rushdino/space` and refresh its list, tree, and presence.
-    pub fn relink_personal_space(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let client = api.clone();
-        let entity_id = cx.entity_id();
-        let seq = next_seq(&RELINK_SEQ, entity_id);
-        self.spaces.list_error = None;
-        self.spawn_tokio(
-            cx,
-            async move { api.relink_personal_space().await },
-            move |state, result, cx| {
-                if !same_client(&state.api, &client) || !is_latest(&RELINK_SEQ, &entity_id, seq) {
-                    return;
-                }
-                state.spaces.sync_status = client.local_sync_status(FolderSpace::PERSONAL_ID);
-                match result {
-                    Ok(_) => {
-                        state.spaces.list_error = None;
-                        state.spaces.action_error = None;
-                        state.refresh_spaces(cx);
-                    }
-                    Err(err) => state.spaces.list_error = Some(message(err)),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    /// Resolve My Space before reading its tree and presence.
+    /// Resolve Space (`~/.rushdino/space`) and read its folder tree.
     pub fn refresh_spaces(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
@@ -248,7 +199,6 @@ impl AppState {
                 if !same_client(&state.api, &client) || !is_latest(&LIST_SEQ, &entity_id, seq) {
                     return;
                 }
-                state.spaces.sync_status = client.local_sync_status(FolderSpace::PERSONAL_ID);
                 match result {
                     Ok(list) => {
                         if let Some(identity) = state.server_identity() {
@@ -271,7 +221,6 @@ impl AppState {
                         for id in ids {
                             state.load_space_tree(&id, cx);
                         }
-                        state.refresh_space_activity(cx);
                     }
                     Err(err) => {
                         let msg = message(err.clone());
@@ -329,89 +278,6 @@ impl AppState {
                 }
             },
         );
-    }
-
-    /// Refreshes the active bots in the open Space; failures keep what was shown.
-    pub fn refresh_space_activity(&mut self, cx: &mut Context<Self>) {
-        if !self.plugins.view_enabled("space") {
-            return;
-        }
-        let (Some(api), Some(id)) = (
-            self.api.clone(),
-            self.spaces.current_folder().map(|s| s.id.clone()),
-        ) else {
-            return;
-        };
-        let client = api.clone();
-        let key = (cx.entity_id(), id.clone());
-        let seq = next_seq(&PRESENCE_SEQ, key.clone());
-        self.spawn_tokio(
-            cx,
-            {
-                let id = id.clone();
-                async move { api.space_presence(&id).await }
-            },
-            move |state, presence, _| {
-                if !same_client(&state.api, &client) || !is_latest(&PRESENCE_SEQ, &key, seq) {
-                    return;
-                }
-                if let Ok(items) = presence {
-                    if let Some(identity) = state.server_identity() {
-                        let cached_id = id.clone();
-                        let cached_items = items.clone();
-                        let rt = state.runtime().clone();
-                        crate::client::cache::app::update_spaces(&identity, rt.handle(), |cache| {
-                            cache.presence.insert(cached_id, cached_items);
-                        });
-                    }
-                    state.spaces.presence.insert(id, items);
-                }
-            },
-        );
-    }
-
-    /// Rereads who is present in the open file's Space, unless the page on screen already does.
-    pub fn refresh_file_presence(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        // Poll even before My Space opens so bot requests reach this computer.
-        let checks = api.clone();
-        self.runtime().spawn(async move {
-            checks.schedule_checks(FolderSpace::PERSONAL_ID);
-        });
-        let sync_status = api.local_sync_status(FolderSpace::PERSONAL_ID);
-        if self.spaces.sync_status != sync_status {
-            self.spaces.sync_status = sync_status;
-            cx.notify();
-        }
-        if !self.plugins.view_enabled("space") {
-            return;
-        }
-        let shown = (self.active_section == crate::state::NavSection::Spaces)
-            .then(|| self.spaces.current_folder().map(|s| s.id.clone()))
-            .flatten();
-        let id = self.file_page.as_ref().map(|file| file.space_id.clone());
-        let entity_id = cx.entity_id();
-        if let Some(id) = id.filter(|id| Some(id) != shown.as_ref()) {
-            let api = api.clone();
-            let client = api.clone();
-            let key = (entity_id, id.clone());
-            let seq = next_seq(&PRESENCE_SEQ, key.clone());
-            let wanted = id.clone();
-            self.spawn_tokio(
-                cx,
-                async move { api.space_presence(&wanted).await },
-                move |state, result, _| {
-                    if !same_client(&state.api, &client) || !is_latest(&PRESENCE_SEQ, &key, seq) {
-                        return;
-                    }
-                    if let Ok(items) = result {
-                        state.spaces.presence.insert(id, items);
-                    }
-                },
-            );
-        }
     }
 
     /// Runs one tree edit on a Space, then rereads its tree; `then` runs after a success.

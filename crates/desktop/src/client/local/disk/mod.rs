@@ -9,24 +9,22 @@ use crate::models::spaces::{FileBody, FileContent, FileKind, NewFileKind, TreeEn
 use chrono::{DateTime, SecondsFormat, Utc};
 
 mod board;
-pub(in crate::client) use board::{change_slides, complete_index, open, place_frames, renamed};
+pub(in crate::client) use board::{change_slides, open, place_frames, renamed};
 
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub(in crate::client) use unix::{
-    canvas, copy, create_bytes_identified, create_folder, dir_identity, file, folder_output,
-    identity, import, inspect, inspect_created, publish_render, read, read_for_bot, rename,
-    resolve, scan, stage_render_source, trash, write, write_force,
+    canvas, create_bytes_identified, create_folder, file, import, inspect, read, read_for_bot,
+    rename, resolve, scan, stage_render_source, trash, write, write_force,
 };
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(in crate::client) use windows::{
-    canvas, copy, create_bytes_identified, create_folder, dir_identity, file, folder_output,
-    identity, import, inspect, inspect_created, publish_render, read, read_for_bot, rename,
-    resolve, scan, stage_render_source, trash, write, write_force,
+    canvas, create_bytes_identified, create_folder, file, import, inspect, read, read_for_bot,
+    rename, resolve, scan, stage_render_source, trash, write, write_force,
 };
 
 pub(in crate::client) fn create_bytes(
@@ -90,7 +88,15 @@ fn read_prefix(file: &mut fs::File, most: u64) -> Result<Vec<u8>, String> {
 }
 
 fn read_preview(file: &mut fs::File, path: &str, m: &fs::Metadata) -> Result<FileContent, String> {
-    let most = most_bytes(path);
+    read_preview_bounded(file, path, m, most_bytes(path))
+}
+
+fn read_preview_bounded(
+    file: &mut fs::File,
+    path: &str,
+    m: &fs::Metadata,
+    most: u64,
+) -> Result<FileContent, String> {
     let bytes = read_prefix(file, most)?;
     let (content, truncated) = start_of(bytes, most);
     Ok(FileContent {
@@ -143,7 +149,10 @@ fn check_bot_extension(path: &str) -> Result<(), String> {
 }
 
 fn read_bot_bytes(file: &mut fs::File, path: &str) -> Result<Vec<u8>, String> {
-    let most = most_bytes(path);
+    read_bot_bytes_bounded(file, most_bytes(path))
+}
+
+fn read_bot_bytes_bounded(file: &mut fs::File, most: u64) -> Result<Vec<u8>, String> {
     let bytes = read_prefix(file, most)?;
     if bytes.len() as u64 > most {
         return Err(too_large(most));
@@ -506,34 +515,48 @@ mod tests {
     #[test]
     fn bot_reads_bounded_text_and_rejects_private_and_links() {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        fs::write(t.path().join("ok.txt"), vec![b'a'; MAX_BYTES as usize]).unwrap();
+        assert_eq!(most_bytes("ok.txt"), MAX_BYTES);
+        assert_eq!(most_bytes("ok.csv"), MAX_TABLE_BYTES);
+        assert_eq!(too_large(MAX_TABLE_BYTES), "File exceeds 8 MiB");
+
+        // Verify exact byte limit, overflow rejection, and multi-byte UTF-8 truncation with 1 KiB.
+        const LIMIT: u64 = 1024;
+        let ok_path = t.path().join("ok.txt");
+        fs::write(&ok_path, vec![b'a'; LIMIT as usize]).unwrap();
         assert_eq!(
             read_for_bot(t.path(), "ok.txt").unwrap().len() as u64,
-            MAX_BYTES
+            LIMIT
         );
-        fs::write(t.path().join("ok.txt"), vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
-        assert!(read_for_bot(t.path(), "ok.txt").is_err());
-        // A table may be longer, but not without end.
-        fs::write(t.path().join("ok.csv"), vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
-        assert!(read_for_bot(t.path(), "ok.csv").is_ok());
-        let most = MAX_TABLE_BYTES as usize;
-        fs::write(t.path().join("ok.csv"), "ế".repeat(most / 3 + 1)).unwrap();
         assert_eq!(
-            read_for_bot(t.path(), "ok.csv").unwrap_err(),
-            "File exceeds 8 MiB"
+            read_bot_bytes_bounded(&mut fs::File::open(&ok_path).unwrap(), LIMIT)
+                .unwrap()
+                .len() as u64,
+            LIMIT
         );
+        fs::write(&ok_path, vec![b'a'; LIMIT as usize + 1]).unwrap();
+        assert!(read_bot_bytes_bounded(&mut fs::File::open(&ok_path).unwrap(), LIMIT).is_err());
+
+        let csv_path = t.path().join("ok.csv");
+        let most = LIMIT as usize;
+        fs::write(&csv_path, "ế".repeat(most / 3 + 1)).unwrap();
+        assert!(read_bot_bytes_bounded(&mut fs::File::open(&csv_path).unwrap(), LIMIT).is_err());
         // Its start is shown, up to the last whole letter.
-        let start = read(t.path(), "ok.csv").unwrap().file;
+        let mut csv_file = fs::File::open(&csv_path).unwrap();
+        let csv_meta = csv_file.metadata().unwrap();
+        let start = read_preview_bounded(&mut csv_file, "ok.csv", &csv_meta, LIMIT)
+            .unwrap()
+            .file;
         assert!(start.truncated);
         assert_eq!(start.content.unwrap(), "ế".repeat(most / 3));
+
         for byte in [0, 0xff] {
-            fs::write(t.path().join("ok.txt"), [byte]).unwrap();
+            fs::write(&ok_path, [byte]).unwrap();
             assert_eq!(
                 read_for_bot(t.path(), "ok.txt").unwrap_err(),
                 "Not a UTF-8 text file"
             );
         }
-        fs::write(t.path().join("ok.txt"), "API_KEY=abc123").unwrap();
+        fs::write(&ok_path, "API_KEY=abc123").unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());
         // Reject extensions before checking whether the file exists.
         assert_eq!(
@@ -564,33 +587,6 @@ mod tests {
                 Err(e) => panic!("unexpected symlink error: {e}"),
             }
         }
-    }
-
-    #[test]
-    fn render_publication_rejects_changed_sources_and_existing_output() {
-        let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let staging = tempfile::tempdir().unwrap();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        fs::write(t.path().join("source.mp4"), "original").unwrap();
-        let source = stage_render_source(
-            t.path(),
-            "source.mp4",
-            &staging.path().join("source"),
-            None,
-            &cancel,
-        )
-        .unwrap();
-        let output = staging.path().join("result");
-        fs::write(&output, "result").unwrap();
-        fs::write(t.path().join("source.mp4"), "changed").unwrap();
-        assert!(publish_render(t.path(), "Render.mp4", &output, &[source], &cancel).is_err());
-        assert!(!t.path().join("Render.mp4").exists());
-        fs::write(t.path().join("Render.mp4"), "keep").unwrap();
-        assert!(publish_render(t.path(), "Render.mp4", &output, &[], &cancel).is_err());
-        assert_eq!(
-            fs::read_to_string(t.path().join("Render.mp4")).unwrap(),
-            "keep"
-        );
     }
 
     #[test]
@@ -647,10 +643,12 @@ mod tests {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         fs::write(t.path().join("a.txt"), "source").unwrap();
         fs::write(t.path().join("b.txt"), "existing").unwrap();
-        let id_before = identity(t.path(), "a.txt").unwrap();
         assert!(rename(t.path(), "a.txt", "b.txt").is_err());
         rename(t.path(), "a.txt", "c.txt").unwrap();
-        assert_eq!(identity(t.path(), "c.txt").unwrap(), id_before);
+        assert_eq!(
+            fs::read_to_string(t.path().join("c.txt")).unwrap(),
+            "source"
+        );
         let root_link = t.path().with_extension("link");
         link_dir(t.path(), &root_link);
         assert!(scan(&root_link).is_err());
@@ -714,23 +712,6 @@ mod tests {
         assert_eq!(
             visible("notes.md"),
             crate::models::spaces::valid_entry_name("notes.md")
-        );
-    }
-
-    #[test]
-    fn regular_canvas_file_is_other_and_canvas_dir_is_canvas() {
-        let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let file = t.path().join("fake.canvas");
-        let dir = t.path().join("real.canvas");
-        fs::write(&file, "not a bundle").unwrap();
-        fs::create_dir(&dir).unwrap();
-        assert_eq!(
-            kind("fake.canvas", &fs::metadata(&file).unwrap()),
-            FileKind::Other
-        );
-        assert_eq!(
-            kind("real.canvas", &fs::metadata(&dir).unwrap()),
-            FileKind::Canvas
         );
     }
 

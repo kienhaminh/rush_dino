@@ -19,8 +19,8 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::client::cache::context::source_link_id;
 use crate::models::spaces::{MessageLink, message_link};
 use crate::platform::fonts::MONO_FONT_FAMILY;
-use crate::render::fence::Fence;
-use crate::render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
+use crate::render::fence::{Fence, extract_link_target, parse_bracket_link};
+use crate::render::markdown::{inline_text, is_link_openable, parse_gfm_table};
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{
@@ -117,8 +117,12 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
             continue;
         }
 
-        if let Some((table, next_i)) = try_parse_gfm_table(&lines, i) {
-            out.push(table);
+        if let Some((table, next_i)) = parse_gfm_table(&lines, i) {
+            out.push(MessageBubble::DataTable {
+                headers: table.headers,
+                rows: table.rows,
+                raw_markdown: table.raw_markdown,
+            });
             i = next_i;
             continue;
         }
@@ -135,7 +139,7 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
         while block_end < lines.len()
             && !lines[block_end].trim().is_empty()
             && Fence::open(lines[block_end]).is_none()
-            && try_parse_gfm_table(&lines, block_end).is_none()
+            && parse_gfm_table(&lines, block_end).is_none()
             && parse_standalone_image(lines[block_end]).is_none()
             && is_file_link_line(lines[block_end]) == attachment
         {
@@ -242,98 +246,6 @@ fn is_live_ui_fence(lang_lower: &str, modifier: &str) -> bool {
         || (matches!(lang_lower, "jsx" | "tsx") && modifier.eq_ignore_ascii_case("live"))
 }
 
-fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, usize)> {
-    let headers = gfm_table_headers(lines[start], lines.get(start + 1)?)?;
-    let col_count = headers.len();
-    let mut rows = Vec::new();
-    let mut end = start + 2;
-    while end < lines.len() {
-        let line = lines[end];
-        if line.trim().is_empty() || Fence::open(line).is_some() {
-            break;
-        }
-        let Some(mut cells) = parse_pipe_row(line) else {
-            break;
-        };
-        cells.truncate(col_count);
-        cells.resize(col_count, String::new());
-        rows.push(cells);
-        end += 1;
-    }
-
-    let raw_markdown = lines[start..end].join("\n");
-    Some((
-        MessageBubble::DataTable {
-            headers,
-            rows,
-            raw_markdown,
-        },
-        end,
-    ))
-}
-
-fn split_markdown_bracket_pair(rest: &str) -> Option<(&str, &str)> {
-    if !rest.starts_with('[') || !rest.ends_with(')') {
-        return None;
-    }
-    let bytes = rest.as_bytes();
-    let mut i = 1;
-    let mut bracket_depth = 1usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => {
-                i += 2;
-                continue;
-            }
-            b'[' => bracket_depth += 1,
-            b']' => {
-                bracket_depth -= 1;
-                if bracket_depth == 0 {
-                    break;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if bracket_depth != 0 || i + 1 >= bytes.len() || bytes[i + 1] != b'(' {
-        return None;
-    }
-
-    let label = &rest[1..i];
-    let target = &rest[i + 2..rest.len() - 1];
-    if !has_balanced_parens(target) {
-        return None;
-    }
-    Some((label, target))
-}
-
-fn has_balanced_parens(s: &str) -> bool {
-    let mut depth = 0i32;
-    let mut escaped = false;
-    for ch in s.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    depth == 0
-}
-
 // Standalone attachment rows bypass the Markdown renderer.
 fn attachment_label(raw: &str) -> String {
     let mut chars = raw.chars().peekable();
@@ -353,9 +265,9 @@ fn attachment_label(raw: &str) -> String {
 fn parse_standalone_image(line: &str) -> Option<(Option<String>, String)> {
     let trimmed = line.trim();
     let after_bang = trimmed.strip_prefix('!')?;
-    let (alt_raw, target_raw) = split_markdown_bracket_pair(after_bang)?;
+    let (alt_raw, target_raw) = parse_bracket_link(after_bang)?;
 
-    let target = extract_image_target(target_raw)?;
+    let target = extract_link_target(target_raw)?;
     if !is_supported_image_target(&target) {
         return None;
     }
@@ -363,35 +275,6 @@ fn parse_standalone_image(line: &str) -> Option<(Option<String>, String)> {
     let alt_trimmed = alt_raw.trim();
     let alt = (!alt_trimmed.is_empty()).then(|| attachment_label(alt_trimmed));
     Some((alt, target))
-}
-
-fn extract_image_target(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(inner) = trimmed.strip_prefix('<') {
-        let end = inner.find('>')?;
-        let path = inner[..end].trim();
-        let trailing = inner[end + 1..].trim();
-        if path.is_empty() || (!trailing.is_empty() && !is_quoted_title(trailing)) {
-            return None;
-        }
-        return Some(path.to_owned());
-    }
-    if let Some((first, rest)) = trimmed.split_once(char::is_whitespace) {
-        let trailing = rest.trim();
-        if !trailing.is_empty() && !is_quoted_title(trailing) {
-            return None;
-        }
-        return (!first.is_empty()).then(|| first.to_owned());
-    }
-    Some(trimmed.to_owned())
-}
-
-fn is_quoted_title(s: &str) -> bool {
-    (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
-        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
 }
 
 fn is_supported_image_target(target: &str) -> bool {
@@ -415,11 +298,11 @@ fn parse_standalone_link(line: &str) -> Option<(String, String)> {
         .map(str::trim_start)
         .unwrap_or(trimmed);
     if let Some(image) = rest.strip_prefix('!') {
-        let (label, target) = split_markdown_bracket_pair(image)?;
-        let url = extract_image_target(target)?;
+        let (label, target) = parse_bracket_link(image)?;
+        let url = extract_link_target(target)?;
         return super::artifact_card::artifact_link(&url).then(|| (attachment_label(label), url));
     }
-    let (label_raw, url_raw) = split_markdown_bracket_pair(rest)?;
+    let (label_raw, url_raw) = parse_bracket_link(rest)?;
     let label = label_raw.trim();
     let url = url_raw.trim();
     if label.is_empty()
@@ -575,6 +458,7 @@ fn prose_starts_with_heading(text: &str) -> bool {
     (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')
 }
 
+#[cfg(feature = "visual-snapshot")]
 pub(crate) fn render_segmented_message_bubbles(
     element_id: SharedString,
     copy_prefix: SharedString,
@@ -774,7 +658,7 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
         (None, None)
     };
     let raw = raw.to_owned();
-    let fence = fence_for_code(&raw);
+    let fence = Fence::for_code(&raw);
     let fenced = format!("{fence}{format}\n{raw}\n{fence}");
     let default_name = format!("data.{}", data_file_extension(format));
     PartActions::new(format.to_uppercase(), move |menu, _, _| {
@@ -811,7 +695,7 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
 
 fn code_actions(language: Option<&str>, code: &str) -> PartActions {
     let code = code.to_owned();
-    let fence = fence_for_code(&code);
+    let fence = Fence::for_code(&code);
     let fenced = format!("{fence}{}\n{code}\n{fence}", language.unwrap_or(""));
     let default_name = format!("snippet.{}", code_file_extension(language));
     PartActions::new("Code", move |menu, _, _| {
@@ -833,7 +717,7 @@ fn code_actions(language: Option<&str>, code: &str) -> PartActions {
 }
 
 fn image_actions(source: &str) -> PartActions {
-    let openable = is_openable_message_link(source);
+    let openable = is_link_openable(source);
     let link = source.to_owned();
     PartActions::new("Image", move |menu, _, cx| {
         let link_copy = link.clone();
@@ -1115,25 +999,11 @@ fn render_code_block_bubble(
 
     let card_id = SharedString::from(format!("{element_id}-card"));
     let actions = code_actions(language.as_deref(), &code);
-    let fence = fence_for_code(&code);
+    let fence = Fence::for_code(&code);
     let lang_tag = language.as_deref().unwrap_or("");
     let fenced = format!("{fence}{lang_tag}\n{code}\n{fence}");
     let card = code_card(element_id, fenced, rush, md_style);
     with_part_menu(card_id, false, card, actions)
-}
-
-fn fence_for_code(code: &str) -> String {
-    let mut max_run = 2usize;
-    let mut current = 0usize;
-    for ch in code.chars() {
-        if ch == '`' {
-            current += 1;
-            max_run = max_run.max(current);
-        } else {
-            current = 0;
-        }
-    }
-    "`".repeat(max_run + 1)
 }
 
 enum ResolvedImageTarget {
@@ -1158,10 +1028,6 @@ fn resolve_image_target(source: &str) -> ResolvedImageTarget {
         return ResolvedImageTarget::Local(home.join(rest));
     }
     ResolvedImageTarget::Local(PathBuf::from(source))
-}
-
-fn is_openable_message_link(href: &str) -> bool {
-    source_link_id(href).is_some() || !matches!(message_link(href), MessageLink::Ignored)
 }
 
 fn render_image_bubble(
@@ -1338,7 +1204,7 @@ fn render_link_attachment_bubble(
             {
                 return media.into_any_element();
             }
-            let openable = is_openable_message_link(&url);
+            let openable = is_link_openable(&url);
             let attachment = source_link_id(&url)
                 .map(|_| crate::views::composer::attachment_category(&label, false));
             let subtitle = if let Some(category) = attachment {
@@ -1455,98 +1321,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn merges_adjacent_prose_and_preserves_inline_formatting() {
+    fn segments_prose_headings_empty_inputs_and_gfm_tables() {
+        assert!(segment_message_bubbles("").is_empty());
+        assert!(segment_message_bubbles("   \n\n\t\n").is_empty());
+
         let md = "\nFirst paragraph with `inline_code()` and [a link](https://example.com).\n\n\nSecond paragraph.\n";
-        let bubbles = segment_message_bubbles(md);
         assert_eq!(
-            bubbles,
+            segment_message_bubbles(md),
             vec![MessageBubble::Prose(
                 "First paragraph with `inline_code()` and [a link](https://example.com).\n\nSecond paragraph."
                     .to_owned()
             )]
         );
-    }
 
-    #[test]
-    fn never_emits_empty_bubbles() {
-        assert!(segment_message_bubbles("").is_empty());
-        assert!(segment_message_bubbles("   \n\n\t\n").is_empty());
-    }
+        for (text, expected) in [
+            ("# Title\nBody", true),
+            ("  ### 2. Quy trình vận hành", true),
+            ("###### Sixth", true),
+            ("####### Too deep", false),
+            ("#hashtag", false),
+            ("Normal paragraph", false),
+        ] {
+            assert_eq!(prose_starts_with_heading(text), expected, "{text:?}");
+        }
 
-    #[test]
-    fn gfm_table_between_numbered_items_is_a_native_chat_table() {
-        let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
-        let bubbles = segment_message_bubbles(md);
-        assert!(matches!(bubbles.as_slice(), [
-            MessageBubble::Prose(first),
-            MessageBubble::DataTable { rows, .. },
-            MessageBubble::Prose(last),
-        ] if first == "1. Ba góc nhìn độc lập" && rows.len() == 1 && last.starts_with("2. Cảm giác")));
-    }
-
-    #[test]
-    fn parses_gfm_pipe_table_and_keeps_malformed_tables_in_prose() {
-        let md = "Summary:\n\n| Name | Role | Status |\n| :--- | :---: | ---: |\n| Alice | Admin | Active |\n| Bob | User | Pending |\n\nDone.";
-        let bubbles = segment_message_bubbles(md);
+        // Integration check: GFM table parsing itself lives in `render::markdown`; here verify
+        // bubbles surfaces a `DataTable` part (including header-only and ragged rows) and keeps
+        // malformed tables in prose.
+        let with_table = "Summary:\n\n| Name | Role |\n| :--- | ---: |\n| Alice | Admin |\n| Bob | User | Extra |\n\nDone.";
         assert_eq!(
-            bubbles,
+            segment_message_bubbles(with_table),
             vec![
                 MessageBubble::Prose("Summary:".to_owned()),
                 MessageBubble::DataTable {
-                    headers: vec!["Name".to_owned(), "Role".to_owned(), "Status".to_owned()],
+                    headers: vec!["Name".to_owned(), "Role".to_owned()],
                     rows: vec![
-                        vec!["Alice".to_owned(), "Admin".to_owned(), "Active".to_owned()],
-                        vec!["Bob".to_owned(), "User".to_owned(), "Pending".to_owned()],
+                        vec!["Alice".to_owned(), "Admin".to_owned()],
+                        vec!["Bob".to_owned(), "User".to_owned()],
                     ],
-                    raw_markdown: "| Name | Role | Status |\n| :--- | :---: | ---: |\n| Alice | Admin | Active |\n| Bob | User | Pending |".to_owned(),
+                    raw_markdown: "| Name | Role |\n| :--- | ---: |\n| Alice | Admin |\n| Bob | User | Extra |".to_owned(),
                 },
                 MessageBubble::Prose("Done.".to_owned()),
             ]
         );
-
-        let header_only_table = "| Metric | Value |\n| --- | --- |";
+        let header_only = "| Metric | Value |\n| --- | --- |";
         assert_eq!(
-            segment_message_bubbles(header_only_table),
+            segment_message_bubbles(header_only),
             vec![MessageBubble::DataTable {
                 headers: vec!["Metric".to_owned(), "Value".to_owned()],
                 rows: vec![],
-                raw_markdown: header_only_table.to_owned(),
+                raw_markdown: header_only.to_owned(),
             }]
         );
-
         let malformed = "| Name | Role |\n| --- | not-a-sep |\n| Alice | Admin |";
         assert_eq!(
             segment_message_bubbles(malformed),
             vec![MessageBubble::Prose(malformed.to_owned())]
         );
-
-        let mismatched_cols = "| Name | Role |\n| --- | --- | --- |\n| Alice | Admin |";
-        assert_eq!(
-            segment_message_bubbles(mismatched_cols),
-            vec![MessageBubble::Prose(mismatched_cols.to_owned())]
-        );
-
-        let escaped_and_ragged =
-            "| Key | Val |\n| --- | --- |\n| a | trailing\\| |\n| b | c | extra |";
-        assert_eq!(
-            segment_message_bubbles(escaped_and_ragged),
-            vec![MessageBubble::DataTable {
-                headers: vec!["Key".to_owned(), "Val".to_owned()],
-                rows: vec![
-                    vec!["a".to_owned(), "trailing|".to_owned()],
-                    vec!["b".to_owned(), "c".to_owned()],
-                ],
-                raw_markdown: escaped_and_ragged.to_owned(),
-            }]
-        );
     }
 
     #[test]
-    fn parses_fenced_data_and_code_blocks_including_unclosed() {
+    fn segments_fenced_code_data_diagrams_live_ui_and_raw_json() {
         let md = "```rust\nfn hi() {}\n```\n\n```yaml\nname: rushdino\nport: 8080\n```\n\n```CSV\na,b\n1,2\n```";
-        let bubbles = segment_message_bubbles(md);
         assert_eq!(
-            bubbles,
+            segment_message_bubbles(md),
             vec![
                 MessageBubble::CodeBlock {
                     language: Some("rust".to_owned()),
@@ -1562,55 +1400,74 @@ mod tests {
                 },
             ]
         );
-
-        let unclosed_code = "```python\nprint(1)";
         assert_eq!(
-            segment_message_bubbles(unclosed_code),
+            segment_message_bubbles("```python\nprint(1)"),
             vec![MessageBubble::CodeBlock {
                 language: Some("python".to_owned()),
                 code: "print(1)".to_owned(),
             }]
         );
-
-        let unclosed_data = "```toml\n[package]\nname = \"app\"";
         assert_eq!(
-            segment_message_bubbles(unclosed_data),
+            segment_message_bubbles("```toml\n[package]\nname = \"app\""),
             vec![MessageBubble::DataBlock {
                 format: "toml".to_owned(),
                 raw: "[package]\nname = \"app\"".to_owned(),
             }]
         );
-    }
 
-    #[test]
-    fn parses_standalone_raw_json_object_and_array() {
-        let obj = "{\n  \"ok\": true,\n  \"count\": 3\n}";
+        let diagram_md = "Architecture:\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```diagram\nsequenceDiagram\n  U->>A: Ping\n```\n\nDone.";
         assert_eq!(
-            segment_message_bubbles(obj),
-            vec![MessageBubble::DataBlock {
-                format: "json".to_owned(),
-                raw: obj.to_owned(),
-            }]
+            segment_message_bubbles(diagram_md),
+            vec![
+                MessageBubble::Prose("Architecture:".to_owned()),
+                MessageBubble::Diagram {
+                    language: "mermaid".to_owned(),
+                    source: "flowchart LR\n  A --> B".to_owned(),
+                },
+                MessageBubble::Diagram {
+                    language: "diagram".to_owned(),
+                    source: "sequenceDiagram\n  U->>A: Ping".to_owned(),
+                },
+                MessageBubble::Prose("Done.".to_owned()),
+            ]
         );
 
-        let arr = "[1, 2, 3]";
+        let ui_md = "Estimate:\n\n```ui\nconst [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />\n```\n\nExample React:\n\n```jsx\nexport function Demo() { return <div />; }\n```\n\nStreaming:\n\n```jsx live\n<Stack>\n  <Text>Loading";
         assert_eq!(
-            segment_message_bubbles(arr),
-            vec![MessageBubble::DataBlock {
-                format: "json".to_owned(),
-                raw: arr.to_owned(),
-            }]
+            segment_message_bubbles(ui_md),
+            vec![
+                MessageBubble::Prose("Estimate:".to_owned()),
+                MessageBubble::Ui {
+                    source: "const [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />"
+                        .to_owned(),
+                    closed: true,
+                },
+                MessageBubble::Prose("Example React:".to_owned()),
+                MessageBubble::CodeBlock {
+                    language: Some("jsx".to_owned()),
+                    code: "export function Demo() { return <div />; }".to_owned(),
+                },
+                MessageBubble::Prose("Streaming:".to_owned()),
+                MessageBubble::Ui {
+                    source: "<Stack>\n  <Text>Loading".to_owned(),
+                    closed: false,
+                },
+            ]
         );
 
-        let obj_arr = "[{\"a\": 1}]";
-        assert_eq!(
-            segment_message_bubbles(obj_arr),
-            vec![MessageBubble::DataBlock {
-                format: "json".to_owned(),
-                raw: obj_arr.to_owned(),
-            }]
-        );
-
+        for raw in [
+            "{\n  \"ok\": true,\n  \"count\": 3\n}",
+            "[1, 2, 3]",
+            "[{\"a\": 1}]",
+        ] {
+            assert_eq!(
+                segment_message_bubbles(raw),
+                vec![MessageBubble::DataBlock {
+                    format: "json".to_owned(),
+                    raw: raw.to_owned(),
+                }]
+            );
+        }
         for token in ["[404]", "[1]", "[]", "{not valid json}"] {
             assert_eq!(
                 segment_message_bubbles(token),
@@ -1620,11 +1477,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_standalone_images_and_keeps_inline_and_non_image_paths_in_prose() {
+    fn segments_standalone_images_and_resolves_targets() {
         let md = "![Chart](https://example.com/chart.png)\n\n![](~/Desktop/shot.webp)\n\n![Vector](~/Desktop/logo.svg)\n\n![Bitmap](~/Desktop/pic.bmp)\n\n![Local](file:///tmp/out.jpg)\n\n![Photo](assets/pic.jpeg)\n\nLook at ![inline](https://example.com/a.png) here.\n\n![Unknown](relative/no-ext)\n\n![Notes](~/notes.txt)";
-        let bubbles = segment_message_bubbles(md);
         assert_eq!(
-            bubbles,
+            segment_message_bubbles(md),
             vec![
                 MessageBubble::Image {
                     source: "https://example.com/chart.png".to_owned(),
@@ -1656,14 +1512,28 @@ mod tests {
                 ),
             ]
         );
+
+        assert!(matches!(
+            resolve_image_target("https://example.com/a.png"),
+            ResolvedImageTarget::Remote(u) if u == "https://example.com/a.png"
+        ));
+        assert!(matches!(
+            resolve_image_target("file:///tmp/test%20image.png"),
+            ResolvedImageTarget::Local(p) if p == std::path::Path::new("/tmp/test image.png")
+        ));
+        if let Some(home) = dirs::home_dir() {
+            assert!(matches!(
+                resolve_image_target("~/Downloads/shot.png"),
+                ResolvedImageTarget::Local(p) if p == home.join("Downloads/shot.png")
+            ));
+        }
     }
 
     #[test]
-    fn parses_link_attachment_blocks_and_preserves_mixed_and_badge_links_as_prose() {
+    fn segments_link_attachments_merges_blank_separated_and_validates_openable_links() {
         let md = "Resources:\n\n- [Docs](https://docs.rushdino.app)\n[Wiki](https://en.wikipedia.org/wiki/Rust_(programming_language))\n\n[![badge](https://img.shields.io/badge/ci-pass.svg)](https://example.com/ci)\n\nMixed:\n- [One](https://example.com)\n- Plain bullet";
-        let bubbles = segment_message_bubbles(md);
         assert_eq!(
-            bubbles,
+            segment_message_bubbles(md),
             vec![
                 MessageBubble::Prose("Resources:".to_owned()),
                 MessageBubble::LinkAttachment {
@@ -1680,34 +1550,10 @@ mod tests {
                 ),
             ]
         );
-    }
 
-    // Slack-like messages: parts carry no buttons, so a part's actions must reach the message's
-    // More menu under a name the reader can tell apart, or they would be lost.
-    #[test]
-    fn part_actions_and_number_repeated_labels_number_duplicate_part_types() {
-        let md = "Two tables and some code.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n\n| C |\n| --- |\n| 3 |\n\n[Docs](https://example.com)\n\n![chart](/tmp/chart.png)";
-        let bubbles = segment_message_bubbles(md);
-        let mut parts: Vec<PartActions> = bubbles.iter().filter_map(part_actions).collect();
-        number_repeated_labels(&mut parts);
+        let spaced = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
         assert_eq!(
-            parts.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(),
-            ["Table 1", "Code", "Table 2", "Image"],
-            "prose and links have no actions of their own"
-        );
-        assert!(message_menu(None, Vec::new()).is_none(), "nothing to open");
-        assert!(message_menu(Some("hi".into()), Vec::new()).is_some());
-    }
-
-    // Failure cases: sources with blank lines between them become one framed card each, a
-    // link list run on past the prose after it, an address keeps its scheme and `www.`, or a
-    // file of My Space goes by its internal address.
-    #[test]
-    fn segment_message_bubbles_merges_blank_separated_links_and_formats_addresses() {
-        let md = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
-        let bubbles = segment_message_bubbles(md);
-        assert_eq!(
-            bubbles,
+            segment_message_bubbles(spaced),
             vec![
                 MessageBubble::Prose("**Sources:**".to_owned()),
                 MessageBubble::LinkAttachment {
@@ -1728,22 +1574,39 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(
-            link_address("https://arxiv.org/abs/2612.05507"),
-            "arxiv.org/abs/2612.05507"
-        );
-        assert_eq!(
-            link_address("https://www.huggingface.co/nvidia/"),
-            "huggingface.co/nvidia"
-        );
-        assert_eq!(
-            link_address("rushdino://space/s1/B%C3%A1o%20c%C3%A1o%2FQu%C3%BD%201.csv"),
-            "Báo cáo/Quý 1.csv"
-        );
+        for (url, shown) in [
+            (
+                "https://arxiv.org/abs/2612.05507",
+                "arxiv.org/abs/2612.05507",
+            ),
+            (
+                "https://www.huggingface.co/nvidia/",
+                "huggingface.co/nvidia",
+            ),
+            (
+                "rushdino://space/s1/B%C3%A1o%20c%C3%A1o%2FQu%C3%BD%201.csv",
+                "Báo cáo/Quý 1.csv",
+            ),
+        ] {
+            assert_eq!(link_address(url), shown, "{url}");
+        }
+
+        for (url, openable) in [
+            ("https://docs.rushdino.app", true),
+            ("http://localhost:8080", true),
+            ("rushdino://space/s1/readme.md", true),
+            ("file:///tmp/out.png", true),
+            ("file:///etc/passwd", false),
+            ("file://evil.example/a.mp4", false),
+            ("~/Desktop/shot.png", false),
+            ("assets/pic.jpeg", false),
+        ] {
+            assert_eq!(is_link_openable(url), openable, "{url}");
+        }
     }
 
     #[test]
-    fn bot_attachments_keep_captions_and_route_images_separately_from_files() {
+    fn segments_bot_attachments_and_deduplicates_inline_artifact_previews() {
         let uri = format!("rushdino://source/{}", "a".repeat(64));
         assert_eq!(attachment_label(r"clip\_01\[v2\].mp4"), "clip_01[v2].mp4");
         let space = "rushdino://space/s1/report%20file.pdf";
@@ -1770,62 +1633,46 @@ mod tests {
         );
         for invalid in ["rushdino://source/bad.png", "rushdino://source/123"] {
             assert!(!is_supported_image_target(invalid));
-            assert!(!is_openable_message_link(invalid));
+            assert!(!is_link_openable(invalid));
         }
-    }
 
-    #[test]
-    fn artifact_previews_keep_prose_and_skip_code_and_duplicates() {
         let link = "[Kế hoạch](rushdino://space/personal/plan.md)";
-        let text = format!("Xem {link} và {link}. `[Code](rushdino://space/personal/code.rs)`");
-        let parts = segment_message_bubbles(&text);
+        let prose = format!("Xem {link} và {link}. `[Code](rushdino://space/personal/code.rs)`");
+        let parts = segment_message_bubbles(&prose);
         assert!(
-            matches!(&parts[..], [MessageBubble::Prose(body), MessageBubble::LinkAttachment {items}] if body == &text && items.len() == 1 && items[0].0 == "Kế hoạch")
+            matches!(&parts[..], [MessageBubble::Prose(body), MessageBubble::LinkAttachment {items}] if body == &prose && items.len() == 1 && items[0].0 == "Kế hoạch")
         );
-        assert_eq!(segment_message_bubbles(&format!("{text}\n{link}")).len(), 2);
-    }
+        assert_eq!(
+            segment_message_bubbles(&format!("{prose}\n{link}")).len(),
+            2
+        );
 
-    #[test]
-    fn artifact_inline_media_and_projects_have_one_card_each() {
         let single = segment_message_bubbles("![Map](rushdino://space/s/map.png)");
         assert!(
             matches!(&single[..], [MessageBubble::LinkAttachment { items }] if items.len() == 1)
         );
-        let text = "![Map](rushdino://space/s/map.png) and [Map](rushdino://space/s/map.png) plus [Deck](rushdino://space/s/a.slides) and [Video](rushdino://space/s/a.mp4)";
-        let parts = segment_message_bubbles(text);
+        let inline = "![Map](rushdino://space/s/map.png) and [Map](rushdino://space/s/map.png) plus [Deck](rushdino://space/s/a.slides) and [Video](rushdino://space/s/a.mp4)";
+        let parts = segment_message_bubbles(inline);
         assert!(
             matches!(parts.last(), Some(MessageBubble::LinkAttachment { items }) if items.len() == 3)
         );
     }
 
+    // Slack-like messages: parts carry no buttons, so a part's actions must reach the message's
+    // More menu under a name the reader can tell apart, or they would be lost.
     #[test]
-    fn validates_openable_message_links() {
-        assert!(is_openable_message_link("https://docs.rushdino.app"));
-        assert!(is_openable_message_link("http://localhost:8080"));
-        assert!(is_openable_message_link("rushdino://space/s1/readme.md"));
-        assert!(is_openable_message_link("file:///tmp/out.png"));
-        assert!(!is_openable_message_link("file:///etc/passwd"));
-        assert!(!is_openable_message_link("file://evil.example/a.mp4"));
-        assert!(!is_openable_message_link("~/Desktop/shot.png"));
-        assert!(!is_openable_message_link("assets/pic.jpeg"));
-    }
-
-    #[test]
-    fn resolves_local_and_remote_image_targets() {
-        assert!(matches!(
-            resolve_image_target("https://example.com/a.png"),
-            ResolvedImageTarget::Remote(u) if u == "https://example.com/a.png"
-        ));
-        assert!(matches!(
-            resolve_image_target("file:///tmp/test%20image.png"),
-            ResolvedImageTarget::Local(p) if p == std::path::Path::new("/tmp/test image.png")
-        ));
-        if let Some(home) = dirs::home_dir() {
-            assert!(matches!(
-                resolve_image_target("~/Downloads/shot.png"),
-                ResolvedImageTarget::Local(p) if p == home.join("Downloads/shot.png")
-            ));
-        }
+    fn part_actions_and_number_repeated_labels_number_duplicate_part_types() {
+        let md = "Two tables and some code.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n\n| C |\n| --- |\n| 3 |\n\n[Docs](https://example.com)\n\n![chart](/tmp/chart.png)";
+        let bubbles = segment_message_bubbles(md);
+        let mut parts: Vec<PartActions> = bubbles.iter().filter_map(part_actions).collect();
+        number_repeated_labels(&mut parts);
+        assert_eq!(
+            parts.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(),
+            ["Table 1", "Code", "Table 2", "Image"],
+            "prose and links have no actions of their own"
+        );
+        assert!(message_menu(None, Vec::new()).is_none(), "nothing to open");
+        assert!(message_menu(Some("hi".into()), Vec::new()).is_some());
     }
 
     #[test]
@@ -1864,63 +1711,6 @@ mod tests {
                     "Name_2": ""
                 }
             ])
-        );
-    }
-
-    #[test]
-    fn detects_prose_segments_starting_with_markdown_heading() {
-        assert!(prose_starts_with_heading("# Title\nBody"));
-        assert!(prose_starts_with_heading("  ### 2. Quy trình vận hành"));
-        assert!(prose_starts_with_heading("###### Sixth"));
-        assert!(!prose_starts_with_heading("####### Too deep"));
-        assert!(!prose_starts_with_heading("#hashtag"));
-        assert!(!prose_starts_with_heading("Normal paragraph"));
-    }
-
-    #[test]
-    fn segments_mermaid_and_diagram_fences_into_diagram_bubbles() {
-        let md = "Architecture:\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```diagram\nsequenceDiagram\n  U->>A: Ping\n```\n\nDone.";
-        let bubbles = segment_message_bubbles(md);
-        assert_eq!(
-            bubbles,
-            vec![
-                MessageBubble::Prose("Architecture:".to_owned()),
-                MessageBubble::Diagram {
-                    language: "mermaid".to_owned(),
-                    source: "flowchart LR\n  A --> B".to_owned(),
-                },
-                MessageBubble::Diagram {
-                    language: "diagram".to_owned(),
-                    source: "sequenceDiagram\n  U->>A: Ping".to_owned(),
-                },
-                MessageBubble::Prose("Done.".to_owned()),
-            ]
-        );
-    }
-
-    #[test]
-    fn segments_live_ui_jsx_fences_without_hijacking_regular_jsx_code_blocks() {
-        let md = "Estimate:\n\n```ui\nconst [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />\n```\n\nExample React:\n\n```jsx\nexport function Demo() { return <div />; }\n```\n\nStreaming:\n\n```jsx live\n<Stack>\n  <Text>Loading";
-        assert_eq!(
-            segment_message_bubbles(md),
-            vec![
-                MessageBubble::Prose("Estimate:".to_owned()),
-                MessageBubble::Ui {
-                    source: "const [n, setN] = useState(1);\n<Metric label=\"Count\" value={n} />"
-                        .to_owned(),
-                    closed: true,
-                },
-                MessageBubble::Prose("Example React:".to_owned()),
-                MessageBubble::CodeBlock {
-                    language: Some("jsx".to_owned()),
-                    code: "export function Demo() { return <div />; }".to_owned(),
-                },
-                MessageBubble::Prose("Streaming:".to_owned()),
-                MessageBubble::Ui {
-                    source: "<Stack>\n  <Text>Loading".to_owned(),
-                    closed: false,
-                },
-            ]
         );
     }
 }

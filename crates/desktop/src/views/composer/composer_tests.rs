@@ -29,20 +29,11 @@ fn composer_message_into_text_appends_attachment_paths() {
 }
 
 #[test]
-fn token_icon_maps_space_token_extensions_and_folders() {
-    assert_eq!(token_icon("s1\u{1f}App.canvas"), KitIcon::PanelsTopLeft);
-    assert_eq!(token_icon("s1\u{1f}assets"), KitIcon::Folder);
-    assert_eq!(token_icon("s1\u{1f}"), KitIcon::Folder);
-    assert_eq!(token_icon("s1\u{1f}a/song.song"), KitIcon::Music);
-}
-
-#[test]
 fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
-    let base = std::env::temp_dir().join(format!("composer-race-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
-    let original = base.join("original.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original.txt");
     std::fs::write(&original, b"selected bytes").unwrap();
-    let store = ComposerDraftStore::new(base.join("store"));
+    let store = ComposerDraftStore::new(dir.path().join("store"));
     let snapshot = store.snapshot(&original).unwrap();
     let visible = vec![Attachment::from_path(&original)];
     let pending = vec![("copy".into(), original.clone(), Some(snapshot.clone()))];
@@ -62,22 +53,33 @@ fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
         b"selected bytes"
     );
     assert_eq!(restored.text, "edited while copy finishes");
-    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
-fn completion_only_clears_unchanged_originating_draft() {
-    let sent = Composer::empty_draft();
+fn submitted_draft_retirement_preserves_later_edits_and_other_scopes() {
+    let sent_empty = Composer::empty_draft();
     let mut state = DraftState::default();
-    state.drafts.insert("first".into(), sent.clone());
-    assert!(draft_is_unchanged(&state, Some("first"), "first", &sent));
-    assert!(!draft_is_unchanged(&state, Some("second"), "first", &sent));
+    state.drafts.insert("first".into(), sent_empty.clone());
+    assert!(draft_is_unchanged(
+        &state,
+        Some("first"),
+        "first",
+        &sent_empty
+    ));
+    assert!(!draft_is_unchanged(
+        &state,
+        Some("second"),
+        "first",
+        &sent_empty
+    ));
     state.drafts.get_mut("first").unwrap().text = "later edit".into();
-    assert!(!draft_is_unchanged(&state, Some("first"), "first", &sent));
-}
+    assert!(!draft_is_unchanged(
+        &state,
+        Some("first"),
+        "first",
+        &sent_empty
+    ));
 
-#[test]
-fn accepted_inactive_draft_stays_retired_without_erasing_later_edits() {
     let dir = tempfile::tempdir().unwrap();
     let store = ComposerDraftStore::new(dir.path().join("store"));
     let state = Mutex::new(DraftState::default());
@@ -114,17 +116,16 @@ fn accepted_inactive_draft_stays_retired_without_erasing_later_edits() {
 
 #[test]
 fn out_of_order_copy_completion_persists_selection_order_across_scopes() {
-    let base = std::env::temp_dir().join(format!("composer-order-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = ["first.txt", "second.txt", "third.txt"]
         .iter()
         .map(|name| {
-            let path = base.join(name);
+            let path = dir.path().join(name);
             std::fs::write(&path, name).unwrap();
             path
         })
         .collect();
-    let store = ComposerDraftStore::new(base.join("store"));
+    let store = ComposerDraftStore::new(dir.path().join("store"));
     let snapshots: Vec<_> = paths
         .iter()
         .map(|path| store.snapshot(path).unwrap())
@@ -159,17 +160,16 @@ fn out_of_order_copy_completion_persists_selection_order_across_scopes() {
         ));
         store.save("one", state.drafts.get("one").unwrap()).unwrap();
     }
-    let restored = ComposerDraftStore::new(base.join("store"))
+    let restored = ComposerDraftStore::new(dir.path().join("store"))
         .load("one")
         .unwrap()
         .unwrap();
     assert_eq!(restored.attachments, snapshots);
     assert_eq!(state.drafts.get("two"), Some(&other));
-    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
-fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
+fn attachments_detect_kinds_badges_sizes_and_drop_overlay_copy() {
     assert!(is_image_attachment_path("/tmp/photo.PNG"));
     assert!(is_image_attachment_path("/tmp/photo.webp"));
     assert!(!is_image_attachment_path("/tmp/notes.md"));
@@ -192,6 +192,53 @@ fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
     assert!(!dir_attachment.is_image());
     assert_eq!(dir_attachment.category(), AttachmentCategory::Folder);
     assert_eq!(dir_attachment.subtitle(), "Folder");
+
+    for (name, category) in [
+        ("contract.pdf", AttachmentCategory::Pdf),
+        ("proposal.docx", AttachmentCategory::Document),
+        ("sheet.xlsx", AttachmentCategory::Spreadsheet),
+        ("schema.json", AttachmentCategory::Data),
+        ("main.rs", AttachmentCategory::Code),
+        ("voice.mp3", AttachmentCategory::Audio),
+        ("demo.mp4", AttachmentCategory::Video),
+        ("bundle.zip", AttachmentCategory::Archive),
+    ] {
+        assert_eq!(attachment_category(name, false), category, "{name}");
+    }
+
+    assert_eq!(AttachmentCategory::Pdf.badge_label("contract.pdf"), "PDF");
+    assert_eq!(
+        AttachmentCategory::Document.badge_label("notes.markdown"),
+        "DOC"
+    );
+    assert_eq!(
+        AttachmentCategory::Document.kind_description("notes.markdown"),
+        "Markdown"
+    );
+    assert_eq!(
+        AttachmentCategory::Document.kind_description("proposal.docx"),
+        "Document"
+    );
+    assert_eq!(
+        AttachmentCategory::Spreadsheet.kind_description("budget.csv"),
+        "Spreadsheet"
+    );
+
+    for (bytes, label) in [
+        (512, "512 B"),
+        (1536, "2 KB"),
+        (2 * 1024 * 1024 + 512 * 1024, "2.5 MB"),
+    ] {
+        assert_eq!(format_file_size(bytes), label);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("brief.pdf");
+    std::fs::write(&pdf, b"0123456789").unwrap();
+    let attachment = Attachment::from_path(&pdf);
+    assert_eq!(attachment.category(), AttachmentCategory::Pdf);
+    assert_eq!(attachment.size_bytes, Some(10));
+    assert_eq!(attachment.subtitle(), "PDF, 10 B");
 
     assert_eq!(
         drop_overlay_copy(&[PathBuf::from("/tmp/a.png")]),
@@ -223,80 +270,10 @@ fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
         drop_overlay_copy(&[PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/spec.md")]),
         (KitIcon::Files, "Drop to attach 2 files".to_owned())
     );
-
-    let tmp_dir = std::env::temp_dir();
     assert_eq!(
-        drop_overlay_copy(&[tmp_dir]),
+        drop_overlay_copy(&[std::env::temp_dir()]),
         (KitIcon::Folder, "Drop to attach folder".to_owned())
     );
-}
-
-#[test]
-fn attachment_category_size_and_badges_cover_rich_file_types() {
-    assert_eq!(
-        attachment_category("contract.pdf", false),
-        AttachmentCategory::Pdf
-    );
-    assert_eq!(
-        attachment_category("proposal.docx", false),
-        AttachmentCategory::Document
-    );
-    assert_eq!(
-        attachment_category("sheet.xlsx", false),
-        AttachmentCategory::Spreadsheet
-    );
-    assert_eq!(
-        attachment_category("schema.json", false),
-        AttachmentCategory::Data
-    );
-    assert_eq!(
-        attachment_category("main.rs", false),
-        AttachmentCategory::Code
-    );
-    assert_eq!(
-        attachment_category("voice.mp3", false),
-        AttachmentCategory::Audio
-    );
-    assert_eq!(
-        attachment_category("demo.mp4", false),
-        AttachmentCategory::Video
-    );
-    assert_eq!(
-        attachment_category("bundle.zip", false),
-        AttachmentCategory::Archive
-    );
-
-    assert_eq!(AttachmentCategory::Pdf.badge_label("contract.pdf"), "PDF");
-    assert_eq!(
-        AttachmentCategory::Document.badge_label("notes.markdown"),
-        "DOC"
-    );
-    assert_eq!(
-        AttachmentCategory::Document.kind_description("notes.markdown"),
-        "Markdown"
-    );
-    assert_eq!(
-        AttachmentCategory::Document.kind_description("proposal.docx"),
-        "Document"
-    );
-    assert_eq!(
-        AttachmentCategory::Spreadsheet.kind_description("budget.csv"),
-        "Spreadsheet"
-    );
-
-    assert_eq!(format_file_size(512), "512 B");
-    assert_eq!(format_file_size(1536), "2 KB");
-    assert_eq!(format_file_size(2 * 1024 * 1024 + 512 * 1024), "2.5 MB");
-
-    let base = std::env::temp_dir().join(format!("composer-meta-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
-    let pdf = base.join("brief.pdf");
-    std::fs::write(&pdf, b"0123456789").unwrap();
-    let attachment = Attachment::from_path(&pdf);
-    assert_eq!(attachment.category(), AttachmentCategory::Pdf);
-    assert_eq!(attachment.size_bytes, Some(10));
-    assert_eq!(attachment.subtitle(), "PDF, 10 B");
-    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
@@ -312,36 +289,4 @@ fn mention_typing_inserts_trigger_recognized_by_mention_query() {
     }
     assert_eq!(mention_typing("Check"), " @");
     assert_eq!(mention_typing("Check "), "@");
-}
-
-#[test]
-fn dictation_wave_bar_height_stays_within_bounds_and_fades_edges() {
-    let count = 120;
-    for step in 0..40 {
-        let t = step as f32 * 0.137;
-        for i in 0..count {
-            let h = wave_bar_height(i, count, t);
-            assert!(
-                (WAVE_REST..=WAVE_HEIGHT).contains(&h),
-                "bar {i} at {t}: {h}"
-            );
-        }
-        let faded = WAVE_REST + (WAVE_HEIGHT - WAVE_REST) / 6.0 + 0.001;
-        assert!(wave_bar_height(0, count, t) <= faded);
-        assert!(wave_bar_height(count - 1, count, t) <= faded);
-    }
-    // Bars move on their own: a frame later the wave has changed.
-    let a: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.0)).collect();
-    let b: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.1)).collect();
-    assert_ne!(a, b);
-}
-
-// Failure case: the chat box shows what is picked, and the bots never hear of it.
-#[test]
-fn selected_text_appends_file_selection_context() {
-    assert_eq!(selected_text("Louder", None), "Louder");
-    assert_eq!(
-        selected_text("Louder", Some(&"Chorus, line 2".to_owned().into())),
-        "Louder\n\nSelected in the file: Chorus, line 2"
-    );
 }

@@ -1,8 +1,8 @@
 """Isolated integration checks for stable release installation."""
 
-import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -28,24 +28,52 @@ class ReleaseInstallTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _install_fake_curl(self):
+        shasum_bin = shutil.which("shasum")
+        sha256sum_bin = shutil.which("sha256sum")
+        if shasum_bin:
+            sha_cmd = f'"{shasum_bin}" -a 256'
+        else:
+            sha_cmd = f'"{sha256sum_bin or "/usr/bin/sha256sum"}"'
         script = self.tools / "curl"
         script.write_text(
-            "#!/usr/bin/python3\n"
-            "import hashlib, os, sys, urllib.parse\n"
-            "args=sys.argv[1:]\n"
-            "if '--version' in args:\n print('curl 8.0.0'); raise SystemExit(0)\n"
-            "url=next((x for x in args if x.startswith('http')), '')\n"
-            "if '/releases/latest' in url:\n print('{\\\"tag_name\\\":\\\"v9.8.7\\\"}'); raise SystemExit(0)\n"
-            "name=urllib.parse.urlparse(url).path.rsplit('/',1)[-1]\n"
-            "open(os.environ['FAKE_DOWNLOAD_LOG'],'a').write(name+'\\n')\n"
-            "if name.endswith('.sha256'):\n"
-            " asset=name[:-7]; data=('payload:'+asset).encode(); digest=hashlib.sha256(data).hexdigest()\n"
-            " if os.environ.get('FAKE_CHECKSUM_MODE')=='wrong-hash': digest='0'*64\n"
-            " if os.environ.get('FAKE_CHECKSUM_MODE')=='wrong-name': asset='other-binary'\n"
-            " body=digest+'  '+asset+'\\n'\n"
-            "else: body='payload:'+name\n"
-            "if '-o' in args: open(args[args.index('-o')+1],'w' if isinstance(body,str) else 'wb').write(body)\n"
-            "else: sys.stdout.write(body)\n"
+            "#!/bin/sh\n"
+            'url=""\n'
+            'out=""\n'
+            'prev=""\n'
+            'for a in "$@"; do\n'
+            '  if [ "$a" = "--version" ]; then echo "curl 8.0.0"; exit 0; fi\n'
+            '  if [ "$prev" = "-o" ]; then out="$a"; fi\n'
+            '  case "$a" in http*) url="$a" ;; esac\n'
+            '  prev="$a"\n'
+            'done\n'
+            'case "$url" in\n'
+            '  */releases/latest*) printf \'{"tag_name":"v9.8.7"}\\n\'; exit 0 ;;\n'
+            'esac\n'
+            'name="${url##*/}"\n'
+            'name="${name%%\\?*}"\n'
+            'printf \'%s\\n\' "$name" >> "$FAKE_DOWNLOAD_LOG"\n'
+            'case "$name" in\n'
+            '  *.sha256)\n'
+            '    asset="${name%.sha256}"\n'
+            f'    digest=$(printf \'%s\' "payload:$asset" | {sha_cmd} | awk \'{{print $1}}\')\n'
+            '    if [ "${FAKE_CHECKSUM_MODE:-}" = "wrong-hash" ]; then\n'
+            '      digest="0000000000000000000000000000000000000000000000000000000000000000"\n'
+            '    fi\n'
+            '    if [ "${FAKE_CHECKSUM_MODE:-}" = "wrong-name" ]; then asset="other-binary"; fi\n'
+            '    if [ -n "$out" ]; then\n'
+            '      printf \'%s  %s\\n\' "$digest" "$asset" > "$out"\n'
+            '    else\n'
+            '      printf \'%s  %s\\n\' "$digest" "$asset"\n'
+            '    fi\n'
+            '    ;;\n'
+            '  *)\n'
+            '    if [ -n "$out" ]; then\n'
+            '      printf \'%s\' "payload:$name" > "$out"\n'
+            '    else\n'
+            '      printf \'%s\' "payload:$name"\n'
+            '    fi\n'
+            '    ;;\n'
+            'esac\n'
         )
         script.chmod(0o755)
 
@@ -192,32 +220,42 @@ esac
                     self.assertIn("rerun with --url", result.stdout)
 
     def test_source_install_needs_no_openssl_and_preserves_build_environment(self):
-        fake_tool = """#!/usr/bin/python3
-import json, os, sys
-from pathlib import Path
-name, args = Path(sys.argv[0]).name, sys.argv[1:]
-with open(os.environ["FAKE_SOURCE_LOG"], "a") as log:
-    log.write(json.dumps({
-        "tool": name, "args": args,
-        "environment": {key: os.environ.get(key) for key in ("OPENSSL_DIR", "PKG_CONFIG_PATH")},
-    }) + "\\n")
-if name == "brew" and args == ["--prefix", "openssl"]:
-    print("/unneeded/openssl")
-elif name == "brew" and args[:1] == ["install"] and all(p in ("gcc", "pkgconf") for p in args[1:]):
-    pass
-elif name == "cargo" and args == ["--version"]:
-    print("cargo 1.0.0 fixture")
-elif name == "cargo" and args[:2] == ["build", "--release"]:
-    binary = Path("target/release/rushdino")
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    binary.write_text("source-build")
-elif name == "pagesize":
-    print("4096")
-elif name == "vm_stat":
-    print("Pages free: 2097152.")
-else:
-    raise SystemExit("Unexpected source-install tool call: " + name + " " + " ".join(args))
-"""
+        fake_tool = r'''#!/bin/sh
+name="${0##*/}"
+ossl="${OPENSSL_DIR+1:${OPENSSL_DIR}}"
+pkgc="${PKG_CONFIG_PATH+1:${PKG_CONFIG_PATH}}"
+printf '%s\037%s\037%s' "$name" "$ossl" "$pkgc" >> "$FAKE_SOURCE_LOG"
+for a in "$@"; do printf '\037%s' "$a" >> "$FAKE_SOURCE_LOG"; done
+printf '\036' >> "$FAKE_SOURCE_LOG"
+case "$name" in
+  brew)
+    if [ "$1" = "--prefix" ] && [ "$2" = "openssl" ] && [ $# -eq 2 ]; then
+      echo "/unneeded/openssl"
+      exit 0
+    elif [ "$1" = "install" ]; then
+      shift
+      for p in "$@"; do
+        case "$p" in gcc|pkgconf) ;; *) echo "Unexpected brew package: $p" >&2; exit 1 ;; esac
+      done
+      exit 0
+    fi
+    ;;
+  cargo)
+    if [ "$1" = "--version" ] && [ $# -eq 1 ]; then
+      echo "cargo 1.0.0 fixture"
+      exit 0
+    elif [ "$1" = "build" ] && [ "$2" = "--release" ]; then
+      mkdir -p target/release
+      printf 'source-build' > target/release/rushdino
+      exit 0
+    fi
+    ;;
+  pagesize) echo "4096"; exit 0 ;;
+  vm_stat) echo "Pages free: 2097152."; exit 0 ;;
+esac
+echo "Unexpected source-install tool call: $name $*" >&2
+exit 1
+'''
         cases = [
             (None, {}, []),
             (
@@ -261,7 +299,7 @@ else:
                         tool = tools / name
                         tool.write_text(fake_tool)
                         tool.chmod(0o755)
-                log = Path(temporary) / "tools.jsonl"
+                log = Path(temporary) / "tools.log"
                 install_dir = Path(temporary) / "bin"
                 install_dir.mkdir()
                 env = {
@@ -282,7 +320,21 @@ else:
                     capture_output=True,
                     timeout=15,
                 )
-                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                calls = []
+                for rec in log.read_text().split("\x1e"):
+                    if not rec:
+                        continue
+                    tool_name, ossl_raw, pkgc_raw, *tool_args = rec.split("\x1f")
+                    calls.append(
+                        {
+                            "tool": tool_name,
+                            "args": tool_args,
+                            "environment": {
+                                "OPENSSL_DIR": ossl_raw[2:] if ossl_raw.startswith("1:") else None,
+                                "PKG_CONFIG_PATH": pkgc_raw[2:] if pkgc_raw.startswith("1:") else None,
+                            },
+                        }
+                    )
                 self.assertEqual(
                     [
                         call

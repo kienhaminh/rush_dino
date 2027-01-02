@@ -4,20 +4,6 @@ use std::process::Command;
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/video");
-        println!("cargo:rerun-if-changed=native/computer");
-        cc::Build::new()
-            .files([
-                "native/computer/Control.m",
-                "native/computer/Actions.m",
-                "native/computer/Batch.m",
-                "native/computer/Stream.m",
-                "native/computer/Elements.m",
-                "native/computer/Background.m",
-                "native/computer/Cursor.m",
-            ])
-            .flag("-fobjc-arc")
-            .flag("-fblocks")
-            .compile("rushdino_computer");
         cc::Build::new()
             .files([
                 "native/video/Bridge.m",
@@ -32,9 +18,6 @@ fn main() {
             .compile("rushdino_video_player");
         for framework in [
             "AppKit",
-            "ScreenCaptureKit",
-            "ApplicationServices",
-            "Carbon",
             "Foundation",
             "AVFoundation",
             "VideoToolbox",

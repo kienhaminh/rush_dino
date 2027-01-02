@@ -130,8 +130,7 @@ pub(crate) fn brief(state: &AppState, now: DateTime<Utc>) -> Brief {
     }
 
     let mut peers: Vec<&AgentSummary> = state.agents.iter().filter(|a| !a.is_main()).collect();
-    // Lines do not change places while the bots work.
-    peers.sort_by_key(|agent| started(state, agent).map_or((1, ""), |at| (0, at)));
+    peers.sort_by_key(|agent| (agent.name.to_ascii_lowercase(), agent.id.as_str()));
     for agent in peers {
         let presence = BotPresence::of_peer(agent, false);
         if !presence.is_busy() {
@@ -155,18 +154,9 @@ pub(crate) fn brief(state: &AppState, now: DateTime<Utc>) -> Brief {
             Work::default(),
             Some(agent),
         );
-        line.when = started(state, agent).map_or_else(String::new, |at| ago(at, now));
         brief.working.push(line);
     }
     brief
-}
-
-/// When the turn a bot is on began, as far as the server says.
-fn started<'a>(state: &'a AppState, agent: &AgentSummary) -> Option<&'a str> {
-    state
-        .runs_since
-        .get(&format!("agent:{}", agent.id))
-        .map(String::as_str)
 }
 
 /// The first words of what set a bot to work. The server puts the bot's id before them.

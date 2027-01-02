@@ -17,7 +17,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::header_icon_button;
 use super::notch::hide_sidebar_button;
 use super::sidebar_state::SIDEBAR_INSET;
-use super::{WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
+use super::{WINDOW_HEADER_HEIGHT, lights_padding, updates, window_drag};
 use crate::platform::menu::NewConversation;
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{
@@ -31,16 +31,11 @@ const FOOTER_HEIGHT: f32 = 44.0;
 const FOOTER_BUTTON: f32 = 28.0;
 
 /// The pages the navigation lists, in order.
-const NAV_ITEMS: [NavItem; 5] = [
+const NAV_ITEMS: [NavItem; 4] = [
     NavItem {
         section: NavSection::Brain,
         id: "nav-brain",
         icon: KitIcon::Brain,
-    },
-    NavItem {
-        section: NavSection::Channels,
-        id: "nav-channels",
-        icon: KitIcon::MessagesSquare,
     },
     NavItem {
         section: NavSection::Spaces,
@@ -303,8 +298,8 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The footer: a quota ring per subscription, a spacer, the update button (when there is
-/// something to do), then Settings. No text.
+/// The footer: a spacer, the update button (when there is something to do), the operator avatar,
+/// then Settings. No text.
 fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     h_flex()
         .w_full()
@@ -313,52 +308,11 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
-        .children(quota::quota_rings(app_state, *cx.rush_theme(), cx))
         .child(div().flex_1())
-        .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))
         .child(operator_avatar_button(app_state, cx))
         .child(settings_button(app_state, cx))
         .into_any_element()
-}
-
-fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
-    let count = app_state.read(cx).active_background_runs;
-    if count == 0 {
-        return None;
-    }
-    let rush = *cx.rush_theme();
-    let app_state = app_state.clone();
-    let tooltip = crate::views::settings::count_noun(
-        count,
-        "background task running",
-        "background tasks running",
-    );
-    Some(
-        div()
-            .relative()
-            .flex_shrink_0()
-            .size(px(FOOTER_BUTTON))
-            .child(
-                icon_button("sidebar-background-active")
-                    .p_0()
-                    .tooltip(tooltip)
-                    .on_click(move |_, _, cx| {
-                        app_state.update(cx, |s, cx| {
-                            s.navigate_settings(SettingsSectionKind::Background, cx)
-                        });
-                    })
-                    .child(Icon::new(KitIcon::Activity).size(crate::theme::ICON_LG)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(4.0))
-                    .right(px(4.0))
-                    .child(status_dot(DotTone::Live, &rush)),
-            )
-            .into_any_element(),
-    )
 }
 
 fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {

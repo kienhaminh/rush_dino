@@ -49,13 +49,13 @@ See [Models & Providers](../models/providers.md) for full details on model selec
 
 ## 4. Try your first task in a Space
 
-1. Open **My Space** in RushDino Desktop.
+1. Open **Space** in RushDino Desktop.
 2. Click **New → Copy files here…** and pick a short text or Markdown file (for example, meeting notes).
 3. Open the file and ask in its chat:
 
 > Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
 
-4. Open `checklist.md` in **My Space** to review it alongside your original notes.
+4. Open `checklist.md` in **Space** to review it alongside your original notes.
 
 ## Desktop app settings
 

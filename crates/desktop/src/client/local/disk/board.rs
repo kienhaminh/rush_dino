@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::{canvas, create_bytes, is_not_found_error, read, write};
+use crate::models::canvas::CanvasDetail;
 use crate::models::canvas::deck::{self, Deck, Slide};
 use crate::models::canvas::index::{self, CanvasIndex, Place};
-use crate::models::canvas::{CanvasDetail, FrameSize, MAX_FRAME_BYTES, parse_frame};
-use crate::models::spaces::{FileKind, board_root, file_name, parent_path};
+use crate::models::spaces::{FileKind, board_root, file_name};
 
 /// How often a save starts over when someone else wrote the file meanwhile.
 const TRIES: usize = 4;
@@ -140,60 +140,6 @@ pub(in crate::client) fn renamed(root: &Path, from: &str, to: &str) {
     }
 }
 
-/// Writes into the index of the canvas `path` is the index of, if it is one, where the frames it
-/// leaves out are shown, and into the list of a deck the slides it leaves out. A bot that reads it
-/// then knows every frame, and can move any. An empty canvas or deck gets an empty one.
-pub(in crate::client) fn complete_index(root: &Path, path: &str) -> Result<(), String> {
-    let name = parent_path(path);
-    match (FileKind::from_name(name), file_name(path)) {
-        (FileKind::Slides, deck::FILE) => return complete_slides(root, name, path),
-        (FileKind::Canvas, index::FILE) => {}
-        _ => return Ok(()),
-    }
-    let detail = canvas(root, name)?;
-    let known = canvas_index(root, name);
-    if known.problem.is_some() {
-        // Whoever reads it sees what is wrong with it.
-        return Ok(());
-    }
-    let mut changes = BTreeMap::new();
-    for page in &detail.pages {
-        let sizes = page
-            .frames
-            .iter()
-            .filter(|frame| frame.bytes <= MAX_FRAME_BYTES)
-            .filter_map(|frame| Some((frame, read(root, &frame.path).ok()?.file.content?)))
-            .map(|(frame, text)| (frame.path.clone(), parse_frame(&text, frame.kind).size))
-            .collect::<std::collections::HashMap<String, FrameSize>>();
-        for placed in index::layout_frames(name, &page.frames, &sizes, &known) {
-            let key = index::key(name, &placed.frame.path);
-            if !known.places.contains_key(key) {
-                let place = Place {
-                    x: placed.x,
-                    y: placed.y,
-                    size: None,
-                };
-                changes.insert(key.to_owned(), Some(place));
-            }
-        }
-    }
-    if changes.is_empty() && load(root, path)?.is_some() {
-        return Ok(());
-    }
-    place_frames(root, name, &changes)
-}
-
-fn complete_slides(root: &Path, name: &str, path: &str) -> Result<(), String> {
-    let known = slides(root, name);
-    let deck = open(root, name)?.deck.unwrap_or_default();
-    let is_listed = |slide: &&Slide| known.place(&slide.file).is_some();
-    let listed: Vec<_> = deck.slides.iter().filter(is_listed).cloned().collect();
-    if deck.problem.is_some() || listed == deck.slides && load(root, path)?.is_some() {
-        return Ok(());
-    }
-    change_slides(root, name, &listed, &deck.slides)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,78 +171,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{oops");
     }
 
-    // Failure cases: a bot reads which frames there are and finds an empty file, or none; reading
-    // moves what the user put somewhere.
-    #[test]
-    fn complete_index_populates_unplaced_frames_without_moving_existing_ones() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        std::fs::create_dir_all(root.join("App.canvas/Home")).unwrap();
-        std::fs::write(root.join("App.canvas/Home/a.html"), "<p>a").unwrap();
-        std::fs::write(root.join("App.canvas/Home/b.html"), "<p>b").unwrap();
-        let moved = BTreeMap::from([(
-            "Home/b.html".to_owned(),
-            Some(Place {
-                x: 7.0,
-                y: 8.0,
-                size: None,
-            }),
-        )]);
-        place_frames(&root, "App.canvas", &moved).unwrap();
-        complete_index(&root, "App.canvas/canvas.json").unwrap();
-        let places = canvas_index(&root, "App.canvas").places;
-        assert_eq!(places.len(), 2);
-        assert_eq!(
-            (places["Home/b.html"].x, places["Home/b.html"].y),
-            (7.0, 8.0)
-        );
-        assert!(
-            places["Home/a.html"].y > 900.0,
-            "below the one that was put"
-        );
-
-        let before = std::fs::read(root.join("App.canvas/canvas.json")).unwrap();
-        complete_index(&root, "App.canvas/canvas.json").unwrap();
-        assert_eq!(
-            std::fs::read(root.join("App.canvas/canvas.json")).unwrap(),
-            before
-        );
-        std::fs::write(root.join("canvas.json"), "{}").unwrap();
-        complete_index(&root, "canvas.json").unwrap();
-        assert_eq!(std::fs::read(root.join("canvas.json")).unwrap(), b"{}");
-    }
-
-    // Failure case: a bot makes a canvas or a deck, reads its list, and is told of a file that
-    // changed, each time it asks.
-    #[test]
-    fn complete_index_creates_empty_canvas_and_slides_indexes_idempotently() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        for (index, empty) in [
-            ("App.canvas/canvas.json", "frames"),
-            ("Talk.slides/slides.json", "slides"),
-        ] {
-            std::fs::create_dir(root.join(parent_path(index))).unwrap();
-            complete_index(&root, index).unwrap();
-            let text = std::fs::read_to_string(root.join(index)).unwrap();
-            let list: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(
-                list.as_object().unwrap().keys().collect::<Vec<_>>(),
-                [empty]
-            );
-            complete_index(&root, index).unwrap();
-            assert_eq!(std::fs::read_to_string(root.join(index)).unwrap(), text);
-        }
-        assert!(
-            open(&root, "Talk.slides")
-                .unwrap()
-                .deck
-                .unwrap()
-                .slides
-                .is_empty()
-        );
-    }
-
     #[test]
     fn slides_deck_orders_top_level_slides_and_preserves_corrupt_index() {
         let temp = tempfile::tempdir().unwrap();
@@ -321,9 +195,7 @@ mod tests {
         assert_eq!(shown, ["Intro", "Slide 2", "Slide 10"]);
         assert_eq!(detail.pages.len(), 1);
 
-        complete_index(&root, "Talk.slides/slides.json").unwrap();
         let deck = detail.deck.unwrap();
-        assert_eq!(slides(&root, "Talk.slides"), deck);
         let mut moved = deck.slides.clone();
         moved.rotate_left(1);
         change_slides(&root, "Talk.slides", &deck.slides, &moved).unwrap();
@@ -340,7 +212,6 @@ mod tests {
                 .is_some()
         );
         assert!(change_slides(&root, "Talk.slides", &moved, &deck.slides).is_err());
-        complete_index(&root, "Talk.slides/slides.json").unwrap();
         assert_eq!(std::fs::read(&list).unwrap(), b"{oops");
     }
 }

@@ -456,32 +456,46 @@ mod tests {
     }
 
     #[test]
-    fn bot_presence_of_run_maps_run_state_tool_and_replying() {
+    fn bot_presence_maps_runs_peers_and_plan_steps() {
         assert_eq!(BotPresence::of_run(None, false), BotPresence::Idle);
-        assert_eq!(
-            BotPresence::of_run(Some(&run("queued", None)), false),
-            BotPresence::Idle
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("running", None)), false),
-            BotPresence::Thinking
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("running", Some("shell"))), false),
-            BotPresence::Working
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("running", None)), true),
-            BotPresence::Working
-        );
-        assert_eq!(
-            BotPresence::of_run(Some(&run("completed", None)), false),
-            BotPresence::Idle
-        );
-    }
+        for (state, tool, replying, expected) in [
+            ("queued", None, false, BotPresence::Idle),
+            ("running", None, false, BotPresence::Thinking),
+            ("running", Some("shell"), false, BotPresence::Working),
+            ("running", None, true, BotPresence::Working),
+            ("completed", None, false, BotPresence::Idle),
+        ] {
+            assert_eq!(
+                BotPresence::of_run(Some(&run(state, tool)), replying),
+                expected
+            );
+        }
 
-    #[test]
-    fn bot_presence_of_peer_reflects_mood_and_pending_approvals() {
+        let mut planned = run("running", None);
+        planned.plan = vec![
+            crate::models::RunPlanStep {
+                title: "Read the code".into(),
+                status: "done".into(),
+            },
+            crate::models::RunPlanStep {
+                title: "Fix the bug".into(),
+                status: "in_progress".into(),
+            },
+            crate::models::RunPlanStep {
+                title: "Run tests".into(),
+                status: "pending".into(),
+            },
+        ];
+        assert_eq!(planned.current_step(), Some("Fix the bug"));
+        assert_eq!(
+            BotPresence::of_run(Some(&planned), false),
+            BotPresence::Working
+        );
+        planned.plan[1].status = "done".into();
+        assert_eq!(planned.current_step(), Some("Run tests"));
+        planned.plan[2].status = "done".into();
+        assert_eq!(planned.current_step(), None);
+
         let mut agent: AgentSummary =
             serde_json::from_value(serde_json::json!({"id": "reviewer", "name": "Reviewer"}))
                 .expect("minimal agent");
@@ -492,25 +506,25 @@ mod tests {
     }
 
     #[test]
-    fn bot_presence_describe_formats_tool_name_and_fallbacks() {
-        assert_eq!(
-            BotPresence::Working.describe("Dino", Some("web_search")),
-            "Dino is using web search"
-        );
-        assert_eq!(
-            BotPresence::Working.describe("Dino", Some("  ")),
-            "Dino is working"
-        );
-        assert_eq!(BotPresence::Thinking.describe("Dino", None), "Dino");
-    }
-
-    #[test]
-    fn presence_memory_holds_done_briefly_after_work_then_settles_idle() {
+    fn presence_memory_holds_done_and_prevents_working_to_thinking_revert() {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
         assert_eq!(
             memory.settle("a", BotPresence::Idle, t0),
             (BotPresence::Idle, None)
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, t0).0,
+            BotPresence::Thinking
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Working, t0).0,
+            BotPresence::Working
+        );
+        // Once Working starts, brief Thinking gaps stay Working.
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, t0).0,
+            BotPresence::Working
         );
         assert_eq!(
             memory.settle("a", BotPresence::Working, t0).0,
@@ -520,10 +534,10 @@ mod tests {
         let (shown, wake) = memory.settle("a", BotPresence::Idle, t0 + Duration::from_secs(1));
         assert_eq!(shown, BotPresence::Done);
         assert_eq!(wake, Some(DONE_HOLD));
-
-        let mid = t0 + Duration::from_secs(3);
         assert_eq!(
-            memory.settle("a", BotPresence::Idle, mid).0,
+            memory
+                .settle("a", BotPresence::Idle, t0 + Duration::from_secs(3))
+                .0,
             BotPresence::Done
         );
         let after = t0 + Duration::from_secs(1) + DONE_HOLD;
@@ -531,45 +545,50 @@ mod tests {
             memory.settle("a", BotPresence::Idle, after),
             (BotPresence::Idle, None)
         );
+        // After the hold expires, the next turn thinks again first.
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, after).0,
+            BotPresence::Thinking
+        );
     }
 
     #[test]
     fn portrait_state_prioritizes_live_tool_then_replying_then_peer_activity() {
-        for name in [
-            "glob",
-            "grep",
-            "skill_search",
-            "tool_search",
-            "fs.Find_file",
+        for (names, expected) in [
+            (
+                &[
+                    "glob",
+                    "grep",
+                    "skill_search",
+                    "tool_search",
+                    "fs.Find_file",
+                ][..],
+                State::Searching,
+            ),
+            (
+                &["read", "web_fetch", "skill_load", "fs.Read_file"][..],
+                State::Reading,
+            ),
+            (
+                &["write", "edit", "fs.write_file", "apply_patch"][..],
+                State::Writing,
+            ),
+            (
+                &["team", "task", "send_user", "channel_send"][..],
+                State::Collaborating,
+            ),
+            (
+                &["thread", "web_publish", "bash", "researcher"][..],
+                State::Focused,
+            ),
         ] {
-            assert_eq!(
-                BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
-                State::Searching
-            );
-        }
-        for name in ["read", "web_fetch", "skill_load", "fs.Read_file"] {
-            assert_eq!(
-                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
-                State::Reading
-            );
-        }
-        for name in ["write", "edit", "fs.write_file", "apply_patch"] {
-            assert_eq!(
-                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
-                State::Writing
-            );
-        }
-        for name in ["team", "task", "send_user", "channel_send"] {
-            assert_eq!(
-                BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
-                State::Collaborating
-            );
-        }
-        for name in ["thread", "web_publish", "bash", "researcher"] {
-            assert_eq!(
-                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
-                State::Focused
-            );
+            for name in names {
+                assert_eq!(
+                    BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
+                    expected,
+                    "{name}"
+                );
+            }
         }
         for (activity, expected) in [
             ("reading", State::Reading),
@@ -603,15 +622,14 @@ mod tests {
                 State::Focused
             );
         }
-        let legacy: AgentSummary = serde_json::from_value(serde_json::json!({
+        let mut peer: AgentSummary = serde_json::from_value(serde_json::json!({
             "id": "peer", "name": "Peer", "mood": "researching"
         }))
         .unwrap();
         assert_eq!(
-            BotPresence::Working.portrait_state(Work::default(), Some(&legacy)),
+            BotPresence::Working.portrait_state(Work::default(), Some(&peer)),
             State::Reading
         );
-        let mut peer = legacy;
         peer.mood = AgentMood::Collaborating;
         let working = BotPresence::of_peer(&peer, false);
         assert_eq!(
@@ -630,75 +648,17 @@ mod tests {
     }
 
     #[test]
-    fn conversation_run_current_step_prefers_in_progress_then_pending() {
-        let mut planned = run("running", None);
-        planned.plan = vec![
-            crate::models::RunPlanStep {
-                title: "Read the code".into(),
-                status: "done".into(),
-            },
-            crate::models::RunPlanStep {
-                title: "Fix the bug".into(),
-                status: "in_progress".into(),
-            },
-            crate::models::RunPlanStep {
-                title: "Run tests".into(),
-                status: "pending".into(),
-            },
-        ];
-        assert_eq!(planned.current_step(), Some("Fix the bug"));
+    fn presence_status_lines_and_descriptions_prioritize_step_tool_and_activity() {
         assert_eq!(
-            BotPresence::of_run(Some(&planned), false),
-            BotPresence::Working
+            BotPresence::Working.describe("Dino", Some("web_search")),
+            "Dino is using web search"
         );
-        planned.plan[1].status = "done".into();
         assert_eq!(
-            planned.current_step(),
-            Some("Run tests"),
-            "falls back to the next open step"
+            BotPresence::Working.describe("Dino", Some("  ")),
+            "Dino is working"
         );
-        planned.plan[2].status = "done".into();
-        assert_eq!(planned.current_step(), None);
-    }
+        assert_eq!(BotPresence::Thinking.describe("Dino", None), "Dino");
 
-    #[test]
-    fn presence_memory_prevents_working_from_reverting_to_thinking_mid_turn() {
-        let mut memory = PresenceMemory::default();
-        let t0 = Instant::now();
-        assert_eq!(
-            memory.settle("a", BotPresence::Thinking, t0).0,
-            BotPresence::Thinking
-        );
-        assert_eq!(
-            memory.settle("a", BotPresence::Working, t0).0,
-            BotPresence::Working
-        );
-        assert_eq!(
-            memory.settle("a", BotPresence::Thinking, t0).0,
-            BotPresence::Working
-        );
-        assert_eq!(
-            memory.settle("a", BotPresence::Working, t0).0,
-            BotPresence::Working
-        );
-        // After a completed hold expires, the next turn thinks again first.
-        let after = t0 + DONE_HOLD + Duration::from_secs(1);
-        assert_eq!(
-            memory.settle("a", BotPresence::Idle, t0).0,
-            BotPresence::Done
-        );
-        assert_eq!(
-            memory.settle("a", BotPresence::Idle, after).0,
-            BotPresence::Idle
-        );
-        assert_eq!(
-            memory.settle("a", BotPresence::Thinking, after).0,
-            BotPresence::Thinking
-        );
-    }
-
-    #[test]
-    fn chat_status_suppresses_blank_thinking_label_and_shows_step_or_replying() {
         for step in [None, Some("  ")] {
             assert_eq!(
                 BotPresence::Thinking.chat_status(step, Work::default(), None),
@@ -717,58 +677,57 @@ mod tests {
                 .as_deref(),
             Some("Writing reply")
         );
-    }
 
-    #[test]
-    fn status_line_with_work_prefers_explicit_step_then_falls_back_to_work() {
         let peer: AgentSummary = serde_json::from_value(serde_json::json!({
             "id": "peer", "name": "Peer", "mood": "focused", "activity": "searching"
         }))
         .unwrap();
-
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(
+        for (presence, step, work, agent, expected) in [
+            (
+                BotPresence::Working,
                 Some("  Đang kiểm tra cấu hình "),
                 Work::new(Some("read"), true),
                 Some(&peer),
+                "Đang kiểm tra cấu hình",
             ),
-            "Đang kiểm tra cấu hình"
-        );
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(
+            (
+                BotPresence::Working,
                 None,
                 Work::new(Some("web_search"), false),
                 Some(&peer),
+                "Searching the web",
             ),
-            "Searching the web"
-        );
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(
+            (
+                BotPresence::Working,
                 None,
                 Work::new(Some("update_status"), false),
                 Some(&peer),
+                "Searching",
             ),
-            "Searching"
-        );
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(None, Work::new(None, true), Some(&peer)),
-            "Writing reply"
-        );
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(None, Work::default(), Some(&peer)),
-            "Searching"
-        );
-        assert_eq!(
-            BotPresence::Working.status_line_with_work(None, Work::default(), None),
-            "Working"
-        );
-        assert_eq!(
-            BotPresence::Thinking.status_line_with_work(
+            (
+                BotPresence::Working,
+                None,
+                Work::new(None, true),
+                Some(&peer),
+                "Writing reply",
+            ),
+            (
+                BotPresence::Working,
+                None,
+                Work::default(),
+                Some(&peer),
+                "Searching",
+            ),
+            (BotPresence::Working, None, Work::default(), None, "Working"),
+            (
+                BotPresence::Thinking,
                 Some("Chuẩn bị phân tích"),
                 Work::default(),
                 None,
+                "Chuẩn bị phân tích",
             ),
-            "Chuẩn bị phân tích"
-        );
+        ] {
+            assert_eq!(presence.status_line_with_work(step, work, agent), expected);
+        }
     }
 }

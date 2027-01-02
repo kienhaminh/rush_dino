@@ -9,6 +9,7 @@ pub(crate) mod openrouter;
 pub(crate) mod plugins;
 pub(crate) mod routines;
 pub(crate) mod runs;
+pub(crate) mod security;
 pub(crate) mod skills;
 pub(crate) mod stubs;
 pub(crate) mod tasks;

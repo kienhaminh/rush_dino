@@ -20,24 +20,14 @@ use crate::{
     package::{Links, Package, child, children, is_on, tree, value},
 };
 
-mod change;
-mod entry;
 mod formula;
 mod formulas;
 mod functions;
-mod grid;
 mod looks;
-mod plan;
-mod results;
-mod shift;
-mod styles;
-mod tables;
 
-pub use change::{Changed, set_cells};
 pub use functions::{arguments_of, mark};
 use looks::Look;
 pub(crate) use looks::plain_number;
-pub use results::Given;
 
 /// Formulas written under a sheet; the rest are counted.
 const MAX_FORMULAS: usize = 200;

@@ -16,12 +16,9 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_d
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, action_icon, toolbar_group};
-use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 use crate::views::spaces::{TRAIL_PAD_X, open_step, trail};
 
-/// Bots shown at work in the file before the rest go uncounted.
-const FACES: usize = 4;
 /// Below this page width the trail keeps only the closest folder.
 const TRAIL_COMPACT: f32 = 760.0;
 
@@ -41,37 +38,26 @@ pub(super) struct KindActions {
     pub named: Vec<AnyElement>,
 }
 
-/// What a kind's editor keeps when the team chat docks beside it; with less, the chat floats
-/// over it.
-fn room(kind: FileKind) -> f32 {
-    match kind {
-        FileKind::Doc | FileKind::Text | FileKind::Table => 560.0,
-        FileKind::Song | FileKind::Video => 700.0,
-        _ => 520.0,
-    }
-}
-
 impl FilePage {
-    pub(super) fn panel(&mut self, cx: &App) -> SidePanel {
+    pub(super) fn panel(&mut self, _cx: &App) -> SidePanel {
         if self.kind.holds_frames() {
             self.canvas_editor.narrow = self.width < super::canvas::INSPECTOR_FROM;
+            if self.canvas_editor.panel == Panel::Team && !self.has_artifact_thread() {
+                self.canvas_editor.panel = Panel::Properties;
+            }
             return SidePanel {
                 open: self.canvas_panel_open(),
                 docked: true,
                 width: self.canvas_editor.panel.width(),
             };
         }
-        let width = if self.artifact.is_some() {
-            (self.width * 0.39).clamp(304., 372.)
-        } else {
-            super::team::TEAM_WIDTH
-        };
+        let width = (self.width * 0.39).clamp(304., 372.);
         SidePanel {
             open: self
                 .artifact
                 .as_ref()
-                .map_or_else(|| self.app_state.read(cx).file_panel, |panel| panel.open),
-            docked: self.artifact.is_some() || self.width - width >= room(self.kind),
+                .is_some_and(|panel| panel.open && panel.thread.is_some()),
+            docked: true,
             width,
         }
     }
@@ -180,7 +166,6 @@ impl FilePage {
                 }))
             })
             .child(div().flex_1())
-            .children(self.faces(cx))
             .when(!tools.is_empty(), |row| row.child(toolbar_group(tools)))
             .children(named)
             .child(toolbar_group(self.page_group(panel, cx)))
@@ -218,35 +203,6 @@ impl FilePage {
             || self.canvas_editor.is_saving()
     }
 
-    /// The bots at work in the file now.
-    fn faces(&self, cx: &App) -> Option<AnyElement> {
-        let state = self.app_state.read(cx);
-        state.plugins.view_enabled("space").then_some(())?;
-        let here = state.spaces.presence.get(&self.space_id)?;
-        let mut faces = here
-            .iter()
-            .filter(|p| p.path.as_deref() == Some(self.path.as_str()))
-            .take(FACES)
-            .map(|p| {
-                div().ml(px(-6.0)).child(render_bot_avatar(
-                    state.agents.iter().find(|a| a.id == p.bot_id),
-                    &p.bot_id,
-                    24.0,
-                    cx,
-                ))
-            })
-            .peekable();
-        faces.peek()?;
-        Some(
-            h_flex()
-                .flex_shrink_0()
-                .pl(px(6.0))
-                .pr_1()
-                .children(faces)
-                .into_any_element(),
-        )
-    }
-
     fn kind_actions(&self, cx: &mut Context<Self>) -> KindActions {
         match self.kind {
             FileKind::Video => self.video_actions(cx),
@@ -262,67 +218,58 @@ impl FilePage {
     fn page_group(&self, panel: &SidePanel, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut actions: Vec<_> = self.export_menu(cx).into_iter().collect();
         if self.kind.holds_frames() {
-            actions.extend(
-                [
-                    (
-                        Panel::Properties,
-                        KitIcon::SlidersHorizontal,
-                        "properties",
-                        "canvas-properties",
-                    ),
-                    (
-                        Panel::Team,
-                        KitIcon::MessagesSquare,
-                        if self.artifact.as_ref().is_some_and(|a| a.thread.is_some()) {
-                            "thread"
-                        } else {
-                            "team chat"
-                        },
-                        "canvas-team",
-                    ),
-                ]
-                .map(|(which, icon, name, id)| {
-                    let shown = panel.open && self.canvas_editor.panel == which;
-                    let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
-                    action_icon(id, icon, label)
-                        .selected(shown)
-                        .toggled(shown)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.canvas_editor.open = Some(!shown);
-                            this.canvas_editor.panel = which;
-                            if !shown && !which.fits_with_layers(this.width) {
-                                this.board.layers_open = Some(false);
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                }),
-            );
+            let mut switches = vec![(
+                Panel::Properties,
+                KitIcon::SlidersHorizontal,
+                "properties",
+                "canvas-properties",
+            )];
+            if self.has_artifact_thread() {
+                switches.push((
+                    Panel::Team,
+                    KitIcon::MessagesSquare,
+                    "thread",
+                    "canvas-team",
+                ));
+            }
+            actions.extend(switches.into_iter().map(|(which, icon, name, id)| {
+                let shown = panel.open && self.canvas_editor.panel == which;
+                let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
+                action_icon(id, icon, label)
+                    .selected(shown)
+                    .toggled(shown)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.canvas_editor.open = Some(!shown);
+                        this.canvas_editor.panel = which;
+                        if !shown && !which.fits_with_layers(this.width) {
+                            this.board.layers_open = Some(false);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }));
             actions.push(self.more_menu(cx));
             return actions;
         }
-        let open = panel.open;
-        actions.push(
-            action_icon(
-                "file-team",
-                KitIcon::MessagesSquare,
-                if open { "Hide chat" } else { "Show chat" },
-            )
-            .selected(open)
-            .toggled(open)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(panel) = &mut this.artifact {
-                    panel.open = !open;
-                    cx.notify();
-                    return;
-                }
-                this.app_state.update(cx, |state, cx| {
-                    state.file_panel = !open;
-                    cx.notify();
-                });
-            }))
-            .into_any_element(),
-        );
+        if self.has_artifact_thread() {
+            let open = panel.open;
+            actions.push(
+                action_icon(
+                    "file-team",
+                    KitIcon::MessagesSquare,
+                    if open { "Hide thread" } else { "Show thread" },
+                )
+                .selected(open)
+                .toggled(open)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(panel) = &mut this.artifact {
+                        panel.open = !open;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+            );
+        }
         actions.push(self.more_menu(cx));
         actions
     }

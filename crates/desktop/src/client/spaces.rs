@@ -1,49 +1,15 @@
-//! Local My Space files and their server-backed chats and references.
+//! Local Space file operations directly on `~/.rushdino/space`.
 
 use std::collections::BTreeMap;
 
 use super::local::{disk, document, spaces, versions};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
 use crate::models::canvas::deck::Slide;
 use crate::models::canvas::index::Place;
-use crate::models::cursors::FileCursor;
-use crate::models::spaces::{
-    FileBody, FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SavedBy,
-    SpacePresence, SpaceTree,
-};
-
-#[derive(Deserialize)]
-struct Items<T> {
-    items: Vec<T>,
-}
-
-/// A list route answers with a bare array or `{ items: [...] }`.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ListOf<T> {
-    Bare(Vec<T>),
-    Wrapped(Items<T>),
-}
-
-impl<T> ListOf<T> {
-    fn into_vec(self) -> Vec<T> {
-        match self {
-            Self::Bare(items) | Self::Wrapped(Items { items }) => items,
-        }
-    }
-}
-
-fn seg(value: &str) -> String {
-    ApiClient::path_segment(value)
-}
-
-fn body<T: serde::Serialize>(value: &T) -> Result<Value, ApiError> {
-    serde_json::to_value(value).map_err(|e| ApiError::new(e.to_string(), None, None))
-}
+use crate::models::spaces::{FileBody, FileContent, FolderSpace, NewFileKind, SavedBy, SpaceTree};
 
 impl ApiClient {
     pub async fn list_spaces(&self) -> Result<Vec<FolderSpace>, ApiError> {
@@ -52,25 +18,6 @@ impl ApiClient {
 
     pub async fn space_tree(&self, id: &str) -> Result<SpaceTree, ApiError> {
         self.local_tree(id).await
-    }
-
-    pub async fn space_presence(&self, id: &str) -> Result<Vec<SpacePresence>, ApiError> {
-        Ok(self
-            .get::<ListOf<SpacePresence>>(&format!("/api/spaces/{}/presence", seg(id)))
-            .await?
-            .into_vec())
-    }
-
-    /// Each bot's cursor in an opened file: where its latest tool calls work.
-    pub async fn space_cursors(&self, id: &str, path: &str) -> Result<Vec<FileCursor>, ApiError> {
-        Ok(self
-            .get::<ListOf<FileCursor>>(&format!(
-                "/api/spaces/{}/cursors?path={}",
-                seg(id),
-                seg(path)
-            ))
-            .await?
-            .into_vec())
     }
 
     /// Read a still thumbnail without loading the full animation into the transcript.
@@ -120,7 +67,7 @@ impl ApiClient {
         .flatten()
     }
 
-    /// A chat preview uses the same linked-folder boundary as the editor.
+    /// A chat preview uses the same local-folder boundary as the editor.
     pub(crate) async fn artifact_text(&self, id: &str, path: &str) -> Result<FileBody, ApiError> {
         let path = path.to_owned();
         self.disk(id, false, move |root| {
@@ -217,49 +164,6 @@ impl ApiClient {
             spaces::trash_entry(root, &path)?;
             Ok(json!({"ok":true}))
         })
-        .await
-    }
-
-    pub async fn space_open_file(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
-        let (api, space, file_path) = (self.clone(), id.to_owned(), path.to_owned());
-        tokio::task::spawn_blocking(move || api.local_space_path(&space, &file_path))
-            .await
-            .map_err(|e| ApiError::new(e.to_string(), None, None))??;
-        self.sync_local(id).await?;
-        let route = format!("/api/spaces/{}/files/open", seg(id));
-        let request = json!({ "path": path });
-        match self.post_json(&route, Some(&request)).await {
-            Err(e) if e.status_code == Some(404) => {
-                self.refresh_local(id);
-                self.sync_local(id).await?;
-                self.post_json(&route, Some(&request)).await
-            }
-            other => other,
-        }
-    }
-
-    pub async fn space_file_detail(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
-        self.get(&format!(
-            "/api/spaces/{}/files/detail?path={}",
-            seg(id),
-            seg(path)
-        ))
-        .await
-    }
-
-    /// Sends a message to the file's team. `request_id` names it, so a retry posts it once.
-    pub async fn space_file_message(
-        &self,
-        id: &str,
-        request: FileMessageRequest,
-        request_id: &str,
-    ) -> Result<Value, ApiError> {
-        let mut value = body(&request)?;
-        value["requestId"] = json!(request_id);
-        self.post_json(
-            &format!("/api/spaces/{}/files/messages", seg(id)),
-            Some(&value),
-        )
         .await
     }
 

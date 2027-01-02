@@ -5,7 +5,6 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -52,8 +51,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         ApiError(&'a str),
         /// Chat attachments still going up to a server elsewhere.
         Sending,
-        /// This server's outside work stopped for a move: done (to the named server) or not.
-        HandedOver(Option<&'a str>),
     }
 
     /// What the card's button does.
@@ -61,7 +58,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     enum CardAction {
         Reconnect,
         Refresh,
-        Resume,
     }
 
     let kind = match &state.server_status {
@@ -77,13 +73,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             } else if state.sending_files > 0 || state.attachments_queued {
                 BannerKind::Sending
             } else {
-                let hand_over = state.hand_over.as_ref()?;
-                BannerKind::HandedOver(match hand_over.state {
-                    HandOverState::Moved => {
-                        Some(hand_over.target.as_deref().unwrap_or("another server"))
-                    }
-                    HandOverState::Paused => None,
-                })
+                return None;
             }
         }
     };
@@ -97,7 +87,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     };
     let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let is_api_error = matches!(kind, BannerKind::ApiError(_));
-    let is_note = matches!(kind, BannerKind::HandedOver(_));
     let (tone, label, raw, action): (_, String, _, Option<(&str, CardAction)>) = match kind {
         BannerKind::Starting => (
             rush.icon,
@@ -150,15 +139,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             None,
             None,
         ),
-        BannerKind::HandedOver(target) => (
-            rush.icon,
-            match target {
-                Some(target) => format!("Work moved to {target}"),
-                None => "A move from here didn't finish".to_owned(),
-            },
-            Some("Telegram, routines and scheduled Dreaming are off here."),
-            Some(("Resume Here", CardAction::Resume)),
-        ),
     };
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());
     let raw = raw.map(str::to_owned);
@@ -169,11 +149,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .gap_2()
         .child(if is_starting {
             Spinner::new().small().color(tone).into_any_element()
-        } else if is_note {
-            Icon::new(IconName::Info)
-                .size(crate::theme::ICON_MD)
-                .text_color(tone)
-                .into_any_element()
         } else {
             Icon::new(IconName::TriangleAlert)
                 .size(crate::theme::ICON_MD)
@@ -213,15 +188,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 div()
                     .id("status-banner-detail")
                     .pl(px(22.0))
-                    // A note reads in full; an error wraps up to ERROR_DETAIL_LINES lines, and
-                    // its raw text shows on hover.
-                    .when(!is_note, |this| {
-                        this.line_clamp(ERROR_DETAIL_LINES).text_ellipsis()
-                    })
+                    .line_clamp(ERROR_DETAIL_LINES)
+                    .text_ellipsis()
                     .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(detail)
-                    .when_some(raw.filter(|_| !is_note), |this, raw| {
+                    .when_some(raw, |this, raw| {
                         this.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
                     }),
             )
@@ -237,7 +209,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         });
 
     if let Some((action_label, card_action)) = action {
-        let resuming = state.resuming_hand_over;
         let state_for_retry = app_state.clone();
         let state_for_switch = app_state.clone();
         card = card.child(
@@ -248,7 +219,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .child(
                     secondary_button("status-banner-retry")
                         .label(action_label)
-                        .loading(card_action == CardAction::Resume && resuming)
                         .on_click(move |_, _, cx| {
                             state_for_retry.update(cx, |s, cx| match card_action {
                                 CardAction::Refresh => {
@@ -256,7 +226,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                                     s.refresh_all(cx);
                                 }
                                 CardAction::Reconnect => s.retry_connect(cx),
-                                CardAction::Resume => s.resume_hand_over(cx),
                             });
                         }),
                 )
@@ -319,27 +288,20 @@ mod tests {
     use super::status_detail;
 
     #[test]
-    fn a_server_error_kind_stays_out_of_the_card() {
-        assert_eq!(
-            status_detail("provider error: Connect your ChatGPT or Claude subscription."),
-            "Connect your ChatGPT or Claude subscription."
-        );
-    }
-
-    #[test]
-    fn an_unreachable_server_reads_as_no_response_from_its_address() {
-        assert_eq!(
-            status_detail("error sending request for url (http://127.0.0.1:55203/healthz)"),
-            "No response from 127.0.0.1:55203"
-        );
-    }
-
-    #[test]
-    fn other_errors_keep_their_first_line() {
-        assert_eq!(
-            status_detail("  stream closed\nat line 2 "),
-            "stream closed"
-        );
-        assert_eq!(status_detail(""), "");
+    fn status_detail_simplifies_provider_network_multiline_and_empty_errors() {
+        for (raw, expected) in [
+            (
+                "provider error: Connect your ChatGPT or Claude subscription.",
+                "Connect your ChatGPT or Claude subscription.",
+            ),
+            (
+                "error sending request for url (http://127.0.0.1:55203/healthz)",
+                "No response from 127.0.0.1:55203",
+            ),
+            ("  stream closed\nat line 2 ", "stream closed"),
+            ("", ""),
+        ] {
+            assert_eq!(status_detail(raw), expected, "{raw:?}");
+        }
     }
 }

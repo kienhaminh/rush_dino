@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -10,12 +9,10 @@ use tokio::sync::mpsc;
 
 use crate::client::credential::Credential;
 use crate::models::{
-    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
-    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
-    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
-    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
-    SubscriptionMetrics, SystemCapabilitiesResponse, UpdateMode, UpdateStatusSnapshot,
+    AgentListResponse, AgentSetupPatch, AgentSummary, AvailableModel, ChatSteering,
+    ConversationHistory, ConversationListResponse, ConversationRun, ConversationUpdates,
+    CreateConversationRequest, HealthResponse, PersistAgentRequest, ProviderProfileSummary,
+    RunDetailResponse, SystemCapabilitiesResponse,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -229,15 +226,7 @@ impl ApiClient {
     }
 
     pub fn path_segment(value: &str) -> String {
-        let mut out = String::with_capacity(value.len());
-        for byte in value.as_bytes() {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-                out.push(*byte as char);
-            } else {
-                let _ = write!(out, "%{byte:02X}");
-            }
-        }
-        out
+        crate::models::format::path_segment(value)
     }
 
     /// Sends `bytes` as they are (one piece of an upload) and reads the JSON answer.
@@ -258,82 +247,6 @@ impl ApiClient {
     pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, ApiError> {
         self.request_with(Method::GET, path, None, "application/json", Some(timeout))
             .await
-    }
-
-    /// Opens an authenticated download without buffering its response body.
-    pub(super) async fn download_response(
-        &self,
-        path: &str,
-        timeout: Duration,
-    ) -> Result<reqwest::Response, ApiError> {
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.authorization(Method::GET.as_str(), path, &[]);
-        let mut request = self.client.get(&url).header("Authorization", auth);
-        // Older servers may otherwise gzip encrypted downloads.
-        if path.starts_with("/api/state/exports/") {
-            request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
-        }
-        let response = request
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(ApiError::request_failed)?;
-        let status = response.status();
-        if !status.is_success() {
-            let data = response.bytes().await.unwrap_or_default();
-            return Err(ApiError::from_http_status(status.as_u16(), &data));
-        }
-        Ok(response)
-    }
-
-    /// Streams a GET response into the new file `dest` (owner-only on Unix), calling `progress`
-    /// with the bytes written so far, and returns how many were written. Allows `timeout` for
-    /// the whole download.
-    pub async fn download_to_file(
-        &self,
-        path: &str,
-        dest: &std::path::Path,
-        timeout: Duration,
-        progress: &(dyn Fn(u64) + Send + Sync),
-    ) -> Result<u64, ApiError> {
-        let response = self.download_response(path, timeout).await?;
-        save_response(response, dest, progress).await
-    }
-
-    /// Saves the chats `GET /api/conversations/export` sends for `query` (its `?…` part, or empty)
-    /// as JSON Lines at `dest`, replacing a file the person chose to replace, and returns how
-    /// many chats it holds. With none, nothing is written. A failed or cut-off download leaves
-    /// `dest` as it was.
-    pub async fn export_chats(
-        &self,
-        query: &str,
-        dest: &std::path::Path,
-        progress: &(dyn Fn(u64) + Send + Sync),
-    ) -> Result<u64, ApiError> {
-        const EXPORT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-        let response = self
-            .download_response(&format!("/api/conversations/export{query}"), EXPORT_TIMEOUT)
-            .await?;
-        let chats = response
-            .headers()
-            .get("x-rushdino-chats")
-            .and_then(|value| value.to_str().ok()?.parse().ok())
-            .unwrap_or_default();
-        if chats == 0 {
-            return Ok(0);
-        }
-        let mut part = dest.as_os_str().to_owned();
-        part.push(".part");
-        let part = std::path::PathBuf::from(part);
-        let _ = tokio::fs::remove_file(&part).await;
-        if let Err(error) = save_response(response, &part, progress).await {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(error);
-        }
-        tokio::fs::rename(&part, dest)
-            .await
-            .map_err(|e| ApiError::new(format!("{}: {e}", dest.display()), None, None))?;
-        Ok(chats)
     }
 
     async fn request_with(
@@ -538,36 +451,6 @@ impl ApiClient {
         .await
     }
 
-    // --- InputRequests ---
-
-    pub async fn resolve_input_request(
-        &self,
-        request_id: &str,
-        decision: &InputRequestDecision,
-    ) -> Result<InputRequestResponse, ApiError> {
-        let body =
-            serde_json::to_value(decision).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json(
-            &format!("/api/input-requests/{}", Self::path_segment(request_id)),
-            Some(&body),
-        )
-        .await
-    }
-
-    pub async fn answer_chat_input(
-        &self,
-        request_id: &str,
-        values: Option<Value>,
-    ) -> Result<InputRequestResponse, ApiError> {
-        let status = if values.is_some() {
-            InputRequestStatus::Submitted
-        } else {
-            InputRequestStatus::Cancelled
-        };
-        let decision = InputRequestDecision { status, values };
-        self.resolve_input_request(request_id, &decision).await
-    }
-
     /// Streams SSE `event: changed` and `event: delta` notifications from `/api/conversations/:id/events`.
     pub async fn watch_conversation_events(
         &self,
@@ -676,53 +559,6 @@ impl ApiClient {
 
     pub async fn list_agents(&self) -> Result<AgentListResponse, ApiError> {
         self.get("/api/bots").await
-    }
-
-    pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {
-        self.get("/api/attention").await
-    }
-
-    pub async fn get_agent_telegram(&self, agent_id: &str) -> Result<BotTelegramStatus, ApiError> {
-        self.get(&Self::telegram_path(agent_id, "")).await
-    }
-
-    /// `PUT /api/bots/:id/telegram` with a new token or an empty body object to reuse the server’s token.
-    pub async fn connect_agent_telegram<T: serde::de::DeserializeOwned>(
-        &self,
-        agent_id: &str,
-        bot_token: Option<&str>,
-    ) -> Result<T, ApiError> {
-        let body = match bot_token {
-            Some(token) => serde_json::json!({ "botToken": token }),
-            None => serde_json::json!({}),
-        };
-        self.send_json(Method::PUT, &Self::telegram_path(agent_id, ""), Some(&body))
-            .await
-    }
-
-    /// `POST /api/bots/:id/telegram/pair`: a new one-time pairing code.
-    pub async fn pair_agent_telegram<T: serde::de::DeserializeOwned>(
-        &self,
-        agent_id: &str,
-    ) -> Result<T, ApiError> {
-        self.send_json(Method::POST, &Self::telegram_path(agent_id, "/pair"), None)
-            .await
-    }
-
-    /// `DELETE /api/bots/:id/telegram`: removes the token and the pairing.
-    pub async fn disconnect_agent_telegram<T: serde::de::DeserializeOwned>(
-        &self,
-        agent_id: &str,
-    ) -> Result<T, ApiError> {
-        self.send_json(Method::DELETE, &Self::telegram_path(agent_id, ""), None)
-            .await
-    }
-
-    pub fn telegram_path(agent_id: &str, suffix: &str) -> String {
-        format!(
-            "/api/bots/{}/telegram{suffix}",
-            Self::path_segment(agent_id)
-        )
     }
 
     /// Model catalog of one provider profile (web `settingsApi.models`).
@@ -854,142 +690,9 @@ impl ApiClient {
         self.post_json("/api/profiles", Some(&payload)).await
     }
 
-    pub async fn get_provider_usage(&self) -> Result<Vec<SubscriptionMetrics>, ApiError> {
-        self.get("/api/providers/usage").await
-    }
-
-    pub async fn get_cli_providers(&self) -> Result<Vec<CliProviderStatus>, ApiError> {
-        self.get("/api/providers/clis").await
-    }
-
-    pub async fn refresh_cli_providers(&self) -> Result<Vec<CliProviderStatus>, ApiError> {
-        self.post_json("/api/providers/clis/refresh", None).await
-    }
-
     pub async fn get_capabilities(&self) -> Result<SystemCapabilitiesResponse, ApiError> {
         self.get("/api/system/capabilities").await
     }
-
-    pub async fn get_version_status(&self) -> Result<UpdateStatusSnapshot, ApiError> {
-        self.get("/api/version/status").await
-    }
-
-    pub async fn patch_version_mode(
-        &self,
-        mode: UpdateMode,
-    ) -> Result<UpdateStatusSnapshot, ApiError> {
-        let body = json!({ "mode": mode });
-        self.send_json(Method::PATCH, "/api/version/mode", Some(&body))
-            .await
-    }
-
-    pub async fn post_version_check(&self) -> Result<UpdateStatusSnapshot, ApiError> {
-        // This endpoint also downloads and stages the server binary.
-        self.send_json_with_timeout(
-            Method::POST,
-            "/api/version/check",
-            None,
-            Some(Duration::from_secs(180)),
-        )
-        .await
-    }
-
-    pub async fn post_version_retry(&self) -> Result<UpdateStatusSnapshot, ApiError> {
-        self.post_json("/api/version/retry", None).await
-    }
-
-    pub async fn post_version_deploy(&self, deployment_id: &str) -> Result<Value, ApiError> {
-        self.post_json(
-            "/api/version/deploy",
-            Some(&json!({ "deploymentId": deployment_id })),
-        )
-        .await
-    }
-
-    /// Asks the managed launcher to install the staged update, as `rushdino upgrade` does.
-    pub async fn post_version_upgrade(&self) -> Result<Value, ApiError> {
-        self.post_json("/api/version/upgrade", None).await
-    }
-
-    pub async fn dictation_capabilities(&self) -> Result<DictationCapabilities, ApiError> {
-        self.get("/api/dictation/capabilities").await
-    }
-
-    pub async fn transcribe_dictation(&self, wav_bytes: Vec<u8>) -> Result<String, ApiError> {
-        #[derive(serde::Deserialize)]
-        struct TranscribeResponse {
-            text: String,
-        }
-        let data = self
-            .request_with(
-                Method::POST,
-                "/api/dictation/transcribe",
-                Some(wav_bytes),
-                "audio/wav",
-                Some(Duration::from_secs(90)),
-            )
-            .await?;
-        let parsed: TranscribeResponse = serde_json::from_slice(&data)
-            .map_err(|e| ApiError::new(format!("Invalid dictation response: {e}"), None, None))?;
-        Ok(parsed.text)
-    }
-
-    pub fn dictation_ws_request(
-        &self,
-    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
-        self.signed_ws_request("/api/ws/dictation")
-    }
-
-    pub fn client_gateway_ws_request(
-        &self,
-    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
-        self.signed_ws_request("/api/ws/client-gateway")
-    }
-
-    fn signed_ws_request(
-        &self,
-        path: &str,
-    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
-
-        let url = websocket_url(&self.base_url, path)?;
-        let mut request = url
-            .into_client_request()
-            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        let auth = self.authorization("GET", path, b"");
-        let value =
-            HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        request.headers_mut().insert("authorization", value);
-        Ok(request)
-    }
-}
-
-/// Streams `response` into the new file `dest` (owner-only on Unix), calling `progress` with
-/// the bytes written so far, and returns how many were written.
-async fn save_response(
-    mut response: reqwest::Response,
-    dest: &std::path::Path,
-    progress: &(dyn Fn(u64) + Send + Sync),
-) -> Result<u64, ApiError> {
-    use tokio::io::AsyncWriteExt as _;
-
-    let local = |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut file = options.open(dest).await.map_err(local)?;
-    let mut written = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(|e| {
-        ApiError::new(format!("Download interrupted: {e}"), None, None).with_retryable(true)
-    })? {
-        file.write_all(&chunk).await.map_err(local)?;
-        written += chunk.len() as u64;
-        progress(written);
-    }
-    file.flush().await.map_err(local)?;
-    file.sync_all().await.map_err(local)?;
-    Ok(written)
 }
 
 fn decode_json<T: DeserializeOwned>(
@@ -1030,24 +733,6 @@ fn agent_update_request(agent_id: &str, fields: Value) -> (Method, String, Value
         format!("/api/bots/{}", ApiClient::path_segment(agent_id)),
         fields,
     )
-}
-
-pub(crate) fn websocket_url(base_url: &str, path: &str) -> Result<String, ApiError> {
-    let trimmed = base_url.trim_end_matches('/');
-    let ws_base = if let Some(rest) = trimmed.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else if let Some(rest) = trimmed.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
-        trimmed.to_owned()
-    } else {
-        return Err(ApiError::new(
-            format!("unsupported server url scheme: {base_url}"),
-            None,
-            None,
-        ));
-    };
-    Ok(format!("{ws_base}{path}"))
 }
 
 #[cfg(test)]

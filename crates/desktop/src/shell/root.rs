@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::platform::menu::{
-    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces, GoTasks,
-    Minimize, NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
+    CheckForUpdates, CloseWindow, GoBrain, GoHome, GoPlugins, GoSpaces, GoTasks, Minimize,
+    NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
 };
 use crate::state::dev::{self, SavedWindowBounds};
 
@@ -21,8 +21,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::file_page::Leave;
 use crate::views::{
-    BrainView, BrowserPane, ChannelsView, ChatView, PluginsView, ServerConnectView, SettingsView,
-    SpacesView,
+    BrainView, BrowserPane, ChatView, PluginsView, ServerConnectView, SettingsView, SpacesView,
 };
 
 /// Root GPUI window shell: the `chrome` frame holding the app sidebar, which runs to
@@ -35,7 +34,6 @@ pub struct RootShell {
     chat_view: Option<Entity<ChatView>>,
     brain_view: Option<Entity<BrainView>>,
     plugins_view: Option<Entity<PluginsView>>,
-    channels_view: Option<Entity<ChannelsView>>,
     spaces_view: Option<Entity<SpacesView>>,
     settings_view: Option<Entity<SettingsView>>,
     browser_pane: Option<Entity<BrowserPane>>,
@@ -103,7 +101,6 @@ impl RootShell {
             chat_view: None,
             brain_view: None,
             plugins_view: None,
-            channels_view: None,
             spaces_view: None,
             settings_view: None,
             browser_pane: None,
@@ -255,11 +252,6 @@ impl RootShell {
             NavSection::Brain => self
                 .brain_view
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
-                .clone()
-                .into_any_element(),
-            NavSection::Channels => self
-                .channels_view
-                .get_or_insert_with(|| cx.new(|cx| ChannelsView::new(app_state, window, cx)))
                 .clone()
                 .into_any_element(),
             NavSection::Spaces => self
@@ -514,9 +506,6 @@ impl Render for RootShell {
                 }))
                 .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
                 .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
-                .on_action(
-                    cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)),
-                )
                 .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
                 .on_action(
                     cx.listener(|this, _: &GoPlugins, _, cx| this.go(NavSection::Plugins, cx)),

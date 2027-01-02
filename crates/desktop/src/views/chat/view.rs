@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -14,9 +13,8 @@ use gpui_component::{
     text::TextViewStyle,
     v_flex,
 };
-use serde_json::Value;
 
-use crate::models::{AgentSummary, InputRequest};
+use crate::models::AgentSummary;
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -29,7 +27,6 @@ use crate::views::chat::bot_form::{
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options, is_human,
 };
-use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::presence::{BotPresence, STATUS_HEIGHT, Work, render_pinned_status_bar};
@@ -182,9 +179,6 @@ pub struct ChatView {
     last_message_count: usize,
     last_conversation_id: String,
     last_composer_placeholder: String,
-
-    request_drafts: HashMap<String, RequestDraft>,
-    client_request_state: super::client_request::ClientRequestState,
 
     drag_over: bool,
     drag_icon: gpui_kit_assets::IconName,
@@ -362,8 +356,6 @@ impl ChatView {
             last_message_count,
             last_conversation_id,
             last_composer_placeholder: "Message Dino…".to_owned(),
-            request_drafts: HashMap::new(),
-            client_request_state: Default::default(),
             drag_over: false,
             drag_icon: gpui_kit_assets::IconName::Upload,
             drag_label: String::new(),
@@ -429,10 +421,6 @@ impl ChatView {
         self.visible_turn_limit
     }
 
-    pub(crate) fn request_draft(&self, request_id: &str) -> Option<&RequestDraft> {
-        self.request_drafts.get(request_id)
-    }
-
     pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = !self.search_open;
         if self.search_open {
@@ -447,10 +435,6 @@ impl ChatView {
 
     pub(crate) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
-        if self.inspector_open {
-            self.app_state
-                .update(cx, |state, cx| state.refresh_work(cx));
-        }
         cx.notify();
     }
 
@@ -657,8 +641,6 @@ impl ChatView {
         if self.creating_chat {
             return;
         }
-        self.composer
-            .update(cx, |composer, cx| composer.cancel_dictation(cx));
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
@@ -719,17 +701,6 @@ impl ChatView {
 
     /// Upload attachments before sending the message that references them.
     fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
-        let state = self.app_state.read(cx);
-        let scope = state
-            .active_bot_id
-            .as_deref()
-            .filter(|id| *id != "main")
-            .map_or_else(
-                || state.active_conversation_id.clone(),
-                |id| format!("bot:{id}"),
-            );
-        self.client_request_state
-            .record_message(state.connection_generation, scope, &message.text);
         self.follow_tail = true;
         let request_id = message.request_id.clone();
         let composer = self.composer.clone();
@@ -772,36 +743,6 @@ impl ChatView {
         self.scroll_to_bottom(cx);
     }
 
-    pub(crate) fn resolve_input_request(
-        &mut self,
-        request_id: String,
-        values: Option<Value>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request_drafts.remove(&request_id);
-        self.app_state.update(cx, |state, cx| {
-            state.resolve_input_request(request_id, values, cx);
-        });
-        cx.notify();
-    }
-
-    /// Ticks or unticks `value` on a pick-any question.
-    pub(crate) fn toggle_question_tick(
-        &mut self,
-        request_id: &str,
-        value: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let draft = self
-            .request_drafts
-            .entry(request_id.to_owned())
-            .or_default();
-        if !draft.ticked.remove(value) {
-            draft.ticked.insert(value.to_owned());
-        }
-        cx.notify();
-    }
-
     pub(crate) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;
@@ -812,24 +753,12 @@ impl ChatView {
 
     fn on_app_state_changed(&mut self, state_entity: &Entity<AppState>, cx: &mut Context<Self>) {
         if state_entity.read(cx).active_conversation_id != self.last_conversation_id {
-            self.composer
-                .update(cx, |composer, cx| composer.cancel_dictation(cx));
             self.last_conversation_id = state_entity.read(cx).active_conversation_id.clone();
             self.visible_turn_limit = INITIAL_VISIBLE_TURNS;
             self.follow_tail = true;
             self.pending_scroll_to_bottom = true;
         }
         let state = state_entity.read(cx);
-
-        let requests = state.selected_input_requests();
-        let pending_ids: HashSet<&str> = requests.iter().map(|r| r.request_id.as_str()).collect();
-        self.request_drafts
-            .retain(|id, _| pending_ids.contains(id.as_str()));
-        self.client_request_state.retain(
-            state.connection_generation,
-            state.selected_input_scope().as_deref(),
-            requests,
-        );
 
         let msg_count = state.messages.len();
         if msg_count != self.last_message_count {
@@ -841,21 +770,16 @@ impl ChatView {
         let visible = state.active_section == NavSection::Chat;
         let is_main = state.active_peer_bot_id().is_none();
         let working = is_main
-            && state.selected_input_requests().is_empty()
             && state
                 .conversation_state
                 .as_ref()
                 .and_then(|s| s.active_run.as_ref())
                 .is_some_and(|r| r.is_active());
-        let pending = (!requests.is_empty()).then(|| requests.to_vec());
         let is_thread = self.is_thread();
         self.composer.update(cx, |composer, cx| {
             composer.set_working(working, cx);
             composer.set_skills_enabled(is_main && !is_thread, cx);
         });
-        if let Some(pending) = pending {
-            super::client_request::ClientRequestHost::dispatch_cli(self, &pending, cx);
-        }
         if visible {
             cx.notify();
         }
@@ -950,7 +874,6 @@ impl Render for ChatView {
             let state = self.app_state.read(cx);
             let is_main = state.active_peer_bot_id().is_none();
             let working = is_main
-                && state.selected_input_requests().is_empty()
                 && state
                     .conversation_state
                     .as_ref()
@@ -993,7 +916,7 @@ impl Render for ChatView {
                         .conversation_state
                         .as_ref()
                         .and_then(|s| s.active_run.clone());
-                    let has_pending_requests = !state.selected_input_requests().is_empty();
+                    let has_pending_requests = false;
                     let has_live_draft = active_bot.is_main
                         && state
                             .live_draft
@@ -1384,25 +1307,4 @@ fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatVie
         )
         .child(connect_provider_button(app_state))
         .into_any_element()
-}
-
-impl super::client_request::ClientRequestHost for ChatView {
-    fn client_request_app_state(&self) -> &Entity<AppState> {
-        &self.app_state
-    }
-    fn client_request_state(&self) -> &super::client_request::ClientRequestState {
-        &self.client_request_state
-    }
-    fn client_request_state_mut(&mut self) -> &mut super::client_request::ClientRequestState {
-        &mut self.client_request_state
-    }
-    fn client_request_sent(&mut self, cx: &mut Context<Self>) {
-        self.app_state.read(cx).refresh_selected_input_requests();
-    }
-    fn client_request_present(&self, request: &InputRequest, cx: &gpui::App) -> bool {
-        self.app_state
-            .read(cx)
-            .selected_input_requests()
-            .contains(request)
-    }
 }

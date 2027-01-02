@@ -18,7 +18,7 @@ use gpui_kit_assets::IconName;
 use serde_json::json;
 
 use super::fields::{panel_row, parsed_color};
-use super::{FilePage, Panel, piece_id};
+use super::{FilePage, piece_id};
 use crate::models::canvas::FrameKind;
 use crate::models::canvas::board::{Field, Info};
 use crate::models::canvas::shared::{self, Class, Sheet, Token, resolved, token_of};
@@ -27,14 +27,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     DISCLOSURE_INSET, RushTheme, TYPE_MICRO, action_icon, color_select, color_text, disclosure_row,
-    field_control, secondary_button, section_heading, section_label, select_button,
-    select_button_led, swatch,
+    field_control, section_heading, section_label, select_button, select_button_led, swatch,
 };
-
-const ASK_FOR_STYLES: &str = "Give the frames of this canvas one design: put their colors, fonts \
-and sizes in a stylesheet as CSS variables, text styles and controls in it as classes, and parts \
-that repeat, such as a nav bar, in a script as components. Link both from every frame, and keep \
-how the frames look.";
 
 /// What a text style shows of itself.
 const TEXT_PROPERTIES: [(&str, &str); 4] = [
@@ -425,7 +419,7 @@ impl FilePage {
     }
 
     /// The frames share nothing: what that would bring, and a way to have it.
-    fn render_no_styles(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_no_styles(&self, rush: &RushTheme, _cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .gap_2()
             .items_start()
@@ -438,18 +432,6 @@ impl FilePage {
                         "With the colors and text styles of these frames in one file, a change \
                          to it shows in every frame.",
                     )),
-            )
-            .child(
-                secondary_button("canvas-ask-styles")
-                    .label("Ask the Team to Set It Up")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.team.update(cx, |team, cx| {
-                            team.suggest(ASK_FOR_STYLES.to_owned(), window, cx);
-                        });
-                        this.canvas_editor.panel = Panel::Team;
-                        this.canvas_editor.open = Some(true);
-                        cx.notify();
-                    })),
             )
             .into_any_element()
     }

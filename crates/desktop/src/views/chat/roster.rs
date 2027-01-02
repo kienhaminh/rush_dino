@@ -14,14 +14,12 @@ use gpui::{
     size,
 };
 use gpui_component::{
-    Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip,
-    v_flex, v_virtual_list,
+    VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::LiveStreamDraft;
 use crate::models::{AgentSummary, ChatMessage, ChatRole, ConversationSummary, TeamMessage};
-use crate::shell::quota::{ExhaustedQuota, bot_exhausted_quota, exhausted_quotas};
 use crate::state::NavSection;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -43,12 +41,6 @@ const ROW_AVATAR_SIZE: f32 = 34.0;
 const BOT_ROW_HEIGHT: f32 = ROW_AVATAR_SIZE + 12.0;
 /// Skeleton rows the roster shows before the bot list arrives.
 const ROSTER_SKELETON_ROWS: usize = 3;
-/// The exhausted-provider clock on a bot's avatar: its own diameter, and the ring in the
-/// sidebar's colour that separates it from the portrait. The presence badges (question,
-/// alert) sit at the avatar's top-right, so the clock never meets them.
-const CLOCK_BADGE_SIZE: f32 = 13.0;
-const CLOCK_BADGE_RING: f32 = 2.0;
-const CLOCK_GLYPH_SIZE: gpui::Pixels = px(9.0);
 
 /// Sentence-case label for a conversation source key (`desktop` → `Desktop`).
 fn conversation_source_label(source: &str) -> String {
@@ -68,28 +60,6 @@ fn bot_role_tag(team_role: Option<&str>, is_main: bool) -> Option<&str> {
     team_role.map(str::trim).filter(|role| !role.is_empty())
 }
 
-fn strip_markdown_links(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(open) = rest.find('[') {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        if let Some(close) = after_open.find("](") {
-            let label = &after_open[..close];
-            let after_mid = &after_open[close + 2..];
-            if let Some(end_paren) = after_mid.find(')') {
-                out.push_str(label);
-                rest = &after_mid[end_paren + 1..];
-                continue;
-            }
-        }
-        out.push('[');
-        rest = after_open;
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Converts markdown or multi-line message text into plain text on a single line.
 pub(crate) fn clean_message_preview(raw: &str) -> Option<String> {
     let mut words = Vec::new();
@@ -102,7 +72,7 @@ pub(crate) fn clean_message_preview(raw: &str) -> Option<String> {
         if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
             line = rest;
         }
-        let unlinked = strip_markdown_links(line)
+        let unlinked = crate::render::fence::strip_markdown_links(line)
             .replace("**", "")
             .replace("__", "")
             .replace('`', "");
@@ -239,44 +209,6 @@ fn last_peer_message_preview(
     clean_message_preview(&raw_text)
 }
 
-/// The clock badge at the avatar's bottom-right: a light danger disc with a danger clock,
-/// hover for which provider is out and when it resets.
-fn quota_clock_badge(
-    bot_id: &str,
-    exhausted: &ExhaustedQuota,
-    rush: &crate::theme::RushTheme,
-) -> AnyElement {
-    let tip = SharedString::from(exhausted.tooltip(chrono::Local::now()));
-    let total = CLOCK_BADGE_SIZE + 2.0 * CLOCK_BADGE_RING;
-    div()
-        .id(SharedString::from(format!("roster-quota-clock-{bot_id}")))
-        .absolute()
-        .right(px(-CLOCK_BADGE_RING))
-        .bottom(px(-CLOCK_BADGE_RING))
-        .size(px(total))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rush.chrome)
-        .child(
-            div()
-                .size(px(CLOCK_BADGE_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(rush.danger_surface)
-                .child(
-                    Icon::new(KitIcon::Clock)
-                        .size(CLOCK_GLYPH_SIZE)
-                        .text_color(rush.danger),
-                ),
-        )
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .into_any_element()
-}
-
 // Bots and conversation hits share one scroll owner. The list creates
 // elements only for the visible range.
 enum RosterRow {
@@ -393,11 +325,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         move |view, range, _, cx| {
             let state = view.app_state().read(cx);
             let agents = &state.agents;
-            let exhausted = exhausted_quotas(&state.subscriptions, chrono::Utc::now());
-            let default_profile = state
-                .capabilities
-                .as_ref()
-                .and_then(|c| c.effective_profile_id.as_deref());
             range
                 .map(|ix| match &rows[ix] {
                     RosterRow::Skeleton(n) => crate::theme::skeleton_row(
@@ -550,11 +477,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                     .relative()
                                     .size(px(ROW_AVATAR_SIZE))
                                     .flex_shrink_0()
-                                    .child(avatar_el)
-                                    .when_some(
-                                        bot_exhausted_quota(agent, default_profile, &exhausted),
-                                        |this, out| this.child(quota_clock_badge(&id, out, &rush)),
-                                    ),
+                                    .child(avatar_el),
                             )
                             .child(
                                 v_flex()

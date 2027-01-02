@@ -71,6 +71,46 @@ pub(crate) fn resolve_for_write(root: &Path, raw: &str) -> Result<PathBuf, Strin
     Ok(result)
 }
 
+/// Resolves a path relative to `root` or absolute anywhere on the machine (expanding `~/`),
+/// canonicalizing symlinks via the sandbox helper without restricting to `root`.
+pub(crate) fn resolve_machine_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("path must not be empty".to_owned());
+    }
+    let expanded = expand_tilde(trimmed);
+    let joined = if expanded.is_absolute() {
+        expanded
+    } else {
+        let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        base.join(expanded)
+    };
+    Ok(crate::sandbox::canonicalize_path(&joined))
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if raw == "~"
+        && let Some(home) = home
+    {
+        return home;
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = home
+    {
+        return home.join(rest);
+    }
+    #[cfg(windows)]
+    if let Some(rest) = raw.strip_prefix("~\\")
+        && let Some(home) = home
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
 /// Formats `path` relative to canonical `root` when possible for concise tool outputs.
 pub(crate) fn display_relative(root: &Path, path: &Path) -> String {
     if let Ok(canonical_root) = root.canonicalize()

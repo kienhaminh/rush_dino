@@ -41,13 +41,15 @@ if [[ "$level" == focus && "$focus" != scripts && ! -f "crates/$focus/Cargo.toml
 fi
 
 export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 if [[ -z "${RUSTC_WRAPPER+set}" ]]; then
   if command -v sccache >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
     export RUSTC_WRAPPER=sccache
   else
     export RUSTC_WRAPPER=""
   fi
+fi
+if [[ -z "${RUSTC_WRAPPER:-}" && -z "${CARGO_INCREMENTAL+set}" ]]; then
+  export CARGO_INCREMENTAL=1
 fi
 
 tmp_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
@@ -67,8 +69,41 @@ run_cargo_test() {
   if [[ -z "${RUSHDINO_NO_NEXTEST:-}" ]] && cargo nextest --version >/dev/null 2>&1; then
     cargo nextest run "$@"
   else
-    cargo test "$@" -- --test-threads=3
+    cargo test "$@"
   fi
+}
+
+run_scripts_tests() {
+  python3 -c '
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess, sys
+
+files = sorted(Path("scripts/tests").glob("test_*.py"))
+if not files:
+    sys.exit(0)
+
+def run_one(path: Path) -> tuple[Path, int, str]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "unittest", str(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    return path, proc.returncode, proc.stdout
+
+failed = False
+with ThreadPoolExecutor(max_workers=min(len(files), 8)) as pool:
+    for path, code, out in pool.map(run_one, files):
+        if code != 0:
+            failed = True
+            print(f"--- FAIL: {path} ---", file=sys.stderr)
+            print(out, file=sys.stderr, end="")
+        else:
+            summary = next((line for line in reversed(out.splitlines()) if line.startswith("Ran ")), "")
+            print(f"ok {path.name} ({summary})" if summary else f"ok {path.name}")
+sys.exit(1 if failed else 0)
+'
 }
 
 package_for_dir() {
@@ -80,15 +115,18 @@ if [[ "$level" == focus ]]; then
     if [[ -n "$filter" ]]; then
       run "scripts ($filter)" python3 -m unittest "scripts/tests/${filter%.py}.py"
     else
-      run "scripts" python3 -m unittest discover -s scripts/tests
+      run "scripts" run_scripts_tests
     fi
   elif [[ "$focus" == desktop ]]; then
     run "fmt (desktop)" bash -c 'cd crates/desktop && cargo fmt --all -- --check'
     run "clippy (desktop)" bash -c 'cd crates/desktop && ../../scripts/clippy.sh --locked --all-targets'
-    args=()
-    [[ -n "$lib" ]] && args+=(--lib)
+    if [[ -n "$lib" ]]; then
+      args=(--lib)
+    else
+      args=(--lib --tests)
+    fi
     [[ -n "$filter" ]] && args+=("$filter")
-    run "test (desktop)" bash -c 'cd crates/desktop && shift; cargo test "$@" -- --test-threads=3' _ "${args[@]}"
+    run "test (desktop)" bash -c 'cd crates/desktop && cargo test "$@"' _ "${args[@]}"
   else
     pkg="$(package_for_dir "$focus")"
     run "fmt" cargo fmt --all -- --check
@@ -98,20 +136,24 @@ if [[ "$level" == focus ]]; then
       run "clippy ($pkg)" ./scripts/clippy.sh --locked -p "$pkg" --all-targets
     fi
     args=(-p "$pkg")
-    [[ -n "$lib" ]] && args+=(--lib)
+    if [[ -n "$lib" ]]; then
+      args+=(--lib)
+    else
+      args+=(--lib --tests)
+    fi
     [[ -n "$filter" ]] && args+=("$filter")
     run "test ($pkg)" run_cargo_test "${args[@]}"
   fi
 else
   run "fmt (root)" cargo fmt --all -- --check
   run "fmt (desktop)" bash -c 'cd crates/desktop && cargo fmt --all -- --check'
-  run "clippy (workspace)" ./scripts/clippy.sh --workspace --all-targets --locked
 
   if [[ "$level" == full ]]; then
-    run "test (workspace)" run_cargo_test --workspace
+    run "clippy (workspace)" ./scripts/clippy.sh --workspace --all-targets --locked
+    run "test (workspace)" run_cargo_test --workspace --lib --tests
     run "clippy (desktop)" bash -c 'cd crates/desktop && ../../scripts/clippy.sh --locked --all-targets'
-    run "test (desktop)" bash -c 'cd crates/desktop && cargo test -- --test-threads=3'
-    run "scripts" python3 -m unittest discover -s scripts/tests
+    run "test (desktop)" bash -c 'cd crates/desktop && cargo test --lib --tests'
+    run "scripts" run_scripts_tests
   else
     ref="${base:-origin/dev}"
     merge_base="$(git merge-base HEAD "$ref" 2>/dev/null || git rev-parse HEAD~1 2>/dev/null || echo HEAD)"
@@ -137,18 +179,20 @@ else
     done <<<"$changed"
 
     if (( all_ws )); then
-      run "test (workspace)" run_cargo_test --workspace
+      run "clippy (workspace)" ./scripts/clippy.sh --workspace --all-targets --locked
+      run "test (workspace)" run_cargo_test --workspace --lib --tests
     elif (( ${#pkgs[@]} > 0 )); then
       pkg_args=()
       for p in "${pkgs[@]}"; do pkg_args+=(-p "$p"); done
-      run "test (${pkgs[*]})" run_cargo_test "${pkg_args[@]}"
+      run "clippy (${pkgs[*]})" ./scripts/clippy.sh --locked "${pkg_args[@]}" --all-targets
+      run "test (${pkgs[*]})" run_cargo_test "${pkg_args[@]}" --lib --tests
     fi
     if (( desktop )); then
       run "clippy (desktop)" bash -c 'cd crates/desktop && ../../scripts/clippy.sh --locked --all-targets'
-      run "test (desktop)" bash -c 'cd crates/desktop && cargo test -- --test-threads=3'
+      run "test (desktop)" bash -c 'cd crates/desktop && cargo test --lib --tests'
     fi
     if (( scripts_changed )); then
-      run "scripts" python3 -m unittest discover -s scripts/tests
+      run "scripts" run_scripts_tests
     fi
   fi
 fi

@@ -197,7 +197,6 @@ impl FilePage {
                     .child(
                         v_flex()
                             .relative()
-                            .children(self.mark(place::beats(ix), ""))
                             .gap_2()
                             .child(
                                 h_flex()

@@ -167,7 +167,6 @@ pub(crate) struct SlackMessageRow {
     rush: RushTheme,
     compact: bool,
     timestamp: Option<SharedString>,
-    header_aside: Option<AnyElement>,
     meta_line: Option<AnyElement>,
     footer: Option<AnyElement>,
     actions: Vec<AnyElement>,
@@ -197,7 +196,6 @@ impl SlackMessageRow {
             thread: None,
             compact: false,
             timestamp: None,
-            header_aside: None,
             meta_line: None,
             footer: None,
             actions: Vec::new(),
@@ -218,23 +216,6 @@ impl SlackMessageRow {
 
     pub(crate) fn timestamp(mut self, timestamp: Option<SharedString>) -> Self {
         self.timestamp = timestamp;
-        self
-    }
-
-    /// A quiet note on the header line after the time (what led to the message). Set it only on
-    /// a row that shows its header.
-    pub(crate) fn header_aside(mut self, aside: Option<AnyElement>) -> Self {
-        self.header_aside = aside;
-        self
-    }
-
-    pub(crate) fn meta_line(mut self, meta_line: Option<AnyElement>) -> Self {
-        self.meta_line = meta_line;
-        self
-    }
-
-    pub(crate) fn footer(mut self, footer: Option<AnyElement>) -> Self {
-        self.footer = footer;
         self
     }
 
@@ -262,7 +243,6 @@ impl RenderOnce for SlackMessageRow {
         let from_user = self.thread == Some(ThreadSide::User);
         let compact = self.compact;
         let timestamp = self.timestamp;
-        let mut header_aside = self.header_aside;
         let meta_line = self.meta_line;
         let footer = self.footer;
         let mut actions = self.actions;
@@ -376,13 +356,9 @@ impl RenderOnce for SlackMessageRow {
                                     .text_color(rush.text_subtle)
                                     .child(ts),
                             )
-                        })
-                        .when_some(header_aside.take(), |hdr, aside| {
-                            hdr.child(div().min_w_0().self_center().child(aside))
                         }),
                 )
             })
-            .when(threaded, |col| col.children(header_aside))
             .when(from_user, |col| {
                 col.rounded(crate::theme::RADIUS_CAPSULE)
                     .bg(rush.inset())

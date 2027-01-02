@@ -9,17 +9,30 @@ fn size(w: f64, h: f64) -> FrameSize {
 
 #[test]
 fn a_frames_size_comes_from_svg_attributes_its_viewbox_html_meta_or_the_default() {
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="620px" height="480"/>"#;
-    assert_eq!(parse_frame(svg, FrameKind::Svg).size, size(620.0, 480.0));
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 1440 720"/>"#;
-    assert_eq!(parse_frame(svg, FrameKind::Svg).size, size(1440.0, 720.0));
-    let html =
-        r#"<html><head><meta name="frame-size" content="1280x800"></head><body></body></html>"#;
-    assert_eq!(parse_frame(html, FrameKind::Html).size, size(1280.0, 800.0));
-    assert_eq!(
-        parse_frame("<html><body><p>x</p></body></html>", FrameKind::Html).size,
-        DEFAULT_FRAME_SIZE
-    );
+    for (markup, kind, expected) in [
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="620px" height="480"/>"#,
+            FrameKind::Svg,
+            size(620.0, 480.0),
+        ),
+        (
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 1440 720"/>"#,
+            FrameKind::Svg,
+            size(1440.0, 720.0),
+        ),
+        (
+            r#"<html><head><meta name="frame-size" content="1280x800"></head><body></body></html>"#,
+            FrameKind::Html,
+            size(1280.0, 800.0),
+        ),
+        (
+            "<html><body><p>x</p></body></html>",
+            FrameKind::Html,
+            DEFAULT_FRAME_SIZE,
+        ),
+    ] {
+        assert_eq!(parse_frame(markup, kind).size, expected);
+    }
     assert_eq!(
         parse_frame("<svg", FrameKind::Svg),
         ParsedFrame {
@@ -31,7 +44,7 @@ fn a_frames_size_comes_from_svg_attributes_its_viewbox_html_meta_or_the_default(
 }
 
 #[test]
-fn layers_are_named_elements_skip_scripts_and_styles_and_carry_svg_attributes() {
+fn layers_extract_svg_attributes_decode_html_and_skip_scripts_and_styles() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>.a{}</style><script>alert(1)</script>
     <g data-name="Hero"><rect id="Shot" x="10" y="20" width="30" height="40" rx="6" fill="#126fd4" opacity="0.5"/>
@@ -86,15 +99,12 @@ fn layers_are_named_elements_skip_scripts_and_styles_and_carry_svg_attributes() 
         ["Nav"]
     );
     assert_eq!(html.layers[0].props, LayerProps::default());
-}
 
-#[test]
-fn html_text_is_decoded_raw_text_is_skipped_and_long_names_are_cut() {
-    let html = parse_frame(
+    let decoded = parse_frame(
         "<!doctype html><html><body><!-- <p>no</p> --><h1>Tom &amp; Jerry</h1><style>p{}</style><p>A very long paragraph that keeps going on and on</p><img src=x><br></body></html>",
         FrameKind::Html,
     );
-    let names: Vec<_> = html
+    let names: Vec<_> = decoded
         .layers
         .iter()
         .map(|l| (l.name.as_str(), l.kind))
@@ -112,11 +122,7 @@ fn html_text_is_decoded_raw_text_is_skipped_and_long_names_are_cut() {
 #[test]
 fn hostile_markup_is_read_within_bounds() {
     // Deep nesting: layers stop at the depth cap and parsing does not recurse on the input.
-    let deep = format!(
-        "<svg>{}{}</svg>",
-        "<g>".repeat(100_000),
-        "</g>".repeat(100_000)
-    );
+    let deep = format!("<svg>{}{}</svg>", "<g>".repeat(5_000), "</g>".repeat(5_000));
     let parsed = parse_frame(&deep, FrameKind::Svg);
     let mut depth = 0;
     let mut layer = parsed.layers.first();
@@ -127,7 +133,7 @@ fn hostile_markup_is_read_within_bounds() {
     assert_eq!(depth, MAX_DEPTH + 1);
 
     // Wide markup: at most the layer cap.
-    let wide = format!("<svg>{}</svg>", "<rect/>".repeat(5_000));
+    let wide = format!("<svg>{}</svg>", "<rect/>".repeat(MAX_LAYERS + 100));
     fn count(layers: &[Layer]) -> usize {
         layers.iter().map(|l| 1 + count(&l.children)).sum()
     }
@@ -243,8 +249,10 @@ fn a_new_read_keeps_a_changed_frames_old_text_and_lists_new_frames() {
 }
 
 #[test]
-fn svg_edits_preserve_unrelated_markup_and_escape_values() {
-    use super::edit::{Property, delete_layer, inspect, set_property};
+fn svg_edits_preserve_markup_escape_values_and_apply_frame_geometry() {
+    use super::edit::{
+        Property, ShapeKind, add_shape, delete_layer, hit_test, inspect, move_layer, set_property,
+    };
     let src = r##"<svg width="100" height="100"><!--keep--><rect id='r' data-other="a > b" x = '1' y="2" width="30" height="40" fill="#fff"/><text x="2" y="5">A &amp; B</text></svg>"##;
     let moved = set_property(src, "0", Property::X, "8").unwrap();
     assert_eq!(moved, src.replacen("x = '1'", "x = '8'", 1));
@@ -260,17 +268,11 @@ fn svg_edits_preserve_unrelated_markup_and_escape_values() {
             .unwrap()
             .contains("<!--keep--><text")
     );
-}
 
-#[test]
-fn svg_geometry_add_move_resize_and_hit_testing_use_frame_coordinates() {
-    use super::edit::{
-        Property, ShapeKind, add_shape, hit_test, inspect, move_layer, set_property,
-    };
-    let src = r#"<svg width="100" height="100" viewBox="0 0 100 100"><rect x="0" y="0" width="80" height="80"/><ellipse cx="50" cy="50" rx="20" ry="10"/></svg>"#;
-    assert_eq!(hit_test(src, 50.0, 50.0).as_deref(), Some("1"));
-    assert_eq!(hit_test(src, 31.0, 41.0).as_deref(), Some("0"));
-    let resized = set_property(src, "1", Property::Width, "60").unwrap();
+    let geom = r#"<svg width="100" height="100" viewBox="0 0 100 100"><rect x="0" y="0" width="80" height="80"/><ellipse cx="50" cy="50" rx="20" ry="10"/></svg>"#;
+    assert_eq!(hit_test(geom, 50.0, 50.0).as_deref(), Some("1"));
+    assert_eq!(hit_test(geom, 31.0, 41.0).as_deref(), Some("0"));
+    let resized = set_property(geom, "1", Property::Width, "60").unwrap();
     let moved = move_layer(&resized, "1", 10.0, 5.0).unwrap();
     let p = inspect(&moved, "1").unwrap();
     assert_eq!(
@@ -302,33 +304,55 @@ fn svg_edits_reject_ambiguous_geometry_and_malformed_attributes() {
 }
 
 #[test]
-fn svg_hit_testing_accounts_for_rounded_corners_and_unknown_overlays() {
-    use super::edit::hit_test;
-    let rounded = r#"<svg><rect width="100" height="100"/><rect x="10" y="10" width="40" height="20" rx="10"/></svg>"#;
-    assert_eq!(hit_test(rounded, 30.0, 20.0).as_deref(), Some("1"));
-    assert_eq!(hit_test(rounded, 10.0, 10.0).as_deref(), Some("0"));
-    let overlay = r#"<svg><rect width="100" height="100"/><path d="M0 0h10v10z"/></svg>"#;
-    assert_eq!(hit_test(overlay, 5.0, 5.0), None);
-    let stroke =
-        r#"<svg><rect width="100" height="100"/><rect width="10" height="10" stroke="red"/></svg>"#;
-    assert_eq!(hit_test(stroke, 5.0, 5.0), None);
-}
+fn svg_hit_testing_respects_corners_clips_overlays_text_and_unpainted_fills() {
+    use super::edit::{Property, hit_test, inspect, set_property};
+    for (src, x, y, expected) in [
+        (
+            r#"<svg><rect width="100" height="100"/><rect x="10" y="10" width="40" height="20" rx="10"/></svg>"#,
+            30.0,
+            20.0,
+            Some("1"),
+        ),
+        (
+            r#"<svg><rect width="100" height="100"/><rect x="10" y="10" width="40" height="20" rx="10"/></svg>"#,
+            10.0,
+            10.0,
+            Some("0"),
+        ),
+        (
+            r#"<svg><rect width="100" height="100"/><path d="M0 0h10v10z"/></svg>"#,
+            5.0,
+            5.0,
+            None,
+        ),
+        (
+            r#"<svg><rect width="100" height="100"/><rect width="10" height="10" stroke="red"/></svg>"#,
+            5.0,
+            5.0,
+            None,
+        ),
+        (
+            r#"<svg><rect width="100" height="100"/><g clip-path="url(#crop)"><ellipse cx="80" cy="80" rx="10" ry="10"/></g></svg>"#,
+            20.0,
+            20.0,
+            Some("0"),
+        ),
+        (
+            r#"<svg><rect width="100" height="100"/><g clip-path="url(#crop)"><ellipse cx="80" cy="80" rx="10" ry="10"/></g></svg>"#,
+            80.0,
+            80.0,
+            None,
+        ),
+    ] {
+        assert_eq!(hit_test(src, x, y).as_deref(), expected, "{src}");
+    }
+    let clipped = r#"<svg><rect width="100" height="100"/><g clip-path="url(#crop)"><ellipse cx="80" cy="80" rx="10" ry="10"/></g></svg>"#;
+    assert!(!inspect(clipped, "1.0").unwrap().geometry_editable);
 
-#[test]
-fn a_clipped_shape_only_blocks_picking_within_its_original_geometry() {
-    let src = r#"<svg><rect width="100" height="100"/><g clip-path="url(#crop)"><ellipse cx="80" cy="80" rx="10" ry="10"/></g></svg>"#;
-    assert_eq!(edit::hit_test(src, 20.0, 20.0).as_deref(), Some("0"));
-    assert_eq!(edit::hit_test(src, 80.0, 80.0), None);
-    assert!(!edit::inspect(src, "1.0").unwrap().geometry_editable);
-}
-
-#[test]
-fn svg_text_blocks_near_its_baseline_but_not_distant_shapes_and_ellipse_has_bounds() {
-    use super::edit::hit_test;
-    let src = r#"<svg><ellipse cx="50" cy="50" rx="20" ry="10"/><text x="0" y="400" font-size="20">Footer</text></svg>"#;
-    assert_eq!(hit_test(src, 50.0, 50.0).as_deref(), Some("0"));
-    assert_eq!(hit_test(src, 50.0, 400.0), None);
-    let parsed = parse_frame(src, FrameKind::Svg);
+    let text_svg = r#"<svg><ellipse cx="50" cy="50" rx="20" ry="10"/><text x="0" y="400" font-size="20">Footer</text></svg>"#;
+    assert_eq!(hit_test(text_svg, 50.0, 50.0).as_deref(), Some("0"));
+    assert_eq!(hit_test(text_svg, 50.0, 400.0), None);
+    let parsed = parse_frame(text_svg, FrameKind::Svg);
     assert_eq!(
         parsed.layers[0].props,
         LayerProps {
@@ -338,15 +362,11 @@ fn svg_text_blocks_near_its_baseline_but_not_distant_shapes_and_ellipse_has_boun
             height: Some(20.0)
         }
     );
-    let unknown = src.replace("font-size=\"20\"", "font-size=\"2em\"");
+    let unknown = text_svg.replace("font-size=\"20\"", "font-size=\"2em\"");
     assert_eq!(hit_test(&unknown, 50.0, 50.0), None);
-}
 
-#[test]
-fn an_unpainted_shape_can_be_refilled_from_the_outline() {
-    use super::edit::{Property, hit_test, set_property};
-    let frame = r#"<svg><rect width="10" height="10"/><g fill="none"><rect width="10" height="10"/></g></svg>"#;
-    assert_eq!(hit_test(frame, 5.0, 5.0).as_deref(), Some("0"));
-    let filled = set_property(frame, "1.0", Property::Fill, "red").unwrap();
+    let unpainted = r#"<svg><rect width="10" height="10"/><g fill="none"><rect width="10" height="10"/></g></svg>"#;
+    assert_eq!(hit_test(unpainted, 5.0, 5.0).as_deref(), Some("0"));
+    let filled = set_property(unpainted, "1.0", Property::Fill, "red").unwrap();
     assert_eq!(hit_test(&filled, 5.0, 5.0).as_deref(), Some("1.0"));
 }

@@ -10,11 +10,11 @@ use gpui_component::{Icon, Selectable as _, Sizable as _, h_flex, spinner::Spinn
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::runtime::updates::decide::{
-    Action, ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
+    ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
 };
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
-use crate::theme::popover::{Popover, in_page, popover_theme};
+use crate::theme::popover::{Popover, popover_theme};
 use crate::theme::{
     ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, primary_button,
     secondary_button,
@@ -265,81 +265,10 @@ pub(crate) fn action_button(
     };
     button
         .label(spec.label.clone())
-        .on_click(move |_, window, cx| {
-            if matches!(action, Action::DeployServer | Action::DeployBoth) {
-                let (state, both) = (state.clone(), action == Action::DeployBoth);
-                in_page(window, cx, move |window, cx| {
-                    confirm_hosted_update(state, both, window, cx);
-                });
-                return;
-            }
+        .on_click(move |_, _, cx| {
             state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));
         })
         .into_any_element()
-}
-
-/// Confirm the restart against the server and deployment shown when the dialog opened. With
-/// `then_app` the app updates after the server.
-pub(crate) fn confirm_hosted_update(
-    state: Entity<AppState>,
-    then_app: bool,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    let (identity, revision, deployment, target, app) = {
-        let s = state.read(cx);
-        (
-            s.server_identity(),
-            s.updates.server_scope_revision,
-            s.updates
-                .server_status
-                .as_ref()
-                .and_then(|s| s.hosted_update.as_ref())
-                .map(|h| h.deployment_id.clone()),
-            s.updates.latest_server.clone(),
-            s.updates.desktop_version(),
-        )
-    };
-    let (title, body, action) = if then_app {
-        (
-            "Update server and app?",
-            "The server restarts first, then the app updates. A busy server declines the request.",
-            "Update both",
-        )
-    } else {
-        (
-            "Update server?",
-            "The server restarts on the new version. A busy server declines the request.",
-            "Update server",
-        )
-    };
-    crate::theme::confirm_dialog(
-        crate::theme::Confirm {
-            title: title.into(),
-            body: body.into(),
-            action: action.into(),
-            destructive: false,
-        },
-        move |_, cx| {
-            state.update(cx, |s, cx| {
-                if s.server_identity() == identity
-                    && s.updates.server_scope_revision == revision
-                    && s.updates.latest_server == target
-                    && (!then_app || s.updates.desktop_version() == app)
-                    && s.updates
-                        .server_status
-                        .as_ref()
-                        .and_then(|s| s.hosted_update.as_ref())
-                        .map(|h| &h.deployment_id)
-                        == deployment.as_ref()
-                {
-                    s.deploy_hosted_update(then_app, cx);
-                }
-            });
-        },
-        window,
-        cx,
-    );
 }
 
 /// The page that covers the whole window while the server is behind this app

@@ -114,7 +114,7 @@ mod tests {
     const TALL: Pixels = px(500.0);
 
     #[test]
-    fn outline_interpolates_from_icon_drop_to_full_sheet() {
+    fn outline_interpolates_clamps_edges_and_reserves_window_margins() {
         let closed = Outline::new((0.0, 0.0), TALL, px(300.0));
         assert_eq!(closed.sheet.size, DROP);
         assert_eq!(closed.sheet.center().x, BESIDE + px(300.0));
@@ -131,10 +131,8 @@ mod tests {
             assert!(outline.sheet.left() >= BESIDE);
             assert!(outline.sheet.right() <= BESIDE + PANEL_WIDTH);
         }
-    }
 
-    #[test]
-    fn outline_clamps_folded_drop_inside_sheet_at_edges() {
+        // Clamps folded drop inside sheet at edges; open outline is anchor-independent.
         for x in [-40.0, 379.0] {
             let folded = Outline::new((0.0, 0.0), TALL, px(x));
             assert!(folded.sheet.left() >= BESIDE);
@@ -144,6 +142,16 @@ mod tests {
                 Outline::new((1.0, 1.0), TALL, px(190.0))
             );
         }
+
+        // Window size reserves horizontal and bottom margins around sheet.
+        assert_eq!(
+            SHEET_RADIUS,
+            crate::theme::RADIUS_CAPSULE + super::super::panel::ROW_SIDE
+        );
+        let window = window_size(TALL);
+        let sheet = Outline::new((1.0, 1.0), TALL, px(190.0)).sheet;
+        assert_eq!(window.width - sheet.right(), BESIDE);
+        assert_eq!(window.height - sheet.bottom(), BELOW);
     }
 
     // Failure cases: the glass leaves the text behind when it shrinks, comes late when it grows,
@@ -163,13 +171,5 @@ mod tests {
         ] {
             assert_eq!(trail.follow(sheet(now, 190.0)), sheet(glass, 190.0));
         }
-    }
-
-    #[test]
-    fn window_size_reserves_horizontal_and_bottom_margins_around_sheet() {
-        let window = window_size(TALL);
-        let sheet = Outline::new((1.0, 1.0), TALL, px(190.0)).sheet;
-        assert_eq!(window.width - sheet.right(), BESIDE);
-        assert_eq!(window.height - sheet.bottom(), BELOW);
     }
 }

@@ -882,8 +882,6 @@ impl FilePage {
 #[cfg(test)]
 mod hybrid_tests {
     use super::*;
-    use axum::{Json, Router, routing::post};
-    use serde_json::json;
 
     #[tokio::test]
     async fn linked_movie_previews_and_exports_with_server_stopped() {
@@ -895,11 +893,10 @@ mod hybrid_tests {
         }) {
             return;
         }
-        let dir = tempfile::Builder::new()
-            .prefix("video-space")
-            .tempdir()
-            .unwrap();
-        let source = dir.path().join("Clip.mp4");
+        let api = Arc::new(ApiClient::new("http://127.0.0.1:1", &"17".repeat(32)).unwrap());
+        let space = api.personal_space().await.unwrap();
+        let root = api.local_space_path(&space.id, "").unwrap();
+        let source = root.join("Clip.mp4");
         assert!(
             video_media::tool("ffmpeg")
                 .args([
@@ -919,26 +916,14 @@ mod hybrid_tests {
                 .unwrap()
                 .success()
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = Arc::new(
-            ApiClient::new(
-                format!("http://{}", listener.local_addr().unwrap()),
-                &"17".repeat(32),
-            )
-            .unwrap(),
-        );
-        let app = Router::new().route(
-            "/api/spaces/s/local",
-            post(|| async { Json(json!({"ok":true})) }),
-        );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        api.link_local_space("s", dir.path()).await.unwrap();
-        server.abort();
-        let _ = server.await;
-        let (edits, media) =
-            append_edits(&api, "s", vec!["Clip.mp4".into()], MediaCache::default())
-                .await
-                .unwrap();
+        let (edits, media) = append_edits(
+            &api,
+            &space.id,
+            vec!["Clip.mp4".into()],
+            MediaCache::default(),
+        )
+        .await
+        .unwrap();
         let mut project = Project::new("Offline");
         for edit in edits {
             project.apply(edit).unwrap();
@@ -946,7 +931,7 @@ mod hybrid_tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let (_preview_dir, preview, media) = compose(
             api.clone(),
-            "s".into(),
+            space.id.clone(),
             project.clone(),
             None,
             cancel.clone(),
@@ -956,11 +941,15 @@ mod hybrid_tests {
         .await
         .unwrap();
         assert!(video_media::probe(&preview).unwrap() > 0);
+        let out_dir = tempfile::Builder::new()
+            .prefix("video-space")
+            .tempdir()
+            .unwrap();
         let (_out_dir, output, _) = compose(
             api.clone(),
-            "s".into(),
+            space.id,
             project,
-            Some(dir.path().join("Export.mp4")),
+            Some(out_dir.path().join("Export.mp4")),
             cancel,
             media,
             Default::default(),

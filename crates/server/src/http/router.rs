@@ -9,7 +9,7 @@ use super::{
     auth,
     routes::{
         bots, config, conversations, health, memory, oauth, openrouter, plugins, routines, runs,
-        skills, stubs, tasks, traces,
+        security, skills, stubs, tasks, traces,
     },
 };
 use crate::state::AppState;
@@ -107,6 +107,23 @@ pub fn build_router(state: AppState) -> Router {
             get(tasks::get).patch(tasks::update).delete(tasks::delete),
         )
         .route("/api/tasks/:id/cancel", post(tasks::cancel))
+        // 3-Zone Machine-Wide Sandbox checkpoints, grants, and pending approvals
+        .route("/api/security/checkpoints", get(security::list_checkpoints))
+        .route(
+            "/api/security/checkpoints/:id/restore",
+            post(security::restore_checkpoint),
+        )
+        .route(
+            "/api/security/grants",
+            get(security::list_grants)
+                .post(security::create_grant)
+                .delete(security::delete_grant),
+        )
+        .route("/api/security/pending", get(security::list_pending))
+        .route(
+            "/api/security/pending/:id/resolve",
+            post(security::resolve_pending),
+        )
         // Temporary empty-list stubs for unbuilt Desktop secondary panels
         .route("/api/attention", get(stubs::empty_items))
         .route("/api/spaces", get(stubs::empty_items))

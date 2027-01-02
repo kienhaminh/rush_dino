@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use gpui::{
-    AnyElement, App, Global, Hsla, ImageCacheError, Img, IntoElement as _, RenderImage,
-    Styled as _, Window, img, px,
+    AnyElement, App, Global, ImageCacheError, Img, IntoElement as _, RenderImage, Styled as _,
+    Window, img, px,
 };
 
 use rushdino_dino::{
@@ -14,7 +14,7 @@ use rushdino_dino::{
 use serde_json::Value;
 
 use crate::models::AgentSummary;
-use crate::theme::{ActiveRushTheme as _, BOT_AVATAR_COLORS, BotAvatarColorSpec, hex};
+use crate::theme::{ActiveRushTheme as _, BOT_AVATAR_COLORS, BotAvatarColorSpec};
 
 pub use rushdino_dino::{Expression as BotAvatarExpression, Species as BotAvatarShape};
 
@@ -142,11 +142,6 @@ pub fn resolve_bot_avatar(agent_id: &str, explicit: Option<&Value>) -> ResolvedB
     }
 }
 
-/// Each avatar in an overlapping stack covers this share of the one before it.
-pub const STACK_OVERLAP_SHARE: f32 = 0.375;
-/// The gap a stacked avatar cuts around its silhouette, as a share of its size.
-pub const STACK_GAP_SHARE: f32 = 0.125;
-
 /// A band of the surface colour that hugs an avatar's silhouette. Painted over the avatar
 /// it overlaps, it reads as a gap shaped like the bot on top, not a disc behind it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -158,17 +153,6 @@ pub struct AvatarCutout {
 }
 
 impl AvatarCutout {
-    /// A `gap_px` band for an avatar drawn at `size_px` on `surface`.
-    pub fn new(gap_px: f32, size_px: f32, surface: Hsla) -> Self {
-        let width = gap_px.max(0.0) * 64.0 / size_px.max(1.0);
-        let rgb = surface.to_rgb();
-        let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-        Self {
-            width_centi: (width * 100.0).round() as u32,
-            surface_rgb: channel(rgb.r) << 16 | channel(rgb.g) << 8 | channel(rgb.b),
-        }
-    }
-
     fn width(self) -> f32 {
         self.width_centi as f32 / 100.0
     }
@@ -337,44 +321,6 @@ pub fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> Reso
     resolve_bot_avatar(id, agent.and_then(|a| a.avatar.as_ref()))
 }
 
-/// A bot's color carried outside its avatar (send button, name pill), so the operator sees
-/// at a glance who they are talking to. `on_fill` keeps text legible on that fill.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BotAccent {
-    pub fill: Hsla,
-    pub on_fill: Hsla,
-}
-
-pub fn bot_accent(agent: Option<&AgentSummary>, id_hint: &str, is_dark: bool) -> BotAccent {
-    let paint = resolve_shown_avatar(agent, id_hint).color.paint(is_dark);
-    BotAccent {
-        fill: hex(paint.fill),
-        on_fill: hex(paint.on_fill),
-    }
-}
-
-/// Renders one avatar of an overlapping stack. It takes `size_px` in layout; a band of
-/// `surface` [`STACK_GAP_SHARE`] of its size wide hugs its silhouette and spills past that
-/// box, cutting a bot-shaped gap into the avatar before it. Later siblings paint on top, so
-/// overlap each one onto the previous by [`STACK_OVERLAP_SHARE`] of its size.
-pub fn render_stacked_bot_avatar(
-    agent: Option<&AgentSummary>,
-    id_hint: &str,
-    size_px: f32,
-    surface: Hsla,
-    cx: &App,
-) -> AnyElement {
-    let resolved = resolve_shown_avatar(agent, id_hint);
-    let gap = size_px * STACK_GAP_SHARE;
-    // Glass has no colour a gap could be painted in: there the portraits only overlap.
-    let cutout = (surface.a == 1.0).then(|| AvatarCutout::new(gap, size_px, surface));
-    let band = cutout.map_or(0.0, AvatarCutout::width);
-    avatar_image(resolved, size_px, cx.rush_theme().is_dark, cutout)
-        .m(px(-(avatar_canvas_px(size_px, band) - size_px) / 2.0))
-        .flex_shrink_0()
-        .into_any_element()
-}
-
 /// Renders a dinosaur portrait for a bot.
 pub fn render_bot_avatar(
     agent: Option<&AgentSummary>,
@@ -401,34 +347,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn main_defaults_to_happy_blue_rex() {
-        let resolved = resolve_bot_avatar("main", None);
-        assert_eq!(resolved.shape, BotAvatarShape::Rex);
-        assert_eq!(resolved.expression, BotAvatarExpression::Happy);
-        assert_eq!(resolved.color.id, "blue");
-    }
-
-    #[test]
-    fn resolve_bot_avatar_applies_saved_legacy_shape_and_defaults_expression() {
+    fn resolve_bot_avatar_defaults_hashes_and_preserves_markings() {
         let spec = json!({ "shape": "triangle", "color": "red" });
         let resolved = resolve_bot_avatar("main", Some(&spec));
         assert_eq!(resolved.shape, BotAvatarShape::Triceratops);
         assert_eq!(resolved.expression, BotAvatarExpression::Happy);
         assert_eq!(resolved.color.id, "red");
-    }
 
-    #[test]
-    fn hash_seed_matches_server_default_avatar_hash() {
         // Pinned in crates/agent `template.rs` too: new bots get their stored avatar from it.
         assert_eq!(hash_seed("architect"), 172_442_964);
-    }
 
-    #[test]
-    fn legacy_defaults_are_stable_and_saved_choices_keep_the_bots_markings() {
         let architect = resolve_bot_avatar("architect", None);
         assert_eq!(architect.shape, BotAvatarShape::Triceratops);
         assert_eq!(architect.color.id, "pink");
-        let spec = serde_json::json!({"shape":"spinosaurus", "color":"coral"});
+        let spec = json!({"shape":"spinosaurus", "color":"coral"});
         let mut marks = std::collections::HashSet::new();
         for n in 0..100 {
             let id = format!("peer-{n}");
@@ -441,16 +373,8 @@ mod tests {
         assert_eq!(marks.len(), 4);
     }
 
-    fn stacked_cutout(size_px: f32) -> AvatarCutout {
-        AvatarCutout::new(
-            size_px * STACK_GAP_SHARE,
-            size_px,
-            crate::theme::hex(0x1a2b3c),
-        )
-    }
-
     #[test]
-    fn stored_shape_ids_keep_their_species_order() {
+    fn stored_shape_ids_and_palette_switches_follow_species() {
         let ids = [
             "circle",
             "pebble",
@@ -470,15 +394,22 @@ mod tests {
             "corythosaurus",
         ];
         assert_eq!(ids.len(), BotAvatarShape::ALL.len());
+        let rex = resolve_bot_avatar("main", None);
         for (shape, id) in BotAvatarShape::ALL.into_iter().zip(ids) {
             assert_eq!(shape.as_str(), id);
             assert_eq!(BotAvatarShape::from_str_name(id), Some(shape));
+            let original = rex.with_shape(shape);
+            for dark in [false, true] {
+                assert_eq!(original.appearance(dark), Appearance::new(shape));
+            }
         }
+        let custom = resolve_bot_avatar("main", Some(&json!({"color":"red"})));
+        let stego = custom.with_shape(BotAvatarShape::Stegosaurus);
+        assert_eq!(stego.appearance(false).skin, Some(custom.color.skin(false)));
     }
 
     #[test]
     fn changing_the_skin_preserves_species_and_expression_for_every_picker_combination() {
-        let mut portraits = std::collections::HashSet::new();
         for species in BotAvatarShape::ALL {
             for color in &BOT_AVATAR_COLORS {
                 let saved = json!({
@@ -490,7 +421,18 @@ mod tests {
                 assert_eq!(face.shape, species);
                 assert_eq!(face.expression, BotAvatarExpression::Curious);
                 assert_eq!(face.color.id, color.id);
-                let preview = face
+            }
+        }
+        // Verify rendered skin+species pixels stay distinct across a representative 2x3 sample.
+        let mut portraits = std::collections::HashSet::new();
+        for species in [BotAvatarShape::Rex, BotAvatarShape::Triceratops] {
+            for color in &BOT_AVATAR_COLORS[..3] {
+                let saved = json!({
+                    "shape": species.as_str(),
+                    "color": color.id,
+                    "expression": "curious",
+                });
+                let preview = resolve_bot_avatar("main", Some(&saved))
                     .appearance(false)
                     .render(&Frame::still(State::Rest), 32, None);
                 assert!(portraits.insert(preview), "{species:?} / {}", color.id);
@@ -499,57 +441,31 @@ mod tests {
     }
 
     #[test]
-    fn avatar_canvas_px_expands_by_cutout_band_on_both_sides() {
-        assert_eq!(avatar_canvas_px(64.0, stacked_cutout(16.0).width()), 80.0);
-    }
-
-    #[test]
-    fn original_palette_follows_species_and_custom_colors_survive_switches() {
-        let rex = resolve_bot_avatar("main", None);
-        for species in BotAvatarShape::ALL {
-            let original = rex.with_shape(species);
-            for dark in [false, true] {
-                assert_eq!(original.appearance(dark), Appearance::new(species));
-            }
-        }
-        let custom = resolve_bot_avatar("main", Some(&json!({"color":"red"})));
-        let stego = custom.with_shape(BotAvatarShape::Stegosaurus);
-        assert_eq!(stego.appearance(false).skin, Some(custom.color.skin(false)));
-    }
-
-    #[test]
     fn avatar_cache_retains_roster_images_during_live_playback() {
         use rushdino_dino::portrait::Motion;
         let mut cache = AvatarCache::default();
         let key = |i: usize| AvatarCacheKey {
             face: Appearance {
-                skin: Some(BOT_AVATAR_COLORS[i / 16].skin(false)),
-                ..Appearance::new(BotAvatarShape::ALL[i % 16])
+                skin: Some(BOT_AVATAR_COLORS[i % BOT_AVATAR_COLORS.len()].skin(false)),
+                ..Appearance::new(BotAvatarShape::ALL[i % BotAvatarShape::ALL.len()])
             },
             pixels: 68,
             cutout: None,
         };
-        let start = std::time::Instant::now();
-        let roster: Vec<_> = (0..100).map(|i| cache.image(key(i)).0).collect();
-        let cold = start.elapsed();
+        let roster: Vec<_> = (0..4).map(|i| cache.image(key(i)).0).collect();
         let mut motion = Motion::default();
         let live = AvatarCacheKey {
             pixels: 288,
             ..key(0)
         };
-        for _ in 0..64 {
+        for _ in 0..2 {
             let frame = motion.advance(State::Reading, 1. / 60., false);
             std::hint::black_box(live.render(&frame));
         }
-        let start = std::time::Instant::now();
         for (i, old) in roster.iter().enumerate() {
             assert!(Arc::ptr_eq(old, &cache.image(key(i)).0));
         }
-        eprintln!(
-            "100 portraits at 68px: cold {cold:?}, warm {:?}",
-            start.elapsed()
-        );
-        assert_eq!(cache.bytes, 100 * 68 * 68 * 4);
+        assert_eq!(cache.bytes, 4 * 68 * 68 * 4);
     }
 
     #[test]

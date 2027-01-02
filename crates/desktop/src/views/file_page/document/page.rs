@@ -266,7 +266,6 @@ impl FilePage {
             });
             if let Some(rich) = self.document.rich.clone() {
                 self.set_rich_text(&rich, &earlier.text, cx);
-                self.track_markdown_draft(cx);
             }
         }
         self.save_document(cx);
@@ -373,10 +372,6 @@ impl FilePage {
             count => format!("{count} things in this page failed. First: {first}"),
         };
         let actions = vec![
-            ghost_button("file-page-ask")
-                .label("Ask the Team to Fix It")
-                .on_click(cx.listener(|this, _, window, cx| this.ask_for_a_fix(window, cx)))
-                .into_any_element(),
             action_icon("file-page-problems-hide", KitIcon::X, "Hide")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.document.page.problems_hidden = true;
@@ -410,18 +405,6 @@ impl FilePage {
             self.document.page.told(problem);
             cx.notify();
         }
-    }
-
-    /// Opens the team chat with the problems written out, for the user to send.
-    fn ask_for_a_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let problems = &self.document.page.problems;
-        let text = format!("Fix what fails in this page:\n{}", problems.join("\n"));
-        self.team
-            .update(cx, |team, cx| team.suggest(text, window, cx));
-        self.app_state.update(cx, |state, cx| {
-            state.file_panel = true;
-            cx.notify();
-        });
     }
 
     /// The running page. `None` leaves the file to its source.

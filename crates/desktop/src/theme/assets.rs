@@ -1,4 +1,4 @@
-//! App asset source: RushDino's own icons (status indicators and canvas cursors)
+//! App asset source: RushDino's own icons (canvas cursors)
 //! layered over the Lucide set from `gpui_kit_assets`.
 
 use std::borrow::Cow;
@@ -9,22 +9,6 @@ use gpui_kit_assets::AllAssets;
 /// Bundled RushDino icons, served at their `assets/` relative path.
 const RUSH_ICONS: &[(&str, &[u8])] = &[
     (
-        COLUMNS_3_FILL,
-        include_bytes!("../../assets/icons/columns-3-fill.svg"),
-    ),
-    (
-        SLIDERS_HORIZONTAL_FILL,
-        include_bytes!("../../assets/icons/sliders-horizontal-fill.svg"),
-    ),
-    (
-        CIRCLE_QUESTION_FILL,
-        include_bytes!("../../assets/icons/circle-question-fill.svg"),
-    ),
-    (
-        TRIANGLE_ALERT_FILL,
-        include_bytes!("../../assets/icons/triangle-alert-fill.svg"),
-    ),
-    (
         CURSOR_FILL,
         include_bytes!("../../assets/icons/cursor-fill.svg"),
     ),
@@ -34,10 +18,6 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
     ),
 ];
 
-pub const COLUMNS_3_FILL: &str = "icons/columns-3-fill.svg";
-pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
-pub const CIRCLE_QUESTION_FILL: &str = "icons/circle-question-fill.svg";
-pub const TRIANGLE_ALERT_FILL: &str = "icons/triangle-alert-fill.svg";
 /// A bot's cursor on a canvas: the arrow, and the halo drawn under it.
 pub const CURSOR_FILL: &str = "icons/cursor-fill.svg";
 pub const CURSOR_OUTLINE: &str = "icons/cursor-outline.svg";
@@ -81,12 +61,7 @@ mod tests {
 
     #[test]
     fn rush_icons_load_and_lucide_still_resolves() {
-        for path in [
-            COLUMNS_3_FILL,
-            SLIDERS_HORIZONTAL_FILL,
-            CIRCLE_QUESTION_FILL,
-            TRIANGLE_ALERT_FILL,
-        ] {
+        for path in [CURSOR_FILL, CURSOR_OUTLINE] {
             let bytes = RushAssets.load(path).unwrap().expect(path);
             assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
         }

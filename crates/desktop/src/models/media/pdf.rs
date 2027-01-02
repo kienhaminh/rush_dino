@@ -151,13 +151,9 @@ mod tests {
         assert_eq!(at(20, 20), [0, 0, 255, 255], "red, blue first");
         assert_eq!(at(180, 380), [255, 255, 255, 255]);
         assert!(document.draw(2, 200.0).is_err());
-    }
 
-    #[test]
-    fn a_file_that_is_no_pdf_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fake.pdf");
-        std::fs::write(&path, b"hello").unwrap();
-        assert!(read(&path).is_err());
+        let fake = dir.path().join("fake.pdf");
+        std::fs::write(&fake, b"hello").unwrap();
+        assert!(read(&fake).is_err());
     }
 }

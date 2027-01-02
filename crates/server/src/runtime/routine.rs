@@ -11,6 +11,7 @@ use rushdino_agent::{
     plugin::format_skills_block,
     react_loop::LoopConfig,
     routine::RoutineRun,
+    sandbox::TurnSandboxRequest,
     session::{CompactionConfig, Session},
     trace::TraceScope,
 };
@@ -140,7 +141,24 @@ pub(crate) async fn run_routine(state: &AppState, routine_id: &str) -> Result<Ro
         .with_memory_context(format_memory_block(&rules))
         .with_skills_context(format_skills_block(&active_skills));
 
-    let registry = build_core_registry(state, &bot.id, &bg_session_id, None, None);
+    let turn_sandbox = state
+        .sandbox
+        .for_turn(TurnSandboxRequest {
+            run_id: run.id.clone(),
+            bot_id: bot.id.clone(),
+            conversation_id: bg_session_id.clone(),
+            operator_text: None,
+            strict_background: true,
+        })
+        .await?;
+    let registry = build_core_registry(
+        state,
+        &bot.id,
+        &bg_session_id,
+        None,
+        None,
+        Some(turn_sandbox),
+    );
     let trigger = routine.trigger_prompt(last_summary.as_deref());
     let loop_cfg = LoopConfig {
         model: resolved.model_name.clone(),

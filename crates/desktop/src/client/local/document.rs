@@ -1,12 +1,8 @@
-//! PDF and Office files in My Space for bots: what they say, read in parts as other text is, and
-//! how a page of a PDF looks.
-use super::{disk, text_part};
-use crate::{
-    models::{
-        media::{office, pdf},
-        spaces::FileKind,
-    },
-    runtime::sandbox::Seen,
+//! PDF and Office files in Space: what they say as text and how their cover page looks.
+use super::disk;
+use crate::models::{
+    media::{office, pdf},
+    spaces::FileKind,
 };
 use rushdino_documents::DocumentKind;
 use std::{
@@ -58,7 +54,7 @@ pub(in crate::client) fn text(root: &Path, path: &str) -> Result<Arc<str>, Strin
     if disk::contains_secret(&text) {
         return Err("File contains private credentials".into());
     }
-    let text: Arc<str> = text_part::wrapped(&text, MAX_LINE).into();
+    let text: Arc<str> = wrapped(&text, MAX_LINE).into();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     *last = Some((version, text.clone()));
     Ok(text)
@@ -90,30 +86,22 @@ fn too_large() -> String {
     format!("File exceeds {} MiB", MAX_FILE / 1024 / 1024)
 }
 
-/// The line, from 0, where page, slide or sheet `number` begins.
-pub(in crate::client) fn line_of_page(text: &str, number: u32) -> Result<usize, String> {
-    let mut last = 0;
-    for (at, line) in text.lines().enumerate() {
-        let Some(mark) = line
-            .strip_prefix("--- ")
-            .and_then(|line| line.strip_suffix(" ---"))
-        else {
-            continue;
-        };
-        // "Page 3 of 12", "Slide 3 of 12 (hidden)" or "Sheet "Name" (3 of 12)".
-        let found = mark.match_indices(" of ").find_map(|(at, _)| {
-            let digits = mark[..at].rsplit([' ', '(']).next()?;
-            digits.parse::<u32>().ok()
-        });
-        if found == Some(number) {
-            return Ok(at);
+/// Wraps lines longer than `most` bytes at a nearby space without losing content.
+fn wrapped(text: &str, most: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut rest = line;
+        while rest.trim_end_matches('\n').len() > most {
+            let end = rest.floor_char_boundary(most);
+            let space = rest[..end].rfind([' ', '\t']).filter(|at| at * 2 > most);
+            let (now, then) = rest.split_at(space.map_or(end, |at| at + 1));
+            out.push_str(now);
+            out.push('\n');
+            rest = then;
         }
-        last = last.max(found.unwrap_or(0));
+        out.push_str(rest);
     }
-    Err(match last {
-        0 => "The file has no pages, slides or sheets to go to: use offset".into(),
-        last => format!("The file has {last} pages, slides or sheets, and no {number}"),
-    })
+    out
 }
 
 fn read_pdf(root: &Path, path: &str) -> Result<pdf::Document, String> {
@@ -161,35 +149,6 @@ pub(in crate::client) fn cover(
         page = image::imageops::crop_imm(&page, 0, 0, page.width(), height).to_image();
     }
     Ok((crate::models::media::picture::drawable(page), revision.2))
-}
-
-/// Page `number` (from 1) of the PDF at `path`, `width` pixels wide, from `top` down.
-pub(in crate::client) fn look(
-    root: &Path,
-    path: &str,
-    number: u32,
-    (width, height, top): (u32, u32, u32),
-) -> Result<Seen, String> {
-    let document = read_pdf(root, path)?;
-    let count = document.pages.len();
-    let index = number as usize - 1;
-    if index >= count {
-        return Err(format!("The PDF has {count} pages, and no page {number}"));
-    }
-    let page = document.picture(index, width as f32)?;
-    let page_height = page.height();
-    let top = top.min(page_height.saturating_sub(1));
-    let height = height.min(page_height - top);
-    let part = image::imageops::crop_imm(&page, 0, top, page.width(), height).to_image();
-    let mut picture = std::io::Cursor::new(Vec::new());
-    part.write_to(&mut picture, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    Ok(Seen {
-        picture: picture.into_inner(),
-        told: None,
-        page_height,
-        problems: Vec::new(),
-    })
 }
 
 #[cfg(test)]
@@ -243,40 +202,21 @@ mod tests {
     }
 
     #[test]
-    fn line_of_page_locates_page_slide_and_sheet_headers_by_number() {
-        let text = "--- Page 1 of 12 ---\nof 3 ---\n--- Page 12 of 12 ---\n\
-            --- Slide 2 of 9 (hidden) ---\n--- Sheet \"3 of a (kind\" (4 of 5, hidden) ---";
-        assert_eq!(line_of_page(text, 1), Ok(0));
-        assert_eq!(line_of_page(text, 12), Ok(2));
-        assert_eq!(line_of_page(text, 2), Ok(3));
-        assert_eq!(line_of_page(text, 4), Ok(4));
-        assert!(line_of_page(text, 7).unwrap_err().contains("12"));
-        assert!(line_of_page("no pages", 1).is_err());
+    fn wrapped_breaks_long_utf8_lines_at_spaces_without_losing_content() {
+        let text = format!("short\n{}\n{}\nend", "chữ và ".repeat(300), "đ".repeat(500));
+        let out = wrapped(&text, 100);
+        assert!(out.lines().all(|line| line.len() <= 100));
+        assert_eq!(out.replace('\n', ""), text.replace('\n', ""));
+        assert!(out.lines().nth(1).unwrap().ends_with("và "));
     }
 
-    // Failure cases: a page comes in the size of its paper and cannot be read, or the part under
-    // the window cannot be reached.
     #[test]
-    fn pdf_cover_and_look_render_full_and_cropped_page_viewports() {
+    fn pdf_cover_renders_first_page_thumbnail() {
         let (_folder, root) = folder();
         std::fs::write(root.join("a.pdf"), minimal_pdf("Hello")).unwrap();
-        let size = |seen: &Seen| {
-            let picture = image::load_from_memory(&seen.picture).unwrap();
-            (picture.width(), picture.height())
-        };
         let (preview, _) = cover(&root, "a.pdf").unwrap();
         let bounds = preview.size(0);
         assert_eq!((bounds.width.0, bounds.height.0), (964, 512));
         assert!(preview.as_bytes(0).unwrap().iter().any(|&v| v < 128));
-        let whole = look(&root, "a.pdf", 1, (1224, 1920, 0)).unwrap();
-        assert_eq!((size(&whole), whole.page_height), ((1224, 1584), 1584));
-        let end = look(&root, "a.pdf", 1, (1224, 1000, 1500)).unwrap();
-        assert_eq!((size(&end), end.page_height), ((1224, 84), 1584));
-        let ink = |seen: &Seen| {
-            let picture = image::load_from_memory(&seen.picture).unwrap().to_luma8();
-            picture.pixels().filter(|pixel| pixel.0[0] < 128).count()
-        };
-        assert!(ink(&whole) > 50 && ink(&end) == 0);
-        assert!(look(&root, "a.pdf", 2, (1224, 900, 0)).is_err());
     }
 }

@@ -45,23 +45,3 @@ pub(super) fn set_background(child: &Child, low: bool) {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn set_background(_: &Child, _: bool) {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preview_priority_follows_only_its_editor_and_only_on_changes() {
-        let editor = PlaybackPressure::default();
-        let worker = editor.clone();
-        let mut background = false;
-        assert_eq!(worker.change(&mut background), None);
-        editor.set(true);
-        assert_eq!(worker.change(&mut background), Some(true));
-        assert_eq!(worker.change(&mut background), None);
-        assert_eq!(PlaybackPressure::default().change(&mut false), None);
-        editor.set(false);
-        assert_eq!(worker.change(&mut background), Some(false));
-        assert_eq!(worker.change(&mut background), None);
-    }
-}

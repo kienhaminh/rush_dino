@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
+    helpers::path::{display_relative, resolve_for_write, resolve_machine_path},
     react_loop::ToolOutput,
+    sandbox::{AccessDecision, TurnSandbox},
     tool_registry::{Tool, parse_args},
 };
-
-use crate::helpers::path::{display_relative, resolve_for_write};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,17 +19,24 @@ struct WriteFileArgs {
     content: String,
 }
 
-/// Writes UTF-8 text content to a file inside the configured workspace root, creating missing
-/// parent directories as needed.
+/// Writes UTF-8 text content to a file inside the configured workspace root (or sandbox-allowed
+/// path), creating missing parent directories as needed.
 pub struct WriteFileTool {
     root_dir: PathBuf,
+    sandbox: Option<TurnSandbox>,
 }
 
 impl WriteFileTool {
     pub fn new(root_dir: impl Into<PathBuf>) -> Self {
         Self {
             root_dir: root_dir.into(),
+            sandbox: None,
         }
+    }
+
+    pub fn with_sandbox(mut self, sandbox: TurnSandbox) -> Self {
+        self.sandbox = Some(sandbox);
+        self
     }
 }
 
@@ -66,9 +73,41 @@ impl Tool for WriteFileTool {
             Ok(v) => v,
             Err(err) => return err,
         };
-        let path = match resolve_for_write(&self.root_dir, &parsed.path) {
-            Ok(p) => p,
-            Err(msg) => return ToolOutput::err(msg),
+        let path = if let Some(sandbox) = &self.sandbox {
+            let resolved = match resolve_machine_path(&self.root_dir, &parsed.path) {
+                Ok(p) => p,
+                Err(msg) => return ToolOutput::err(msg),
+            };
+            match sandbox.check_write(&resolved) {
+                AccessDecision::Allow => {
+                    let _ = sandbox.snapshot_before_write(&resolved).await;
+                    resolved
+                }
+                AccessDecision::Deny { reason, .. } => {
+                    return ToolOutput::err(format!(
+                        "Zone 0 sandbox denied writing '{}': {reason}. This path is protected and cannot be modified.",
+                        parsed.path
+                    ));
+                }
+                AccessDecision::NeedsGrant {
+                    kind,
+                    value,
+                    reason,
+                } => {
+                    let _ = sandbox.record_pending(kind, &value, &reason).await;
+                    return ToolOutput::err(format!(
+                        "Sandbox protected folder: cannot write '{}' ({reason}). \
+                         A pending approval request was recorded for '{value}'. \
+                         Ask the Operator for permission in Settings › Sandbox or by naming the path in chat.",
+                        parsed.path
+                    ));
+                }
+            }
+        } else {
+            match resolve_for_write(&self.root_dir, &parsed.path) {
+                Ok(p) => p,
+                Err(msg) => return ToolOutput::err(msg),
+            }
         };
         let parent = path.parent().unwrap_or(&self.root_dir);
         if let Err(e) = tokio::fs::create_dir_all(parent).await {

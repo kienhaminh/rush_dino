@@ -1,5 +1,4 @@
 mod app;
-pub(crate) mod background;
 mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;
@@ -18,8 +17,7 @@ mod sandbox_tests;
 #[cfg(test)]
 mod settings_tests;
 
-use providers::{cli_install, subscription_oauth};
-use server::{devices, export_chats, move_data};
+use providers::subscription_oauth;
 use std::collections::HashMap;
 
 use gpui::{
@@ -36,8 +34,8 @@ use gpui_component::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::client::openrouter_oauth::OpenRouterCallbackListener;
-use crate::models::{CliProviderStatus, ProviderProfileSummary};
+use crate::client::loopback_redirect::{LoopbackRedirect, OPENROUTER_CALLBACK_TIMEOUT};
+use crate::models::ProviderProfileSummary;
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, TYPE_MICRO};
@@ -95,18 +93,6 @@ pub(crate) fn should_reload_on_settings_observe(
 
 pub(crate) use crate::state::{ConnectionChange, classify_connection_change};
 
-// A visit ends when Providers closes or the connection drops. Record it before
-// issuing requests so their AppState notifications cannot trigger a refresh loop.
-fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
-    let current = (state.api.is_some()
-        && state.server_status.is_ready()
-        && state.active_section == NavSection::Settings
-        && state.active_settings_section == SettingsSectionKind::Providers)
-        .then_some(state.connection_generation);
-    let last = std::mem::replace(previous, current);
-    current.is_some() && last != current
-}
-
 pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
@@ -122,37 +108,8 @@ pub struct SettingsView {
     // Connectors: the operator's MCP servers
     pub(crate) connectors: connectors::ConnectorsState,
 
-    // Server -> Computers (remote servers only)
-    pub(crate) devices: devices::DevicesState,
-
     // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
     pub(crate) sandbox: sandbox::SandboxState,
-
-    // Background: heartbeat, deterministic watchdog, goals, and Board follow-ups
-    pub(crate) background: background::BackgroundState,
-
-    // Server -> Move data: the dialog, while it is open
-    pub(crate) move_data: Option<move_data::MoveData>,
-    /// The Export chats dialog, while it is open.
-    pub(crate) export_chats: Option<export_chats::ExportChats>,
-
-    // Server -> Version lives in `AppState.updates`, shared with the footer's update button.
-
-    // App -> Version: the desktop update lives in `AppState.updates` too.
-
-    // Providers -> Auto-detected CLIs (`None` until the first load)
-    pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
-    pub(crate) cli_providers_loading: bool,
-    /// A look for CLIs was asked for while one was under way: look again once it ends.
-    pub(crate) cli_providers_again: bool,
-    pub(crate) cli_providers_feedback: Option<(String, bool)>,
-    /// The CLI install running on the server, or the last one that failed.
-    pub(crate) cli_install: Option<cli_install::CliInstall>,
-    /// The install or sign-in dialog a CLI row opened, and whether its command was copied.
-    pub(crate) cli_dialog: Option<cli_install::CliDialog>,
-    pub(crate) cli_command_copied: bool,
-    /// A CLI's own sign-in started from its dialog, while the dialog shows it.
-    pub(crate) cli_sign_in: Option<cli_install::CliSignIn>,
 
     // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -162,8 +119,6 @@ pub struct SettingsView {
     dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
-    /// Providers: the accounts opened to every quota window, by [`providers::Account::key`].
-    pub(crate) expanded_accounts: std::collections::HashSet<String>,
 
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
@@ -179,7 +134,6 @@ pub struct SettingsView {
     snapshot_scroll_to_bottom: bool,
 
     was_on_settings: bool,
-    models_visit: Option<u64>,
     last_connection_generation: u64,
     last_server_identity: Option<crate::state::ServerIdentity>,
     loaded_for_generation: Option<u64>,
@@ -245,7 +199,7 @@ impl SettingsView {
                     this.last_connection_generation = next_gen;
                     this.loaded_for_generation = None;
                     this.reset_cached_server_data();
-                    this.hydrate_from_cache(next_identity.as_ref(), cx);
+                    this.hydrate_from_cache(next_identity.as_ref());
                 }
                 ConnectionChange::ReconnectedSameServer => {
                     this.last_connection_generation = next_gen;
@@ -267,7 +221,6 @@ impl SettingsView {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
-            this.refresh_models_on_entry(cx);
             if on_settings || change != ConnectionChange::None {
                 cx.notify();
             }
@@ -285,26 +238,13 @@ impl SettingsView {
             loading_data: false,
             config_error: None,
             connectors,
-            devices: Default::default(),
             sandbox: Default::default(),
-            background: Default::default(),
-            move_data: None,
-            export_chats: None,
-            cli_providers: None,
-            cli_providers_loading: false,
-            cli_providers_again: false,
-            cli_providers_feedback: None,
-            cli_install: None,
-            cli_dialog: None,
-            cli_command_copied: false,
-            cli_sign_in: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
             dialog_open: false,
             dialog_kind: None,
             saving_credentials: false,
             credentials_feedback: None,
-            expanded_accounts: Default::default(),
             oauth_session: None,
             oauth_busy: false,
             add_subscription: None,
@@ -316,7 +256,6 @@ impl SettingsView {
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
             was_on_settings: initial_on_settings,
-            models_visit: None,
             last_connection_generation: initial_gen,
             last_server_identity: initial_identity.clone(),
             loaded_for_generation: None,
@@ -324,15 +263,13 @@ impl SettingsView {
             _subscriptions: subscriptions,
         };
 
-        view.hydrate_from_cache(initial_identity.as_ref(), cx);
+        view.hydrate_from_cache(initial_identity.as_ref());
 
         if initial_api_ready && initial_on_settings {
             view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
-        view.refresh_models_on_entry(cx);
         view.start_connectors_refresh(cx);
-        view.start_devices_refresh(cx);
 
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
@@ -355,7 +292,6 @@ impl SettingsView {
             if let Some(auth) = fixture.server_auth {
                 view.connectors.custom_auth = auth;
             }
-            // The edit dialog opens with the server's address filled in.
             if let Some(connectors::Panel::Edit(name)) = view.connectors.panel.clone()
                 && let Some(url) = view.connectors.connector(&name).map(|c| c.url.clone())
             {
@@ -363,42 +299,12 @@ impl SettingsView {
                     .url_input
                     .update(cx, |input, cx| input.set_value(url, window, cx));
             }
-            if let Some(clis) = fixture.cli_providers {
-                view.cli_providers = Some(clis);
-            }
-            view.cli_dialog = fixture.cli_dialog.map(|(id, install)| {
-                if install {
-                    cli_install::CliDialog::Install(id.to_owned())
-                } else {
-                    cli_install::CliDialog::SignIn(id.to_owned())
-                }
-            });
-            view.cli_install =
-                fixture
-                    .cli_install
-                    .map(|(cli, state, message)| cli_install::CliInstall {
-                        id: "fixture".to_owned(),
-                        cli: cli.to_owned(),
-                        state: state.to_owned(),
-                        message: Some(message.to_owned()),
-                    });
-            view.cli_sign_in = fixture.cli_sign_in.map(|session| cli_install::CliSignIn {
-                token: 0,
-                cli: session.cli.clone(),
-                session: Some(session),
-                code_input: cx.new(|cx| {
-                    InputState::new(window, cx).placeholder("Paste the code from the sign-in page")
-                }),
-                busy: false,
-                error: None,
-            });
             if let Some(credentials) = fixture.credentials {
                 view.credentials = Some(credentials);
             }
             if let Some(profiles) = fixture.profiles {
                 view.profiles = profiles;
             }
-            view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
             if let Some((kind, name)) = fixture.add_subscription
                 && let Some(provider) = providers::PROVIDERS.into_iter().find(|p| p.kind == kind)
             {
@@ -416,33 +322,16 @@ impl SettingsView {
                     input,
                 ));
             }
-            if let Some(update_status) = fixture.update_status {
-                view.app_state
-                    .update(cx, |s, _| s.updates.server_status = Some(update_status));
-            }
-            if let Some(devices) = fixture.devices {
-                view.devices.blocked = devices::parse_blocked(&devices);
-                view.devices.list = Some(devices::parse_devices(&devices));
-            }
-            if let Some(requests) = fixture.pair_requests {
-                view.devices.requests = devices::parse_pair_requests(&requests);
-            }
             if let Some(checkpoints) = fixture.checkpoints {
                 view.sandbox.checkpoints = Some(sandbox::parse_checkpoints(&checkpoints));
             }
             if let Some(grants) = fixture.grants {
                 view.sandbox.grants = Some(sandbox::parse_grants(&grants));
             }
+            if let Some(pending) = fixture.pending {
+                view.sandbox.pending = Some(sandbox::parse_pending(&pending));
+            }
             view.sandbox.confirm_undo = fixture.checkpoint_undoing;
-            view.move_data = fixture.move_data.map(move_data::from_fixture);
-            view.export_chats = fixture.export_chats.map(export_chats::from_fixture);
-            view.notify_background_move(window.window_handle(), cx);
-            view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
-                code,
-                made_at: std::time::Instant::now(),
-                expires_in_secs: 900,
-                copied: false,
-            });
         }
 
         view
@@ -522,29 +411,18 @@ impl SettingsView {
         self.cancel_oauth_background();
         self.loading_data = false;
         self.connectors.loading = false;
-        self.devices.clear_loading();
         self.sandbox.loading = false;
-        self.background.loading = false;
-        self.cli_providers_loading = false;
-        self.cli_providers_again = false;
     }
 
-    fn hydrate_from_cache(
-        &mut self,
-        identity: Option<&crate::state::ServerIdentity>,
-        cx: &mut Context<Self>,
-    ) {
+    fn hydrate_from_cache(&mut self, identity: Option<&crate::state::ServerIdentity>) {
         #[cfg(feature = "visual-snapshot")]
         if snapshot::current().is_some() {
             return;
         }
-        let Some(entry) = identity.and_then(crate::client::cache::settings::load_entry) else {
+        let Some(entry) = identity.map(crate::client::cache::app::load_settings) else {
             return;
         };
         if let Some(cfg) = entry.config {
-            if let Ok(policy) = background::parse_runtime_policy(&cfg) {
-                self.background.policy = Some(Ok(policy));
-            }
             self.config = Some(cfg);
         }
         if let Some(host) = entry.server_host {
@@ -556,18 +434,6 @@ impl SettingsView {
         if let Some(profiles) = entry.profiles {
             self.profiles = profiles;
         }
-        if let Some(clis) = entry.cli_providers {
-            self.cli_providers = Some(Ok(clis));
-        }
-        if let Some(subs) = entry.subscriptions
-            && self.app_state.read(cx).subscriptions.is_empty()
-        {
-            self.app_state.update(cx, |s, _| {
-                if s.subscriptions.is_empty() {
-                    s.subscriptions = subs;
-                }
-            });
-        }
         if let Some(val) = entry.connectors_status
             && let Ok(list) = connectors::parse_connectors(&val)
         {
@@ -575,15 +441,6 @@ impl SettingsView {
         }
         if let Some(val) = entry.connectors_presets {
             self.connectors.presets = connectors::parse_presets(&val);
-        }
-        if let Some(val) = entry.devices
-            && let Ok(list) = devices::parse_devices(&val)
-        {
-            self.devices.list = Some(Ok(list));
-            self.devices.blocked = devices::parse_blocked(&val);
-        }
-        if let Some(val) = entry.pair_requests {
-            self.devices.requests = devices::parse_pair_requests(&val);
         }
         if let Some(val) = entry.sandbox_checkpoints
             && let Ok(list) = sandbox::parse_checkpoints(&val)
@@ -595,22 +452,12 @@ impl SettingsView {
         {
             self.sandbox.grants = Some(Ok(list));
         }
-        if let Some(val) = entry.background_status
-            && let Ok(status) = background::parse_status(&val)
-        {
-            self.background.status = Some(Ok(status));
-        }
-        if let Some(val) = entry.heartbeat_settings
-            && let Ok(settings) = background::parse_settings(&val)
-        {
-            self.background.settings = Some(Ok(settings));
-        }
     }
 
     pub(crate) fn persist_settings_cache(
         &self,
         cx: &gpui::App,
-        mutate: impl FnOnce(&mut crate::client::cache::settings::CachedSettingsEntry),
+        mutate: impl FnOnce(&mut crate::client::cache::app::SettingsCache),
     ) {
         #[cfg(feature = "visual-snapshot")]
         if snapshot::current().is_some() {
@@ -621,7 +468,7 @@ impl SettingsView {
             return;
         };
         let rt = state.runtime().clone();
-        crate::client::cache::settings::update_entry(&identity, rt.handle(), mutate);
+        crate::client::cache::app::update_settings(&identity, rt.handle(), mutate);
     }
 
     fn reset_cached_server_data(&mut self) {
@@ -633,16 +480,7 @@ impl SettingsView {
         self.loading_data = false;
         self.config_error = None;
         self.connectors.reset();
-        self.devices = Default::default();
         self.sandbox = Default::default();
-        self.background = Default::default();
-        self.cli_providers = None;
-        self.cli_providers_loading = false;
-        self.cli_providers_again = false;
-        self.cli_providers_feedback = None;
-        self.cli_install = None;
-        self.cli_dialog = None;
-        self.cli_sign_in = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -660,11 +498,7 @@ impl SettingsView {
         self.loading_data = true;
         self.app_state.update(cx, |s, cx| s.refresh_updates(cx));
         self.refresh_connectors(cx);
-        if devices::devices_visible(self.app_state.read(cx)) {
-            self.refresh_devices(cx);
-        }
         self.refresh_sandbox(cx);
-        self.refresh_background_with_config(false, cx);
 
         self.spawn_api(
             cx,
@@ -688,10 +522,6 @@ impl SettingsView {
                 match config_res {
                     Ok(cfg) => {
                         view.config_error = None;
-                        view.background.policy = crate::models::keep_loaded(
-                            view.background.policy.take(),
-                            background::parse_runtime_policy(&cfg),
-                        );
                         cached_cfg = Some(cfg.clone());
                         view.config = Some(cfg);
                     }
@@ -732,78 +562,6 @@ impl SettingsView {
                             entry.server_host = Some(host);
                         }
                     });
-                }
-            },
-        );
-    }
-
-    fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
-        if entered_providers(&mut self.models_visit, self.app_state.read(cx)) {
-            self.refresh_models(false, cx);
-        }
-    }
-
-    /// Looks for the coding agent CLIs where the server runs (this computer or the server's
-    /// machine) and reads usage again; a remote server's health too.
-    fn refresh_models(&mut self, force: bool, cx: &mut Context<Self>) {
-        if self.app_state.read(cx).server_is_remote() {
-            self.app_state
-                .update(cx, |state, cx| state.refresh_health(cx));
-        }
-        self.load_cli_providers_and_usage(force, cx);
-    }
-
-    pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
-        self.load_cli_providers_and_usage(true, cx);
-    }
-
-    // Opening Providers uses the server cache. Only explicit checks and setup
-    // completions need a fresh probe, even if they race a cached read.
-    fn load_cli_providers_and_usage(&mut self, force: bool, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.cli_providers_loading {
-            self.cli_providers_again |= force;
-            return;
-        }
-        let conn_gen = self.last_connection_generation;
-        self.cli_providers_loading = true;
-        self.cli_providers_again = false;
-        self.cli_providers_feedback = None;
-        cx.notify();
-
-        self.spawn_api(
-            cx,
-            async move {
-                if force {
-                    api.refresh_cli_providers().await
-                } else {
-                    api.get_cli_providers().await
-                }
-            },
-            move |view, res, cx| {
-                if view.last_connection_generation != conn_gen {
-                    return;
-                }
-                view.cli_providers_loading = false;
-                match res {
-                    Ok(clis) => {
-                        let cached_clis = clis.clone();
-                        view.cli_providers = Some(Ok(clis));
-                        view.persist_settings_cache(cx, |entry| {
-                            entry.cli_providers = Some(cached_clis);
-                        });
-                        view.settle_cli_install();
-                    }
-                    Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
-                        view.cli_providers_feedback = Some((err.message, true));
-                    }
-                    Err(err) => view.cli_providers = Some(Err(err.message)),
-                }
-                view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
-                if std::mem::take(&mut view.cli_providers_again) {
-                    view.refresh_cli_providers_and_usage(cx);
                 }
             },
         );
@@ -889,7 +647,6 @@ impl SettingsView {
                                 Some(("Credentials updated.".to_owned(), false));
                             view.hide_note_later(|v| Some(&mut v.credentials_feedback), cx);
                             view.app_state.update(cx, |s, cx| {
-                                s.refresh_usage(cx);
                                 s.force_refresh_setup_catalog(cx);
                             });
                             if existing_or_id_was_none {
@@ -922,7 +679,6 @@ impl SettingsView {
                         view.credentials_feedback =
                             Some(("Credentials updated.".to_owned(), false));
                         view.hide_note_later(|v| Some(&mut v.credentials_feedback), cx);
-                        view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
                     }
                     Err(err) => {
                         view.credentials_feedback = Some((err.message, true));
@@ -950,8 +706,8 @@ impl SettingsView {
         self.spawn_api(
             cx,
             async move {
-                let listener = OpenRouterCallbackListener::bind().await?;
-                let callback_url = listener.callback_url();
+                let listener = LoopbackRedirect::bind_openrouter().await?;
+                let callback_url = listener.redirect_uri();
                 let state = uuid::Uuid::new_v4().to_string();
 
                 let start_resp: StartOpenRouterResponse = api
@@ -992,7 +748,7 @@ impl SettingsView {
 
     fn wait_openrouter_callback(
         &mut self,
-        listener: OpenRouterCallbackListener,
+        listener: LoopbackRedirect,
         session_id: String,
         cx: &mut Context<Self>,
     ) {
@@ -1006,7 +762,10 @@ impl SettingsView {
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
             let res = async {
-                let Some(redirect_url) = listener.wait_for_redirect(cancel_rx).await? else {
+                let Some(redirect_url) = listener
+                    .wait(cancel_rx, OPENROUTER_CALLBACK_TIMEOUT)
+                    .await?
+                else {
                     return Ok::<_, crate::client::ApiError>(false);
                 };
                 let _: Value = api
@@ -1092,11 +851,7 @@ impl SettingsView {
             SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
                 self.refresh_connectors(cx)
             }
-            SettingsSectionKind::Server if devices::devices_visible(self.app_state.read(cx)) => {
-                self.refresh_devices(cx)
-            }
             SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
-            SettingsSectionKind::Background => self.refresh_background(cx),
             _ => {}
         }
         self.connectors.panel = None;
@@ -1106,17 +861,18 @@ impl SettingsView {
     }
 
     /// The app sidebar's body while Settings shows: "Back to App", then the settings pages, Providers
-    /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
+    /// first (it is what chat needs).
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let active = state.active_settings_section;
-        let waiting_computers = if devices::devices_visible(state) {
-            self.devices.requests.len()
-        } else {
-            0
-        };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
+        let waiting_sandbox = self
+            .sandbox
+            .pending
+            .as_ref()
+            .and_then(|list| list.as_ref().ok())
+            .map_or(0, Vec::len);
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 6] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -1139,25 +895,18 @@ impl SettingsView {
                 0,
             ),
             (
-                SettingsSectionKind::Background,
-                "settings-nav-background",
-                "Background",
-                Icon::new(KitIcon::Activity),
-                0,
-            ),
-            (
                 SettingsSectionKind::Sandbox,
                 "settings-nav-sandbox",
                 "Sandbox",
                 Icon::new(KitIcon::ShieldCheck),
-                0,
+                waiting_sandbox,
             ),
             (
                 SettingsSectionKind::Server,
                 "settings-nav-server",
                 "Server",
                 Icon::new(KitIcon::Server),
-                waiting_computers,
+                0,
             ),
             (
                 SettingsSectionKind::App,
@@ -1248,9 +997,6 @@ impl Render for SettingsView {
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
             SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
-            SettingsSectionKind::Background => {
-                background::render_background_section(self, &rush, cx)
-            }
         };
 
         #[cfg(feature = "visual-snapshot")]

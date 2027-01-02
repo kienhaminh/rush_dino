@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[lib]
+doctest = false
+
 # Pure-Rust Intelligent UI engine: streaming JSX parser, sandboxed evaluator,
 # hook state reconciler, and Virtual Native Tree IR for RushDino Desktop.
 [dependencies]

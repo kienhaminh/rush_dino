@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn a_free_catalog_model_is_tagged_once() {
+    fn catalog_models_format_display_names_and_free_tags() {
         let parse = |v: serde_json::Value| serde_json::from_value::<AvailableModel>(v).unwrap();
         let free =
             parse(serde_json::json!({ "id": "big-pickle", "name": "Big Pickle", "is_free": true }));
@@ -273,6 +273,16 @@ mod tests {
         assert_eq!(parse(named).label(), "Qwen3 Coder");
         assert!(!parse(serde_json::json!({ "id": "gpt", "is_free": false })).is_free());
         assert!(!parse(serde_json::json!({ "id": "gpt" })).is_free());
+
+        for (id, name, expected) in [
+            ("claude-sonnet-4-5-20250929", None, "Claude Sonnet 4.5"),
+            ("openai/gpt-5-mini", None, "GPT 5 Mini"),
+            ("deepseek-chat:free", None, "DeepSeek Chat (FREE)"),
+            ("x", Some("Google: Gemini 2.5 Pro"), "Gemini 2.5 Pro"),
+            ("x", Some("GPT-6.2 Sol"), "GPT-6.2 Sol"),
+        ] {
+            assert_eq!(model_display_name(id, name), expected, "{id}");
+        }
     }
 
     #[test]
@@ -290,58 +300,36 @@ mod tests {
             ),
             (Some("codex"), Some("gpt"), Some("high"))
         );
-        AgentSetupPatch::model("main", "codex", "gpt")
-            .clearing_effort()
-            .apply_to(&mut agent);
+        let cleared = AgentSetupPatch::model("main", "codex", "gpt").clearing_effort();
+        assert_eq!(serde_json::to_value(&cleared).unwrap()["effort"], "");
+        cleared.apply_to(&mut agent);
         assert_eq!(agent.effort, None);
     }
 
     #[test]
-    fn model_display_name_matches_the_web_rules() {
-        assert_eq!(
-            model_display_name("claude-sonnet-4-5-20250929", None),
-            "Claude Sonnet 4.5"
-        );
-        assert_eq!(model_display_name("openai/gpt-5-mini", None), "GPT 5 Mini");
-        assert_eq!(
-            model_display_name("deepseek-chat:free", None),
-            "DeepSeek Chat (FREE)"
-        );
-        assert_eq!(
-            model_display_name("x", Some("Google: Gemini 2.5 Pro")),
-            "Gemini 2.5 Pro"
-        );
-        assert_eq!(model_display_name("x", Some("GPT-6.2 Sol")), "GPT-6.2 Sol");
-    }
-
-    #[test]
-    fn effort_options_are_low_medium_high_within_the_model_catalog() {
+    fn effort_options_and_selection_follow_catalog_and_saved_defaults() {
         let models = [
             model("gpt", Some(&["minimal", "low", "high", "xhigh"])),
             model("plain", Some(&[])),
             model("adaptive", Some(&["adaptive"])),
             model("quiet", None),
         ];
-        assert_eq!(
-            effort_options(Some(&models), Some("gpt"), None),
-            (vec!["low".into(), "high".into()], false)
-        );
-        assert_eq!(
-            effort_options(Some(&models), Some("plain"), None),
-            (vec![], true)
-        );
-        assert_eq!(
-            effort_options(Some(&models), Some("adaptive"), None),
-            (vec![], true)
-        );
-        assert_eq!(
-            effort_options(Some(&models), Some("quiet"), None),
-            (vec!["low".into(), "medium".into(), "high".into()], false)
-        );
-    }
+        for (id, expected, unsupported) in [
+            ("gpt", vec!["low", "high"], false),
+            ("plain", vec![], true),
+            ("adaptive", vec![], true),
+            ("quiet", vec!["low", "medium", "high"], false),
+        ] {
+            assert_eq!(
+                effort_options(Some(&models), Some(id), None),
+                (
+                    expected.into_iter().map(str::to_owned).collect(),
+                    unsupported
+                ),
+                "{id}"
+            );
+        }
 
-    #[test]
-    fn unsaved_effort_shows_as_medium() {
         let (options, _) = effort_options(None, Some("gpt"), None);
         assert_eq!(options[selected_effort_index(&options, None)], "medium");
         assert_eq!(
@@ -354,33 +342,9 @@ mod tests {
         assert_eq!(saved_effort(Some("default")), None);
         assert_eq!(saved_effort(Some("")), None);
         assert_eq!(saved_effort(Some("high")), Some("high"));
-    }
 
-    #[test]
-    fn saved_effort_outside_the_catalog_stays_selectable() {
-        let models = [model("gpt", Some(&["low"]))];
-        let (options, _) = effort_options(Some(&models), Some("gpt"), Some("max"));
+        let limited = [model("gpt", Some(&["low"]))];
+        let (options, _) = effort_options(Some(&limited), Some("gpt"), Some("max"));
         assert_eq!(options.last().map(String::as_str), Some("max"));
-    }
-
-    #[test]
-    fn setup_patches_pin_a_model_and_clear_effort_with_empty_strings() {
-        let pinned =
-            serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5"))
-                .unwrap();
-        assert_eq!(
-            pinned,
-            serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"})
-        );
-        let effort =
-            serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
-        assert_eq!(
-            effort,
-            serde_json::json!({"name": "builder", "create": false, "effort": "medium"})
-        );
-        let cleared =
-            serde_json::to_value(AgentSetupPatch::model("main", "c", "m").clearing_effort())
-                .unwrap();
-        assert_eq!(cleared["effort"], "");
     }
 }

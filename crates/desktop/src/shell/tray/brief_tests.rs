@@ -61,25 +61,17 @@ fn each_bot_at_work_has_a_line_with_its_step_and_since_when() {
                "activeTask": "b: Find a **hotel** near the office"}),
     );
     team[3] = bot("c", "Critic", json!({"mood": "focused"}));
-    let mut state = state(team);
-    state.runs_since = [("agent:b", "16:20"), ("agent:a", "16:48")]
-        .map(|(run, at)| (run.to_owned(), format!("2026-12-24T{at}:00Z")))
-        .into();
+    let state = state(team);
     let brief = brief(&state, now());
     assert_eq!(
         told(&brief.working),
         [
-            (
-                "Find a hotel near the office",
-                "Builder",
-                "Searching",
-                "40m"
-            ),
-            ("Architect", "", "Compare the two", "12m"),
+            ("Architect", "", "Compare the two", ""),
+            ("Find a hotel near the office", "Builder", "Searching", ""),
             ("Critic", "", "Working", ""),
         ]
     );
-    assert_eq!(brief.working[1].opens, Opens::Chat("a".to_owned()));
+    assert_eq!(brief.working[0].opens, Opens::Chat("a".to_owned()));
     assert_eq!(brief.resting, ["main"]);
 }
 

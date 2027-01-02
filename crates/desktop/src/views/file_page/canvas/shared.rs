@@ -61,6 +61,7 @@ impl Shared {
         self.files.values().any(|file| file.saving)
     }
 
+    #[cfg(feature = "visual-snapshot")]
     fn ready(&self, path: &str) -> Option<&File> {
         self.files.get(path).filter(|file| file.held == Held::Ready)
     }
@@ -75,6 +76,7 @@ impl Shared {
         Some((path, node - base))
     }
 
+    #[cfg(feature = "visual-snapshot")]
     pub(super) fn text(&self, path: &str) -> Option<&str> {
         self.ready(path).map(|file| file.text.as_str())
     }

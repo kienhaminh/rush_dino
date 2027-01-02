@@ -435,14 +435,4 @@ mod tests {
         });
         assert_eq!(pasted, "1,=A1,,1,=D1\n2,b,,,\n3,=A3,,,\n4,d,,3,=D4\n");
     }
-
-    #[test]
-    fn a_copy_for_other_apps_has_what_formulas_give() {
-        let sheet = Sheet::read("a,b\n1,=A2*2\n");
-        let now = chrono::NaiveDateTime::default();
-        let results = sheet.calculate(now, 100).unwrap();
-        assert_eq!(sheet.copied_text(&block("A1:B2"), &results), "a\tb\n1\t2");
-        assert_eq!(sheet.copied_text(&block("B2"), &results), "2");
-        assert_eq!(sheet.write_calculated(&results), "a,b\n1,2\n");
-    }
 }

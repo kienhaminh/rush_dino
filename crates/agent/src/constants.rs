@@ -115,3 +115,28 @@ pub const ANTHROPIC_PRE_EXPIRY_IDLE: Duration = Duration::from_secs(255);
 pub const OPENAI_PRE_EXPIRY_IDLE: Duration = Duration::from_secs(510);
 /// Conservative pre-expiry delay for unknown gateway models.
 pub const DEFAULT_PRE_EXPIRY_IDLE: Duration = Duration::from_secs(255);
+
+// 3-Zone Machine-Wide Sandbox defaults & limits
+pub const SANDBOX_DEFAULT_DEV_HOSTS: &[&str] = &[
+    "github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "crates.io",
+    "static.crates.io",
+    "index.crates.io",
+    "docs.rs",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "formulae.brew.sh",
+];
+pub const SANDBOX_PENDING_TTL_SECS: i64 = 600;
+pub const SANDBOX_CHECKPOINT_DEFAULT_LIMIT: usize = 30;
+pub const SANDBOX_CHECKPOINT_MAX_LIMIT: usize = 200;
+pub const SANDBOX_PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub const SANDBOX_PROXY_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+pub const SANDBOX_PROXY_MAX_HEADER_BYTES: usize = 65_536;
+pub const SANDBOX_BLOCKED_HOST_HEADER: &str = "X-RushDino-Blocked-Host";

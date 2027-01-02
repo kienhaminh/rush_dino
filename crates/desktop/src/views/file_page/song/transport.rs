@@ -112,8 +112,7 @@ impl FilePage {
                     .relative()
                     .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
-                    .child(format!("{}   {}", song.meter, song.key))
-                    .children(self.mark(place::TEMPO, "Tempo")),
+                    .child(format!("{}   {}", song.meter, song.key)),
             )
             .child(div().flex_1())
             .child(crate::theme::toolbar_group([action_icon(

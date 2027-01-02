@@ -28,14 +28,9 @@ pub struct PluginsListResponse {
     pub items: Vec<PluginRecord>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub enum PluginsLoad {
-    #[default]
-    Idle,
-    Loading,
-    Ready(Vec<PluginRecord>),
-    Failed(String),
-}
+use crate::models::Load;
+
+pub type PluginsLoad = Load<Vec<PluginRecord>>;
 
 #[derive(Debug, Clone, Default)]
 pub struct PluginsData {
@@ -48,9 +43,7 @@ pub struct PluginsData {
 impl PluginsData {
     pub fn begin_load(&mut self) -> u64 {
         self.generation += 1;
-        if matches!(self.items, PluginsLoad::Idle | PluginsLoad::Failed(_)) {
-            self.items = PluginsLoad::Loading;
-        }
+        self.items.mark_loading();
         self.generation
     }
 
@@ -81,7 +74,6 @@ impl PluginsData {
         use crate::state::NavSection;
         match section {
             NavSection::Spaces => self.view_enabled("space"),
-            NavSection::Channels => self.view_enabled("telegram"),
             _ => true,
         }
     }

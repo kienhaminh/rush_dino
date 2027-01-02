@@ -16,7 +16,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::models::plugins::{PluginRecord, PluginsLoad};
+use crate::models::Load;
+use crate::models::plugins::PluginRecord;
 use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
 use crate::state::AppState;
@@ -549,11 +550,11 @@ impl Render for PluginsView {
 
         let top_row = self.top_row(rush, window, cx);
         let body: AnyElement = match &items_state {
-            PluginsLoad::Idle | PluginsLoad::Loading => div()
+            Load::Idle | Load::Loading => div()
                 .p(padding)
                 .child(loading_line("Loading plugins…", &rush))
                 .into_any_element(),
-            PluginsLoad::Failed(detail) => {
+            Load::Failed(detail) => {
                 let app_state = self.app_state.clone();
                 div()
                     .p(padding)
@@ -568,7 +569,7 @@ impl Render for PluginsView {
                     ))
                     .into_any_element()
             }
-            PluginsLoad::Ready(items) => {
+            Load::Ready(items) => {
                 let mut shown = self.filtered(items);
                 if shown.is_empty() {
                     div()
@@ -634,7 +635,7 @@ impl Render for PluginsView {
 
         let shown_id = self.selected.as_deref().or(self.leaving.as_deref());
         let inspector = match (&items_state, shown_id) {
-            (PluginsLoad::Ready(items), Some(id)) => items
+            (Load::Ready(items), Some(id)) => items
                 .iter()
                 .find(|p| p.id == id)
                 .map(|p| self.render_inspector(p, busy.as_deref(), floating, rush, cx)),
@@ -651,17 +652,6 @@ impl Render for PluginsView {
             .min_w_0()
             .h_full()
             .child(top_row)
-            .when(
-                !self.app_state.read(cx).plugins.view_enabled("space"),
-                |col| {
-                    col.children(crate::views::spaces::sync_recovery_banner(
-                        &self.app_state,
-                        padding,
-                        &rush,
-                        cx,
-                    ))
-                },
-            )
             .child(div().flex_1().min_h_0().child(body));
 
         let layout = h_flex().relative().size_full().child(main).when_some(

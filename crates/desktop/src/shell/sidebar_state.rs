@@ -200,29 +200,23 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    // Failure cases: a window under 1000px keeps the sidebar, 1000px itself hides it, or
-    // widening does not bring an auto-hidden sidebar back.
+    // Failure cases: narrow/wide auto-hide thresholds fail, manual hide/show does not stick as
+    // designed, or a file covering the sidebar loses the prior visibility state.
     #[test]
-    fn a_narrow_window_hides_the_sidebar_and_widening_brings_it_back() {
+    fn sidebar_visibility_respects_width_manual_toggle_and_file_cover() {
+        // Auto-hide below 1000px and restore when widened.
         let mut sidebar = SidebarState::default();
-        assert!(
-            !sidebar.set_window_width(px(1000.0)),
-            "1000px is wide enough"
-        );
-        assert!(sidebar.visible());
-        assert!(sidebar.set_window_width(px(999.0)));
-        assert!(!sidebar.visible());
-        assert!(
-            !sidebar.set_window_width(px(800.0)),
-            "still narrow, no change"
-        );
-        assert!(sidebar.set_window_width(px(1400.0)));
-        assert!(sidebar.visible());
-    }
+        for (width, expected_changed, expected_visible) in [
+            (1000.0, false, true),
+            (999.0, true, false),
+            (800.0, false, false),
+            (1400.0, true, true),
+        ] {
+            assert_eq!(sidebar.set_window_width(px(width)), expected_changed);
+            assert_eq!(sidebar.visible(), expected_visible);
+        }
 
-    // Failure case: widening the window re-shows a sidebar the operator hid by hand.
-    #[test]
-    fn a_sidebar_hidden_by_hand_stays_hidden_when_the_window_widens() {
+        // Hidden by hand stays hidden across width changes until toggled back.
         let mut sidebar = SidebarState::default();
         sidebar.toggle(None);
         assert!(!sidebar.set_window_width(px(700.0)));
@@ -230,12 +224,8 @@ mod tests {
         assert!(!sidebar.visible());
         sidebar.toggle(None);
         assert!(sidebar.visible());
-    }
 
-    // Failure cases: showing the sidebar by hand in a narrow window is undone at once, or
-    // sticks after the window has been widened and narrowed again.
-    #[test]
-    fn a_sidebar_shown_by_hand_in_a_narrow_window_lasts_that_stay() {
+        // Shown by hand in a narrow window lasts that stay and resets after widening/re-narrowing.
         let mut sidebar = SidebarState::default();
         sidebar.set_window_width(px(800.0));
         sidebar.toggle(None);
@@ -246,24 +236,8 @@ mod tests {
         assert!(sidebar.visible());
         assert!(sidebar.set_window_width(px(700.0)), "narrow again: hidden");
         assert!(!sidebar.visible());
-    }
 
-    // Failure cases: a header row keeps an inset while the sidebar shows, or runs under the
-    // notch's button while it is hidden; full screen keeps the lights' room.
-    #[test]
-    fn the_header_inset_is_zero_while_shown_and_the_notch_width_while_hidden() {
-        let (windowed, full) = (notch_width(false), notch_width(true));
-        assert_eq!(header_inset_for(1.0, windowed), px(0.0));
-        assert_eq!(header_inset_for(1.0, full), px(0.0));
-        assert_eq!(header_inset_for(0.0, windowed), px(92.0 + 28.0 + 12.0));
-        assert_eq!(header_inset_for(0.0, full), px(12.0 + 28.0 + 12.0));
-        assert!(windowed >= crate::shell::TRAFFIC_LIGHTS_CLEARANCE + NOTCH_BUTTON);
-    }
-
-    // Failure cases: a file's page keeps the sidebar or its button's room, ⌘\ changes what is
-    // under the file, or leaving the file shows a sidebar the operator had hidden.
-    #[test]
-    fn a_file_covers_the_sidebar_and_gives_it_back_as_it_was() {
+        // File cover hides the sidebar and restores prior manual/auto state when uncovered.
         for hidden_by_hand in [false, true] {
             let mut sidebar = SidebarState::default();
             if hidden_by_hand {
@@ -277,40 +251,22 @@ mod tests {
             sidebar.toggle(None);
             assert!(!sidebar.set_window_width(px(700.0)));
             assert!(!sidebar.set_window_width(px(1400.0)));
-
             assert!(sidebar.cover(false, None));
             assert_eq!(sidebar.visible(), !hidden_by_hand);
         }
     }
 
-    // Failure case: opening a file jumps to the full window, or slides a sidebar that was
-    // already hidden.
+    // Failure cases: toggles or file covers jump instead of sliding, reverse with a jump, or slide
+    // when Reduce Motion / window resize requires an immediate jump.
     #[test]
-    fn a_file_slides_the_sidebar_away() {
-        let start = Instant::now();
-        let mut sidebar = SidebarState::default();
-        sidebar.cover(true, Some(start));
-        assert_eq!(sidebar.shown(start), 1.0);
-        let mid = sidebar.shown(start + SIDEBAR_SLIDE / 2);
-        assert!(mid > 0.0 && mid < 1.0, "{mid}");
-        assert_eq!(sidebar.shown(start + SIDEBAR_SLIDE), 0.0);
-
-        let mut sidebar = SidebarState::default();
-        sidebar.toggle(None);
-        sidebar.cover(true, Some(start));
-        assert_eq!(sidebar.shown(start + SIDEBAR_SLIDE / 2), 0.0);
-    }
-
-    // Failure cases: a slide jumps to its end, runs past its time, ends somewhere else
-    // than the new state, or does not start from where the sidebar stood.
-    #[test]
-    fn a_toggle_slides_the_sidebar_out_and_back() {
+    fn sidebar_slide_tracks_toggles_covers_reversals_and_instant_jumps() {
         let start = Instant::now();
         let half = start + SIDEBAR_SLIDE / 2;
         let end = start + SIDEBAR_SLIDE;
+
+        // Toggle slides out and completes at SIDEBAR_SLIDE.
         let mut sidebar = SidebarState::default();
         assert_eq!(sidebar.shown(start), 1.0);
-
         sidebar.toggle(Some(start));
         assert!(!sidebar.visible(), "the state flips at once");
         assert_eq!(sidebar.shown(start), 1.0, "the slide starts where it stood");
@@ -321,7 +277,7 @@ mod tests {
         assert_eq!(sidebar.shown(end), 0.0);
         assert!(SIDEBAR_SLIDE <= Duration::from_millis(300));
 
-        // Shown again half way out: it turns back from where it is, without a jump.
+        // Reversing mid-slide turns back from the current shown fraction without jumping.
         let mut sidebar = SidebarState::default();
         sidebar.toggle(Some(start));
         sidebar.toggle(Some(half));
@@ -329,28 +285,44 @@ mod tests {
         assert_eq!(sidebar.shown(half), mid);
         assert!(sidebar.shown(half + SIDEBAR_SLIDE / 4) > mid);
         assert_eq!(sidebar.shown(half + SIDEBAR_SLIDE), 1.0);
-    }
 
-    // Failure cases: Reduce Motion or a window resize still slides.
-    #[test]
-    fn without_motion_or_on_resize_the_sidebar_jumps() {
-        let now = Instant::now();
+        // File cover slides away when visible, and stays at 0 when already hidden.
+        let mut sidebar = SidebarState::default();
+        sidebar.cover(true, Some(start));
+        assert_eq!(sidebar.shown(start), 1.0);
+        let cover_mid = sidebar.shown(half);
+        assert!(cover_mid > 0.0 && cover_mid < 1.0, "{cover_mid}");
+        assert_eq!(sidebar.shown(end), 0.0);
+
         let mut sidebar = SidebarState::default();
         sidebar.toggle(None);
-        assert_eq!(sidebar.shown(now), 0.0);
-        assert!(!sidebar.sliding(now));
+        sidebar.cover(true, Some(start));
+        assert_eq!(sidebar.shown(half), 0.0);
+
+        // Reduce Motion (None) or live window resize jumps without sliding.
+        let mut sidebar = SidebarState::default();
+        sidebar.toggle(None);
+        assert_eq!(sidebar.shown(start), 0.0);
+        assert!(!sidebar.sliding(start));
 
         let mut sidebar = SidebarState::default();
-        sidebar.toggle(Some(now));
+        sidebar.toggle(Some(start));
         sidebar.set_window_width(px(1400.0));
-        assert!(!sidebar.sliding(now));
-        assert_eq!(sidebar.shown(now), 0.0);
+        assert!(!sidebar.sliding(start));
+        assert_eq!(sidebar.shown(start), 0.0);
     }
 
-    // Failure case: while the sidebar slides, a page's header content moves before the
-    // sidebar's edge reaches it, or jumps by the notch's width at either end.
+    // Failure cases: a header row keeps an inset while shown, runs under the notch while hidden,
+    // or jumps while the sidebar slides past the notch edge.
     #[test]
-    fn a_header_row_keeps_its_place_until_the_sliding_edge_reaches_it() {
+    fn header_inset_and_notch_track_sidebar_width_across_slide() {
+        let (windowed, full) = (notch_width(false), notch_width(true));
+        assert_eq!(header_inset_for(1.0, windowed), px(0.0));
+        assert_eq!(header_inset_for(1.0, full), px(0.0));
+        assert_eq!(header_inset_for(0.0, windowed), px(92.0 + 28.0 + 12.0));
+        assert_eq!(header_inset_for(0.0, full), px(12.0 + 28.0 + 12.0));
+        assert!(windowed >= crate::shell::TRAFFIC_LIGHTS_CLEARANCE + NOTCH_BUTTON);
+
         for fullscreen in [false, true] {
             let notch = notch_width(fullscreen);
             for step in 0..=20 {

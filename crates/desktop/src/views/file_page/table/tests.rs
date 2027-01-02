@@ -11,10 +11,16 @@ use gpui::{
 use super::super::FilePage;
 use super::grid::WRITE_WIDTH;
 use super::layout::ROW;
-use super::{Held, Place, tools::Act};
+use super::{Area, Held, Place, formula, tools::Act};
 use crate::client::ApiClient;
 use crate::models::spaces::{FileKind, NewFileKind};
 use crate::state::AppState;
+
+fn cell_area(name: &str) -> Area {
+    let expr = format!("={name}");
+    let (cells, _) = formula::named_cells(&expr).into_iter().next().unwrap();
+    cells.area(usize::MAX)
+}
 
 const SHOP: &str = "Item,Kind,Price,Count,Total\n\
 Desk,Room,120,2,=C2*D2\n\
@@ -109,7 +115,7 @@ impl Table {
     /// Where the middle of a cell is in the window.
     fn at(&self, cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
         cx.run_until_parked();
-        let area = super::cells_of(&format!("cells-{name}")).unwrap();
+        let area = cell_area(name);
         self.page.read_with(cx, |page, _| {
             let table = page.table().unwrap();
             table.layout().bounds(area).center() + table.scroll.bounds().origin
@@ -346,15 +352,10 @@ fn table_spill_formula_cells_support_selection_copy_find_and_spill_error(cx: &mu
         "Bulb|Light|4|||",
     ];
     assert_eq!(table.shown(cx), filled);
-    let said = |cx: &VisualTestContext| {
-        table
-            .page
-            .read_with(cx, |page, _| page.table_selection().map(|said| said.label))
-    };
     table.click(cx, "F3", Modifiers::none());
-    assert_eq!(said(cx).as_deref(), Some("F3"));
+    assert_eq!(table.picked(cx), "F3");
     table.click(cx, "F4", Modifiers::none());
-    assert_eq!(said(cx), None);
+    assert_eq!(table.picked(cx), "F4");
     cx.simulate_keystrokes("secondary-a");
     assert_eq!(table.picked(cx), "A1:F4");
 
@@ -427,12 +428,6 @@ fn table_external_reload_updates_clean_sheet_and_flags_conflict_when_dirty(
         page.table().unwrap().now.text.contains("Light,40")
     });
     assert_eq!(table.shown(cx)[4], "All||||440");
-    let change = table.page.read_with(cx, |page, _| {
-        let table = page.table().unwrap();
-        table.change(SHOP, &table.now).unwrap()
-    });
-    assert_eq!(change.what.as_deref(), Some("C3"));
-    assert_eq!(super::cells_of(&change.spots[0]).unwrap().name(), "C3");
 
     table.click(cx, "A2", Modifiers::none());
     cx.simulate_input("Mine");
@@ -523,7 +518,7 @@ fn table_pointer_selects_headers_resizes_columns_and_ignores_empty_space(cx: &mu
     };
     let before = width(cx);
     let edge = table.page.read_with(cx, |page, _| {
-        let area = super::cells_of("cells-C1").unwrap();
+        let area = cell_area("C1");
         page.table().unwrap().layout().bounds(area).right()
     });
     let edge = origin + point(edge, px(10.0));

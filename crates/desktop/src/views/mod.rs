@@ -1,11 +1,9 @@
 pub mod brain;
 pub mod browser;
-pub mod channels;
 pub mod chat;
 pub mod composer;
 pub mod connect;
 pub mod file_page;
-pub mod github_sign_in;
 pub mod inspector_box;
 pub mod links;
 pub mod plugins;
@@ -15,7 +13,6 @@ pub(crate) mod tasks;
 
 pub use brain::BrainView;
 pub use browser::BrowserPane;
-pub use channels::ChannelsView;
 pub use chat::ChatView;
 pub use connect::ServerConnectView;
 pub use plugins::PluginsView;

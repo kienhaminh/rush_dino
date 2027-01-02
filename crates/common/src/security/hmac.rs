@@ -107,6 +107,7 @@ pub fn compute_hmac(secret: &[u8], message: &str) -> String {
 /// Bounded replay protection. Live nonces are never evicted to admit another request.
 pub struct NonceCache {
     inner: Mutex<Nonces>,
+    max_nonces: usize,
 }
 
 #[derive(Default)]
@@ -117,8 +118,13 @@ struct Nonces {
 
 impl NonceCache {
     pub fn new() -> Self {
+        Self::with_capacity(MAX_NONCES)
+    }
+
+    pub fn with_capacity(max_nonces: usize) -> Self {
         Self {
             inner: Mutex::new(Nonces::default()),
+            max_nonces,
         }
     }
 
@@ -138,7 +144,7 @@ impl NonceCache {
         if cache.seen.contains(&digest) {
             return Err(AuthError::ReplayedNonce);
         }
-        if cache.seen.len() >= MAX_NONCES {
+        if cache.seen.len() >= self.max_nonces {
             return Err(AuthError::NonceCacheFull);
         }
         cache.seen.insert(digest);

@@ -219,20 +219,13 @@ impl SettingsView {
         };
         let provider = form.provider;
         let raw = form.input.read(cx).value();
-        let names = state
-            .subscriptions
+        let names = self
+            .profiles
             .iter()
-            .filter(|s| s.provider == provider.kind && !super::is_cli_reading(s))
-            .map(|s| s.profile_name.as_str())
-            .chain(
-                self.profiles
-                    .iter()
-                    .filter(|p| {
-                        p.provider_kind == provider.kind
-                            && p.auth_method.as_deref() == Some("oauth")
-                    })
-                    .map(|p| p.name.as_str()),
-            );
+            .filter(|p| {
+                p.provider_kind == provider.kind && p.auth_method.as_deref() == Some("oauth")
+            })
+            .map(|p| p.name.as_str());
         let name = match account_name(&raw, names) {
             Ok(name) => name.to_owned(),
             Err(message) => {
@@ -255,7 +248,7 @@ impl SettingsView {
         if let Some(form) = &mut self.add_subscription {
             form.error = Some(message.to_owned());
         } else {
-            self.cli_providers_feedback = Some((message.to_owned(), true));
+            self.credentials_feedback = Some((message.to_owned(), true));
         }
     }
 
@@ -279,7 +272,7 @@ impl SettingsView {
         let local = !self.app_state.read(cx).server_is_remote();
         self.subscription_sign_in_busy = true;
         self.subscription_sign_in = None;
-        self.cli_providers_feedback = None;
+        self.credentials_feedback = None;
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(if kind == "openai" {
                 "Paste the full redirected URL"
@@ -477,47 +470,18 @@ impl SettingsView {
         );
     }
 
-    /// After a sign-in: chat, models and usage are read again. A new token has no quota sample
-    /// until the server's next minute tick, so usage is read again while Providers stays open.
+    /// After a sign-in: chat health, provider profiles, and model catalogs are refreshed.
     fn after_subscription_sign_in(
         &mut self,
-        profile: String,
-        generation: u64,
+        _profile: String,
+        _generation: u64,
         cx: &mut Context<Self>,
     ) {
         self.app_state.update(cx, |state, cx| {
             state.refresh_health(cx);
             state.force_refresh_setup_catalog(cx);
-            state.refresh_usage(cx);
         });
         self.reload_all(cx);
-        cx.spawn(async move |this, cx| {
-            for _ in 0..8 {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(10))
-                    .await;
-                let pending = this.update(cx, |view, cx| {
-                    let state = view.app_state.read(cx);
-                    if state.connection_generation != generation
-                        || state.active_section != crate::state::NavSection::Settings
-                        || state.active_settings_section
-                            != crate::state::SettingsSectionKind::Providers
-                        || !state.subscriptions.iter().any(|sub| {
-                            sub.profile_id == profile
-                                && crate::views::settings::usage::awaiting_usage(sub)
-                        })
-                    {
-                        return false;
-                    }
-                    view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
-                    true
-                });
-                if !matches!(pending, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 }
 

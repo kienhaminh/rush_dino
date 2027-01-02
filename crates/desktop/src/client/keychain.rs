@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -136,39 +135,7 @@ impl FileSecretStore {
     }
 
     fn write(&self, secrets: &BTreeMap<String, String>) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let parent = self
-                .path
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new("."));
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            file.write_all(&serde_json::to_vec_pretty(secrets)?)?;
-            file.as_file().sync_all()?;
-            file.persist(&self.path)
-                .with_context(|| format!("failed to replace {}", self.path.display()))?;
-            Ok(())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let tmp = self.path.with_extension("json.tmp");
-            let _ = fs::remove_file(&tmp);
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options
-                .open(&tmp)
-                .with_context(|| format!("failed to create {}", tmp.display()))?;
-            file.write_all(&serde_json::to_vec_pretty(secrets)?)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&tmp, &self.path)
-                .with_context(|| format!("failed to replace {}", self.path.display()))
-        }
+        crate::client::util::write_json_pretty_durable(&self.path, secrets)
     }
 }
 

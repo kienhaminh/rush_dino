@@ -67,8 +67,26 @@ fn make_agent(id: &str, name: &str) -> AgentSummary {
     }
 }
 
+fn make_team_msg(id: &str, from: &str, to: &str, created_at: &str) -> TeamMessage {
+    TeamMessage {
+        id: id.to_owned(),
+        from_agent: from.to_owned(),
+        to_agent: to.to_owned(),
+        content: format!("msg {id}"),
+        read: false,
+        created_at: created_at.to_owned(),
+        state: "processed".to_owned(),
+        reply_to_message_id: None,
+        failure_reason: None,
+        kind: None,
+        mission_id: None,
+        loop_id: None,
+        rich_content: None,
+    }
+}
+
 #[test]
-fn groups_consecutive_assistant_and_tool_messages_between_user_turns() {
+fn groups_consecutive_assistant_and_tool_messages_and_paginates_turns() {
     let mut assistant_call = make_msg("a1", ChatRole::Assistant, "");
     assistant_call.tool_calls = Some(vec![ToolCall {
         id: "tc1".to_owned(),
@@ -100,10 +118,18 @@ fn groups_consecutive_assistant_and_tool_messages_between_user_turns() {
     assert_eq!(agent.trace_id.as_deref(), Some("trace-42"));
     assert_eq!(agent.combined_text(), "Found `Cargo.toml`.");
     assert!(matches!(turns[2], TranscriptTurn::User(_)));
+
+    let many: Vec<TranscriptTurn> = (0..5)
+        .map(|i| TranscriptTurn::User(make_msg(&format!("u{i}"), ChatRole::User, "hi")))
+        .collect();
+    let (hidden, visible) = paginate_turns(&many, 3);
+    assert_eq!(hidden, 2);
+    assert_eq!(visible.len(), 3);
+    assert_eq!(visible[0].id(), "u2");
 }
 
 #[test]
-fn filters_conversations_case_insensitively_across_title_id_and_source() {
+fn filters_conversations_and_resolves_markdown_fallbacks() {
     let list = vec![
         make_conv("desktop", Some("Daily Standup"), "desktop"),
         make_conv("session-abc", None, "telegram"),
@@ -111,47 +137,16 @@ fn filters_conversations_case_insensitively_across_title_id_and_source() {
     ];
 
     assert_eq!(filter_conversations(&list, "").len(), 3);
-    let standup = filter_conversations(&list, "STANDUP");
-    assert_eq!(standup.len(), 1);
-    assert_eq!(standup[0].id, "desktop");
+    for (query, expected_id) in [
+        ("STANDUP", "desktop"),
+        ("tele", "session-abc"),
+        ("inbox-rev", "inbox-reviewer"),
+    ] {
+        let filtered = filter_conversations(&list, query);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, expected_id);
+    }
 
-    let tg = filter_conversations(&list, "tele");
-    assert_eq!(tg.len(), 1);
-    assert_eq!(tg[0].id, "session-abc");
-
-    let by_id = filter_conversations(&list, "inbox-rev");
-    assert_eq!(by_id.len(), 1);
-    assert_eq!(by_id[0].id, "inbox-reviewer");
-}
-
-#[test]
-fn builds_bot_options_with_main_first() {
-    let agents = vec![
-        make_agent("researcher", "Zeta Researcher"),
-        make_agent("lead", "Alpha Lead"),
-        make_agent("helper", "Beta Helper"),
-        make_agent("main", "RushDino"),
-    ];
-
-    let opts = build_bot_options(&agents);
-    assert_eq!(opts.len(), 4);
-    assert_eq!(opts[0].id, "main");
-    assert!(opts[0].is_main);
-    assert_eq!(opts[1].id, "lead");
-    assert_eq!(opts[2].id, "helper");
-    assert_eq!(opts[3].id, "researcher");
-}
-
-#[test]
-fn offline_transcript_keeps_the_peer_selected_for_the_restored_draft() {
-    let bot = active_bot_option(&build_bot_options(&[]), Some("draft-peer"));
-    assert_eq!(bot.id, "draft-peer");
-    assert_eq!(bot.name, "draft-peer");
-    assert!(!bot.is_main);
-}
-
-#[test]
-fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
     let mut msg = make_msg("m1", ChatRole::Assistant, "plain content");
     msg.rich_content = Some(RichContent {
         fallback_text: "fallback text".to_owned(),
@@ -173,36 +168,68 @@ fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
 }
 
 #[test]
-fn paginate_turns_keeps_tail_and_reports_hidden_count() {
-    let turns: Vec<TranscriptTurn> = (0..5)
-        .map(|i| TranscriptTurn::User(make_msg(&format!("u{i}"), ChatRole::User, "hi")))
-        .collect();
-    let (hidden, visible) = paginate_turns(&turns, 3);
-    assert_eq!(hidden, 2);
-    assert_eq!(visible.len(), 3);
-    assert_eq!(visible[0].id(), "u2");
-}
+fn builds_bot_options_with_main_first_and_preserves_offline_selection() {
+    let agents = vec![
+        make_agent("researcher", "Zeta Researcher"),
+        make_agent("lead", "Alpha Lead"),
+        make_agent("helper", "Beta Helper"),
+        make_agent("main", "RushDino"),
+    ];
 
-fn make_team_msg(id: &str, from: &str, to: &str, created_at: &str) -> TeamMessage {
-    TeamMessage {
-        id: id.to_owned(),
-        from_agent: from.to_owned(),
-        to_agent: to.to_owned(),
-        content: format!("msg {id}"),
-        read: false,
-        created_at: created_at.to_owned(),
-        state: "processed".to_owned(),
-        reply_to_message_id: None,
-        failure_reason: None,
-        kind: None,
-        mission_id: None,
-        loop_id: None,
-        rich_content: None,
-    }
+    let opts = build_bot_options(&agents);
+    assert_eq!(
+        opts.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+        ["main", "lead", "helper", "researcher"]
+    );
+    assert!(opts[0].is_main);
+
+    let offline = active_bot_option(&build_bot_options(&[]), Some("draft-peer"));
+    assert_eq!(
+        (offline.id.as_str(), offline.name.as_str(), offline.is_main),
+        ("draft-peer", "draft-peer", false)
+    );
 }
 
 #[test]
-fn peer_transcript_excludes_outside_channel_messages() {
+fn agent_identities_handle_legacy_and_uuid_formats() {
+    let old: AgentSummary = serde_json::from_value(json!({"id": "main", "name": "Dino"})).unwrap();
+    assert!(old.is_main());
+    assert_eq!(old.mention_slug(), "main");
+
+    let new: AgentSummary = serde_json::from_value(json!({
+        "id": "11111111-1111-1111-1111-111111111111", "slug": "main", "name": "Dino", "isMain": true
+    }))
+    .unwrap();
+    assert!(new.is_main());
+    assert!(new.matches_id("main"));
+    assert_eq!(new.mention_slug(), "main");
+
+    let mut peer = make_agent("22222222-2222-2222-2222-222222222222", "Builder");
+    peer.slug = "builder".into();
+    let agents = vec![new, peer.clone()];
+    let options = build_bot_options(&agents);
+    assert_eq!(options.len(), 2);
+    assert!(options[0].is_main);
+    assert_eq!(options[0].id, "main");
+    assert_eq!(options[1].id, peer.id);
+    assert_eq!(crate::models::agent_display_name("main", &agents), "Dino");
+    assert_eq!(
+        crate::models::agent_display_name(&peer.id, &agents),
+        "Builder"
+    );
+    assert_eq!(
+        crate::models::agent_display_name("33333333-3333-4333-8333-333333333333", &agents),
+        "Deleted bot"
+    );
+    assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
+    assert_eq!(
+        super::bot_form::new_bot_id("Builder", &agents).as_deref(),
+        Some("builder-2")
+    );
+}
+
+#[test]
+fn peer_transcript_excludes_outside_channels() {
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
 
     const CHAT: &str = "channel:6c81ed5f-348c-419a-8be2-22c0b32d31ae";
@@ -220,22 +247,20 @@ fn peer_transcript_excludes_outside_channel_messages() {
         assert!(!shows_in_peer_chat(item), "{}", item.id);
     }
 
-    // The peer's chat keeps the operator's exchange and drops outside-channel traffic.
     let architect = make_agent("architect", "Architect");
     let options = build_bot_options(std::slice::from_ref(&architect));
-    let peer = &active_bot_option(&options, Some("architect"));
+    let peer = active_bot_option(&options, Some("architect"));
     let mut direct = vec![
         make_team_msg("ask", "operator", "architect", "2026-11-29T10:00:01Z"),
         make_team_msg("answer", "architect", "operator", "2026-11-29T10:00:02Z"),
     ];
     direct.extend(outside);
     let plan = build_transcript_plan(
-        peer,
+        &peer,
         &[],
         &direct,
         std::slice::from_ref(&architect),
         None,
-        &[],
         60,
         false,
         false,
@@ -268,17 +293,15 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
         make_msg("a2", ChatRole::Assistant, "reply 2"),
     ];
 
-    let initial = build_transcript_plan(main_bot, &history, &[], &[], None, &[], 2, false, false);
+    let initial = build_transcript_plan(main_bot, &history, &[], &[], None, 2, false, false);
     assert!(matches!(
         initial.rows[0],
         TranscriptRow::LoadOlder { hidden_turns: 2 }
     ));
 
-    // Streaming delta updates last assistant message without changing keys -> Remeasure tail.
     let mut streamed = history.clone();
     streamed[3].content.push_str(" more streamed tokens");
-    let after_stream =
-        build_transcript_plan(main_bot, &streamed, &[], &[], None, &[], 2, false, false);
+    let after_stream = build_transcript_plan(main_bot, &streamed, &[], &[], None, 2, false, false);
     assert_eq!(initial.keys, after_stream.keys);
     assert!(matches!(
         plan_list_sync(
@@ -290,9 +313,7 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
         ListSyncPlan::Remeasure(_)
     ));
 
-    // Expanding visible_turn_limit prepends earlier turns -> PrependAndTail keeps anchor aligned.
-    let expanded =
-        build_transcript_plan(main_bot, &streamed, &[], &[], None, &[], 10, false, false);
+    let expanded = build_transcript_plan(main_bot, &streamed, &[], &[], None, 10, false, false);
     assert_eq!(
         plan_list_sync(
             &after_stream.keys,
@@ -328,7 +349,6 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         &[],
         None,
         None,
-        &[],
         60,
         false,
         false,
@@ -350,7 +370,6 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         .expect("agent row");
     assert_eq!(agent_row.len(), 1);
     assert_eq!(agent_row[0].markdown.as_ref(), long_markdown);
-    // Cloning heap-backed SharedString preserves exact underlying pointer for gpui-base fast-path.
     assert_eq!(
         agent_row[0].markdown.clone().as_ptr(),
         agent_row[0].markdown.as_ptr()
@@ -394,7 +413,6 @@ fn run_just_spoke_ignores_progress_notifications_and_active_steps() {
         &[],
         Some(&run),
         Some(&draft),
-        &[],
         60,
         false,
         false,
@@ -407,20 +425,14 @@ fn run_just_spoke_ignores_progress_notifications_and_active_steps() {
     ));
     assert!(!run_just_spoke(&run, &asked));
 
-    // A progress notification keeps the pinned status visible while the run continues.
     let mut notif = make_msg(
         "notification:send_user:r1:1",
         ChatRole::Assistant,
         "Checking files",
     );
     notif.trace_id = Some("t1".to_owned());
-    let with_notif = vec![asked[0].clone(), notif];
-    assert!(
-        !run_just_spoke(&run, &with_notif),
-        "progress notifications must not hide the live status bar"
-    );
+    assert!(!run_just_spoke(&run, &[asked[0].clone(), notif]));
 
-    // A canonical assistant message hides the status bar only once no tool or plan step is active.
     let mut canonical = make_msg("msg-1", ChatRole::Assistant, "Hello world");
     canonical.trace_id = Some("t1".to_owned());
     let answered = vec![asked[0].clone(), canonical];
@@ -430,99 +442,19 @@ fn run_just_spoke_ignores_progress_notifications_and_active_steps() {
         title: "Validating tests".to_owned(),
         status: "in_progress".to_owned(),
     });
-    assert!(
-        !run_just_spoke(&run, &answered),
-        "an active step keeps the pinned status visible"
-    );
+    assert!(!run_just_spoke(&run, &answered));
 
     run.plan.clear();
     run.active_tool = Some("read".to_owned());
-    assert!(
-        !run_just_spoke(&run, &answered),
-        "an active tool keeps the pinned status visible"
-    );
-}
-
-#[test]
-fn peer_transcript_includes_computer_and_question_requests() {
-    use super::transcript::{TranscriptRow, build_transcript_plan};
-
-    let agent = make_agent("builder", "Builder");
-    let options = build_bot_options(std::slice::from_ref(&agent));
-    let peer = active_bot_option(&options, Some("builder"));
-    let request = |id: &str, computer: serde_json::Value| {
-        serde_json::from_value(json!({
-            "requestId": id, "agentId": "builder", "conversationId": "bot:builder",
-            "computer": computer,
-            "payload": {"spec": {"title": "Continue?", "fields": []}}
-        }))
-        .unwrap()
-    };
-    let requests = vec![
-        request("computer", json!({"kind": "capabilities"})),
-        request("question", serde_json::Value::Null),
-    ];
-    let plan = build_transcript_plan(&peer, &[], &[], &[agent], None, &requests, 60, false, false);
-    let shown: Vec<_> = plan
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            TranscriptRow::PendingInputRequest { request, .. } => Some(request.request_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(shown, ["computer", "question"]);
-}
-
-#[test]
-fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
-    let mut main = make_agent("11111111-1111-1111-1111-111111111111", "Dino");
-    main.is_main = true;
-    main.slug = "main".into();
-    let mut peer = make_agent("22222222-2222-2222-2222-222222222222", "Builder");
-    peer.slug = "builder".into();
-    let agents = vec![main.clone(), peer.clone()];
-    let options = build_bot_options(&agents);
-    assert_eq!(options.len(), 2);
-    assert!(options[0].is_main);
-    assert_eq!(options[0].id, "main");
-    assert_eq!(options[1].id, peer.id);
-    assert_eq!(crate::models::agent_display_name("main", &agents), "Dino");
-    assert_eq!(
-        crate::models::agent_display_name(&peer.id, &agents),
-        "Builder"
-    );
-    assert_eq!(
-        crate::models::agent_display_name("33333333-3333-4333-8333-333333333333", &agents),
-        "Deleted bot"
-    );
-    assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
-    assert_eq!(
-        super::bot_form::new_bot_id("Builder", &agents).as_deref(),
-        Some("builder-2")
-    );
-}
-
-#[test]
-fn agent_response_accepts_legacy_and_uuid_identity() {
-    let old: AgentSummary =
-        serde_json::from_value(serde_json::json!({"id": "main", "name": "Dino"})).unwrap();
-    assert!(old.is_main());
-    assert_eq!(old.mention_slug(), "main");
-    let new: AgentSummary = serde_json::from_value(serde_json::json!({
-        "id": "11111111-1111-1111-1111-111111111111", "slug": "main", "name": "Dino", "isMain": true
-    }))
-    .unwrap();
-    assert!(new.is_main());
-    assert!(new.matches_id("main"));
-    assert_eq!(new.mention_slug(), "main");
+    assert!(!run_just_spoke(&run, &answered));
 }
 
 #[test]
 fn live_chat_paces_main_replies_and_peer_rows_but_opens_history_immediately() {
     use super::motion::ReplyPacer;
     use super::transcript::{TranscriptRow, build_transcript_plan_with_older};
-    let designer: AgentSummary = serde_json::from_value(serde_json::json!({
+
+    let designer: AgentSummary = serde_json::from_value(json!({
         "id":"designer", "slug":"designer", "name":"Designer", "isMain":false
     }))
     .unwrap();
@@ -539,7 +471,6 @@ fn live_chat_paces_main_replies_and_peer_rows_but_opens_history_immediately() {
                 &[],
                 None,
                 None,
-                &[],
                 60,
                 false,
                 false,
@@ -576,10 +507,10 @@ fn live_chat_paces_main_replies_and_peer_rows_but_opens_history_immediately() {
 }
 
 #[test]
-fn slack_rows_group_consecutive_same_sender_and_reset_on_gap_or_day_change() {
+fn transcript_rows_group_consecutive_same_sender_and_mark_group_starts() {
     use chrono::{Local, TimeZone as _};
 
-    use super::transcript::{TranscriptRow, build_transcript_plan};
+    use super::transcript::{TranscriptRow, build_transcript_plan, starts_message_group};
 
     let local_iso = |year: i32, month: u32, day: u32, hour: u32, min: u32| -> String {
         Local
@@ -593,59 +524,57 @@ fn slack_rows_group_consecutive_same_sender_and_reset_on_gap_or_day_change() {
     let main_bot = active_bot_option(&bots, None);
     let peer_bot = active_bot_option(&bots, Some("designer"));
 
-    let mut u1 = make_msg("u1", ChatRole::User, "First");
-    u1.created_at = Some(local_iso(2026, 11, 29, 10, 0));
-    let mut u2 = make_msg("u2", ChatRole::User, "Second quickly");
-    u2.created_at = Some(local_iso(2026, 11, 29, 10, 2));
-    let mut u3 = make_msg("u3", ChatRole::User, "Third after gap");
-    u3.created_at = Some(local_iso(2026, 11, 29, 10, 10));
-    let mut a1 = make_msg("a1", ChatRole::Assistant, "Reply");
-    a1.created_at = Some(local_iso(2026, 11, 29, 10, 11));
-    let mut u4 = make_msg("u4", ChatRole::User, "Next day");
-    u4.created_at = Some(local_iso(2026, 11, 30, 9, 0));
-    let mut u5 = make_msg("u5", ChatRole::User, "Next day follow-up");
-    u5.created_at = Some(local_iso(2026, 11, 30, 9, 3));
-
+    let msg_at = |id, role, text, day, hour, min| {
+        let mut m = make_msg(id, role, text);
+        m.created_at = Some(local_iso(2026, 11, day, hour, min));
+        m
+    };
     let main_plan = build_transcript_plan(
         &main_bot,
-        &[u1, u2, u3, a1, u4, u5],
+        &[
+            msg_at("u1", ChatRole::User, "First", 29, 10, 0),
+            msg_at("u2", ChatRole::User, "Second quickly", 29, 10, 2),
+            msg_at("u3", ChatRole::User, "Third after gap", 29, 10, 10),
+            msg_at("a1", ChatRole::Assistant, "Reply", 29, 10, 11),
+            msg_at("u4", ChatRole::User, "Next day", 30, 9, 0),
+            msg_at("u5", ChatRole::User, "Next day follow-up", 30, 9, 3),
+        ],
         &[],
         &[],
         None,
-        &[],
         60,
         false,
         false,
     );
-    let main_flags: Vec<(&str, bool)> = main_plan
+    let main_rows: Vec<(&str, bool, bool)> = main_plan
         .rows
         .iter()
-        .filter_map(|row| match row {
-            TranscriptRow::MainUserTurn { id, compact, .. } => Some((id.as_str(), *compact)),
-            TranscriptRow::MainAgentTurn {
-                turn_id, compact, ..
-            } => Some((turn_id.as_str(), *compact)),
-            _ => None,
+        .enumerate()
+        .map(|(ix, row)| {
+            let prev = ix.checked_sub(1).and_then(|i| main_plan.rows.get(i));
+            let (label, compact) = match row {
+                TranscriptRow::DayDivider(_) => ("day", false),
+                TranscriptRow::MainUserTurn { id, compact, .. } => (id.as_str(), *compact),
+                TranscriptRow::MainAgentTurn {
+                    turn_id, compact, ..
+                } => (turn_id.as_str(), *compact),
+                _ => ("other", false),
+            };
+            (label, compact, starts_message_group(prev, row))
         })
         .collect();
     assert_eq!(
-        main_flags,
+        main_rows,
         vec![
-            ("u1", false),
-            ("u2", true),
-            ("u3", false),
-            ("a1", false),
-            ("u4", false),
-            ("u5", true),
+            ("day", false, false),
+            ("u1", false, false),
+            ("u2", true, false),
+            ("u3", false, true),
+            ("a1", false, true),
+            ("day", false, false),
+            ("u4", false, false),
+            ("u5", true, false),
         ]
-    );
-    assert_eq!(
-        main_plan
-            .rows
-            .iter()
-            .filter(|r| matches!(r, TranscriptRow::DayDivider(_)))
-            .count(),
-        2
     );
 
     let peer_plan = build_transcript_plan(
@@ -685,147 +614,34 @@ fn slack_rows_group_consecutive_same_sender_and_reset_on_gap_or_day_change() {
         ],
         &[],
         None,
-        &[],
         60,
         false,
         false,
     );
-    let peer_flags: Vec<(&str, bool)> = peer_plan
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            TranscriptRow::PeerOperatorMessage { id, compact, .. } => Some((id.as_str(), *compact)),
-            TranscriptRow::PeerBotReply { id, compact, .. } => Some((id.as_str(), *compact)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        peer_flags,
-        vec![
-            ("p1", false),
-            ("p2", true),
-            ("p3", false),
-            ("p4", true),
-            ("p5", false),
-        ]
-    );
-}
-
-#[test]
-fn starts_message_group_triggers_on_sender_change_or_pause() {
-    use super::transcript::{TranscriptRow, build_transcript_plan, starts_message_group};
-
-    let main_id = "main";
-    let main_agent: AgentSummary = serde_json::from_value(serde_json::json!({
-        "id": main_id,
-        "slug": "main",
-        "name": "Zulius",
-        "isMain": true
-    }))
-    .unwrap();
-    let ethan = make_agent("ethan", "Ethan");
-    let agents = vec![main_agent, ethan];
-    let options = build_bot_options(&agents);
-    let main_bot = active_bot_option(&options, Some("main"));
-    let peer_bot = active_bot_option(&options, Some("ethan"));
-
-    let mut u1 = make_msg("u1", ChatRole::User, "Hello");
-    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
-    let mut a1 = make_msg("a1", ChatRole::Assistant, "Hi there");
-    a1.created_at = Some("2026-11-29T10:01:00Z".to_owned());
-    let mut u2 = make_msg("u2", ChatRole::User, "First follow-up");
-    u2.created_at = Some("2026-11-29T10:02:00Z".to_owned());
-    let mut u3 = make_msg("u3", ChatRole::User, "Compact follow-up");
-    u3.created_at = Some("2026-11-29T10:04:00Z".to_owned());
-    let mut u4 = make_msg("u4", ChatRole::User, "Later message");
-    u4.created_at = Some("2026-11-29T10:15:00Z".to_owned());
-    let mut a2 = make_msg("a2", ChatRole::Assistant, "Done");
-    a2.created_at = Some("2026-11-29T10:17:00Z".to_owned());
-
-    let main_plan = build_transcript_plan(
-        &main_bot,
-        &[u1, a1, u2, u3, u4, a2],
-        &[],
-        &agents,
-        None,
-        &[],
-        60,
-        false,
-        false,
-    );
-
-    let main_groups: Vec<(&str, bool)> = main_plan
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(ix, row)| {
-            let prev = ix.checked_sub(1).and_then(|i| main_plan.rows.get(i));
-            let label = match row {
-                TranscriptRow::DayDivider(_) => "day",
-                TranscriptRow::MainUserTurn { id, .. } => id.as_str(),
-                TranscriptRow::MainAgentTurn { .. } => "agent",
-                _ => "other",
-            };
-            (label, starts_message_group(prev, row))
-        })
-        .collect();
-
-    assert_eq!(
-        main_groups,
-        vec![
-            ("day", false),
-            ("u1", false),
-            ("agent", true),
-            ("u2", true),
-            ("u3", false),
-            ("u4", true),
-            ("agent", true),
-        ]
-    );
-
-    let peer_op = make_team_msg("p-op", "operator", "ethan", "2026-11-29T10:00:00Z");
-    let peer_b1 = make_team_msg("p-b1", "ethan", "operator", "2026-11-29T10:01:00Z");
-    let peer_b2 = make_team_msg("p-b2", "ethan", "operator", "2026-11-29T10:03:00Z");
-    let peer_b3 = make_team_msg("p-b3", "ethan", "operator", "2026-11-29T10:04:00Z");
-    let peer_b4 = make_team_msg("p-b4", "ethan", "operator", "2026-11-29T10:15:00Z");
-
-    let peer_plan = build_transcript_plan(
-        &peer_bot,
-        &[],
-        &[peer_op, peer_b1, peer_b2, peer_b3, peer_b4],
-        &agents,
-        None,
-        &[],
-        60,
-        false,
-        false,
-    );
-
-    let peer_groups: Vec<(&str, bool)> = peer_plan
+    let peer_rows: Vec<(&str, bool, bool)> = peer_plan
         .rows
         .iter()
         .enumerate()
         .map(|(ix, row)| {
             let prev = ix.checked_sub(1).and_then(|i| peer_plan.rows.get(i));
-            let label = match row {
-                TranscriptRow::DayDivider(_) => "day",
-                TranscriptRow::PeerOperatorMessage { id, .. } => id.as_str(),
-                TranscriptRow::PeerBotReply { id, .. } => id.as_str(),
-                _ => "other",
+            let (label, compact) = match row {
+                TranscriptRow::DayDivider(_) => ("day", false),
+                TranscriptRow::PeerOperatorMessage { id, compact, .. } => (id.as_str(), *compact),
+                TranscriptRow::PeerBotReply { id, compact, .. } => (id.as_str(), *compact),
+                _ => ("other", false),
             };
-            (label, starts_message_group(prev, row))
+            (label, compact, starts_message_group(prev, row))
         })
         .collect();
-
     assert_eq!(
-        peer_groups,
+        peer_rows,
         vec![
-            ("day", false),
-            ("p-op", false),
-            ("p-b1", true),
-            ("p-b2", false),
-            ("p-b3", false),
-            ("p-b4", true),
+            ("day", false, false),
+            ("p1", false, false),
+            ("p2", true, false),
+            ("p3", false, true),
+            ("p4", true, false),
+            ("p5", false, true),
         ]
     );
 }

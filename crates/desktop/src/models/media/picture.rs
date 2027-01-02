@@ -257,12 +257,14 @@ mod tests {
     }
 
     // Failure cases: red and blue arrive swapped, the size is the texture's rather than the
-    // picture's own, or an opaque picture is said to be see-through.
+    // picture's own, an opaque picture is said to be see-through, a huge original is drawn whole,
+    // or a broken file isn't reported cleanly.
     #[test]
-    fn a_picture_keeps_its_size_and_colours() {
+    fn read_preserves_colours_scales_oversized_pictures_and_rejects_broken_files() {
+        let svg = svg();
         let mut pixels = RgbaImage::from_pixel(40, 20, Rgba([200, 10, 30, 255]));
         let (_dir, path) = saved("photo.png", &DynamicImage::ImageRgba8(pixels.clone()));
-        let picture = read(&path, &svg()).unwrap();
+        let picture = read(&path, &svg).unwrap();
         assert_eq!((picture.width, picture.height), (40, 20));
         assert_eq!(
             &picture.image.as_bytes(0).unwrap()[..4],
@@ -272,17 +274,24 @@ mod tests {
 
         pixels.put_pixel(3, 3, Rgba([0, 0, 0, 0]));
         let (_dir, path) = saved("cutout.png", &DynamicImage::ImageRgba8(pixels));
-        assert!(read(&path, &svg()).unwrap().see_through);
-    }
+        assert!(read(&path, &svg).unwrap().see_through);
 
-    // Failure cases: a huge original is drawn whole, or its label tells the scaled-down size.
-    #[test]
-    fn an_oversized_picture_is_drawn_smaller_and_still_tells_its_size() {
-        let wide = DynamicImage::ImageLuma8(image::GrayImage::new(MAX_SIDE + 808, 90));
+        let wide = DynamicImage::ImageLuma8(image::GrayImage::new(MAX_SIDE + 8, 16));
         let (_dir, path) = saved("panorama.png", &wide);
-        let picture = read(&path, &svg()).unwrap();
-        assert_eq!((picture.width, picture.height), (9000, 90));
+        let picture = read(&path, &svg).unwrap();
+        assert_eq!((picture.width, picture.height), (MAX_SIDE + 8, 16));
         assert_eq!(picture.image.size(0).width.0, MAX_SIDE as i32);
+
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("broken.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        assert!(
+            read(&broken, &svg)
+                .err()
+                .unwrap()
+                .contains("Could not read")
+        );
+        assert!(read(&dir.path().join("gone.png"), &svg).is_err());
     }
 
     // Failure case: the light keeps an edge or a detail of the picture, so the page behind it
@@ -308,19 +317,5 @@ mod tests {
             .max()
             .unwrap();
         assert!(step < 16, "a hard edge is left in the light: {step}");
-    }
-
-    #[test]
-    fn a_broken_picture_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("broken.png");
-        std::fs::write(&path, b"not a picture").unwrap();
-        assert!(
-            read(&path, &svg())
-                .err()
-                .unwrap()
-                .contains("Could not read")
-        );
-        assert!(read(&dir.path().join("gone.png"), &svg()).is_err());
     }
 }

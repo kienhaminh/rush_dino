@@ -4,8 +4,7 @@ use crate::models::spaces::{Load, SpaceTree};
 fn data() -> SpacesData {
     let space = FolderSpace {
         id: FolderSpace::PERSONAL_ID.into(),
-        managed: true,
-        name: "My Space".into(),
+        name: "Space".into(),
         ..Default::default()
     };
     let entry = |path: &str, kind: FileKind, at: &str| TreeEntry {
@@ -43,67 +42,17 @@ fn data() -> SpacesData {
 }
 
 #[test]
-fn mention_query_detects_trigger_and_ignores_emails_or_closed_tokens() {
-    assert_eq!(mention_query("Ask @de", 7), Some((4, "de")));
-    assert_eq!(mention_query("@", 1), Some((0, "")));
-    assert_eq!(
-        mention_query("mail a@b.com", 12),
-        None,
-        "an @ inside a word is not a tag"
-    );
-    assert_eq!(
-        mention_query("@de now", 7),
-        None,
-        "the query ended at the space"
-    );
-    assert_eq!(mention_query("Use @assets/", 12), Some((4, "assets/")));
-}
+fn mention_query_and_token_references_handle_triggers_and_encoding() {
+    for (text, cursor, expected) in [
+        ("Ask @de", 7, Some((4, "de"))),
+        ("@", 1, Some((0, ""))),
+        ("mail a@b.com", 12, None),
+        ("@de now", 7, None),
+        ("Use @assets/", 12, Some((4, "assets/"))),
+    ] {
+        assert_eq!(mention_query(text, cursor), expected, "{text:?}");
+    }
 
-#[test]
-fn mention_items_orders_files_folders_and_spaces_with_places() {
-    let list = mention_items(&data(), "de");
-    let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
-    assert_eq!(
-        labels,
-        ["Demo script.md", "Design system.canvas", "designs/"]
-    );
-    let all = mention_items(&data(), "");
-    assert!(
-        all.items
-            .iter()
-            .all(|item| !item.token_label().contains("@local"))
-    );
-    assert_eq!(item_place(&all.items[0]), "My Space");
-    assert_eq!(
-        all.items.last().unwrap().token_id(),
-        format!("{}\u{1f}", FolderSpace::PERSONAL_ID)
-    );
-    assert!(matches!(all.items.last(), Some(MentionItem::Space(s)) if s.name == "My Space"));
-    assert_eq!(item_place(&list.items[2]), "My Space / assets");
-}
-
-#[test]
-fn mention_items_drills_into_folder_and_offers_whole_folder_tag() {
-    let list = mention_items(&data(), "assets/");
-    assert_eq!(
-        list.folder,
-        Some(("My Space".to_owned(), "assets".to_owned()))
-    );
-    let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
-    assert_eq!(labels, ["designs/", "hero.png", "assets/"]);
-    assert!(
-        matches!(list.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "assets")
-    );
-    assert!(list.items[0].walks_in());
-    assert_eq!(
-        walk_query(&list.items[0]).as_deref(),
-        Some("assets/designs/")
-    );
-    assert!(mention_items(&data(), "nope/").items.is_empty());
-}
-
-#[test]
-fn token_reference_formats_percent_encoded_space_link() {
     let item = &mention_items(&data(), "hero").items[0];
     assert_eq!(
         token_reference(&item.token_id(), "@hero.png"),
@@ -112,6 +61,47 @@ fn token_reference_formats_percent_encoded_space_link() {
             FolderSpace::PERSONAL_ID
         )
     );
+}
+
+#[test]
+fn mention_items_order_and_drill_into_folders() {
+    let spaces = data();
+    let list = mention_items(&spaces, "de");
+    let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
+    assert_eq!(
+        labels,
+        ["Demo script.md", "Design system.canvas", "designs/"]
+    );
+    let all = mention_items(&spaces, "");
+    assert!(
+        all.items
+            .iter()
+            .all(|item| !item.token_label().contains("@local"))
+    );
+    assert_eq!(item_place(&all.items[0]), "Space");
+    assert_eq!(
+        all.items.last().unwrap().token_id(),
+        format!("{}\u{1f}", FolderSpace::PERSONAL_ID)
+    );
+    assert!(matches!(all.items.last(), Some(MentionItem::Space(s)) if s.name == "Space"));
+    assert_eq!(item_place(&list.items[2]), "Space / assets");
+
+    let drilled = mention_items(&spaces, "assets/");
+    assert_eq!(
+        drilled.folder,
+        Some(("Space".to_owned(), "assets".to_owned()))
+    );
+    let drilled_labels: Vec<String> = drilled.items.iter().map(MentionItem::token_label).collect();
+    assert_eq!(drilled_labels, ["designs/", "hero.png", "assets/"]);
+    assert!(
+        matches!(drilled.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "assets")
+    );
+    assert!(drilled.items[0].walks_in());
+    assert_eq!(
+        walk_query(&drilled.items[0]).as_deref(),
+        Some("assets/designs/")
+    );
+    assert!(mention_items(&spaces, "nope/").items.is_empty());
 }
 
 #[test]

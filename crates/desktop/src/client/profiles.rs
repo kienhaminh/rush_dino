@@ -56,15 +56,6 @@ impl SavedServers {
             && self.local_home_id.as_deref() == current_home
     }
 
-    /// Holds every saved remote address to the certificate pin it was saved with.
-    pub fn remember_pins(&self) {
-        for profile in &self.profiles {
-            if let (ServerKind::Remote, Some(url)) = (profile.kind, profile.api_url.as_deref()) {
-                crate::client::tls::remember(url, profile.cert_sha256.as_deref());
-            }
-        }
-    }
-
     pub fn upsert_remote(
         &mut self,
         name: String,
@@ -197,14 +188,7 @@ pub fn save_saved_servers(servers: &SavedServers) -> anyhow::Result<()> {
 }
 
 pub fn save_saved_servers_to(path: &Path, servers: &SavedServers) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    let json = serde_json::to_string_pretty(servers)?;
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    crate::client::util::write_json_pretty_atomic(path, servers)
 }
 
 /// Validates and normalizes a server address.

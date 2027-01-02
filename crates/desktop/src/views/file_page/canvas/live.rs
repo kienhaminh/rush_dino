@@ -308,16 +308,6 @@ impl Live {
         self.runs.get(path).map_or(0, |run| run.rev)
     }
 
-    /// Where an element lies in its frame, once the board has said. It is asked at most once for
-    /// each time the frame loads.
-    pub(super) fn bounds_of(&mut self, path: &str, node: usize) -> Option<[f64; 4]> {
-        let rev = self.rev_of(path);
-        if self.ready && rev > 0 && self.asked_boxes.insert((path.to_owned(), node, rev)) {
-            self.tell("boxes", &json!({ "path": path, "nodes": [node] }));
-        }
-        self.boxes.get(&(path.to_owned(), node)).copied()
-    }
-
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn problem(&mut self, problem: String) {
         if !self.problems.contains(&problem) {

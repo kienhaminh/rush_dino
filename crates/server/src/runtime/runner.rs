@@ -8,6 +8,7 @@ use rushdino_agent::{
     memory::format_memory_block,
     plugin::PluginContext,
     react_loop::{LoopConfig, LoopEvent, LoopOutcome, ToolExecutor},
+    sandbox::{TurnSandbox, TurnSandboxRequest},
     session::{CompactionConfig, ContextSnapshot, Session},
     steering::{TriageDecision, triage_message},
     tool_registry::ToolRegistry,
@@ -591,6 +592,7 @@ pub(crate) fn build_core_registry(
     conversation_id: &str,
     _ctx: Option<&TurnContext>,
     on_status: Option<StatusCallback>,
+    sandbox: Option<TurnSandbox>,
 ) -> ToolRegistry {
     let team_runtime = Arc::new(TeamBridge::new(state.clone()));
     let team_tool = TeamTool::new(
@@ -617,6 +619,9 @@ pub(crate) fn build_core_registry(
     if let Some(cb) = on_status {
         cfg = cfg.with_status_callback(cb);
     }
+    if let Some(sbx) = sandbox {
+        cfg = cfg.with_sandbox(sbx);
+    }
     basic_registry(cfg)
 }
 
@@ -631,6 +636,26 @@ async fn execute_turn(
     ctx: &TurnContext,
     cancel: CancellationToken,
 ) -> Result<(LoopOutcome, usize)> {
+    let input_excerpt = session
+        .history()
+        .iter()
+        .rev()
+        .find(|m| m.role == rushdino_common::models::Role::User)
+        .map(|m| m.content.clone());
+    // Implicit turn grants are derived ONLY from authenticated Operator direct-chat messages,
+    // never from assistant messages, tool outputs, background tasks, or routines.
+    let operator_text = ctx.allow_bootstrap.then(|| input_excerpt.clone()).flatten();
+    let turn_sandbox = state
+        .sandbox
+        .for_turn(TurnSandboxRequest {
+            run_id: run_id.to_owned(),
+            bot_id: bot_id.to_owned(),
+            conversation_id: conversation_id.to_owned(),
+            operator_text,
+            strict_background: !ctx.allow_bootstrap,
+        })
+        .await?;
+
     let status_bus = Arc::clone(&state.bus);
     let status_run_id = run_id.to_owned();
     let mut team_ctx = ctx.clone();
@@ -643,21 +668,16 @@ async fn execute_turn(
         Some(Arc::new(move |line| {
             status_bus.set_status(&status_run_id, line);
         })),
+        Some(turn_sandbox),
     );
     let tool_defs = registry.definitions();
 
-    let input_excerpt = session
-        .history()
-        .iter()
-        .rev()
-        .find(|m| m.role == rushdino_common::models::Role::User)
-        .map(|m| m.content.as_str());
     let trace = TraceScope::start(
         state.traces.clone(),
         "turn",
         bot_id,
         Some(conversation_id),
-        input_excerpt,
+        input_excerpt.as_deref(),
     )
     .await
     .ok();

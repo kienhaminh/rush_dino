@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Sandbox: Enforce a 3-zone machine-wide filesystem and egress-proxy sandbox with `[sandbox]` config overrides, automatic git-repo turn grants, git checkpoints for Undo Run, and Waiting for Approval actions (Allow Once, Allow Always, Deny) in Settings → Sandbox.
+* Desktop: Rename My Space to Space as a direct local workspace at `~/.rushdino/space`, wire Settings → Usage to live `/api/metrics`, and remove unbacked panels, legacy sub-crates, and background 404 pollers.
 * Team & Tasks: Delegate granular `<resource>:<action>` permissions across bots (`bots:create/update/delete/grant`, `tasks:create/assign/cancel`), coordinate parallel peers via self-picked tasks with `depends_on` ordering and `resources` locks, and remove legacy bot-to-bot mailbox/group chat overhead across server and Desktop.
 * Desktop: Replace legacy Groups/Board/bot-to-bot mailbox UI with the `/api/tasks` view (dependencies, resource locks, create/cancel/delete) and unify peer chat on `bot:{id}` conversations.
 * Intelligent UI: Replace the custom YAML widget DSL with a 100% pure-Rust JSX engine (`crates/desktop/jsx`) supporting streaming auto-close, `useState` hook reconciliation, and native GPUI rendering for ` ```ui ` blocks.

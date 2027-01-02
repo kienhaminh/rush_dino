@@ -21,14 +21,14 @@ use super::model::{
     TraceScope, detail_blocks, detail_refresh_ms, detail_sections, history_line, pager_label,
     row_tokens, trace_duration, trace_path, traces_path,
 };
-use super::{SERVER_NOT_READY, pill, request, snapshot_mode, status_color};
+use super::{SERVER_NOT_READY, request, snapshot_mode, status_color, status_tone};
 use crate::platform::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, action_icon, menu_button, segmented,
+    TYPE_SECONDARY, TYPE_TITLE, TagTone, action_icon, menu_button, segmented, tag,
 };
 use crate::views::settings::usage::Slot;
 
@@ -401,7 +401,7 @@ impl TraceBrowser {
                                         .text_color(rush.text)
                                         .child(t.name.clone()),
                                 )
-                                .child(pill(t.status.clone(), status_color(&t.status, rush))),
+                                .child(tag(t.status.clone(), status_tone(&t.status), rush)),
                         )
                         .when_some(t.failure_class.clone(), |this, f| {
                             this.child(div().type_size(TYPE_MICRO).text_color(rush.danger).child(f))
@@ -526,7 +526,7 @@ impl TraceBrowser {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(pill(root.status.clone(), status_color(&root.status, rush)))
+                    .child(tag(root.status.clone(), status_tone(&root.status), rush))
                     .child(
                         div()
                             .type_size(TYPE_HEADLINE)
@@ -640,13 +640,13 @@ impl TraceBrowser {
                                     .child(s.name.clone()),
                             )
                             .when(cause.as_deref() == Some(s.span_id.as_str()), |this| {
-                                this.child(pill("root cause", rush.danger))
+                                this.child(tag("root cause", TagTone::Danger, rush))
                             })
                             .when_some(s.failure_class.clone(), |this, f| {
-                                this.child(pill(f, rush.danger))
+                                this.child(tag(f, TagTone::Danger, rush))
                             })
                             .when(s.failure_class.is_none() && s.status == "running", |this| {
-                                this.child(pill("running", status_color("running", rush)))
+                                this.child(tag("running", TagTone::Live, rush))
                             })
                             .when(self.show_tokens, |this| {
                                 this.child(
@@ -761,9 +761,9 @@ impl TraceBrowser {
             .child(
                 h_flex()
                     .gap_1p5()
-                    .child(pill(s.status.clone(), status_color(&s.status, rush)))
+                    .child(tag(s.status.clone(), status_tone(&s.status), rush))
                     .when_some(s.failure_class.clone(), |this, f| {
-                        this.child(pill(f, rush.danger))
+                        this.child(tag(f, TagTone::Danger, rush))
                     }),
             )
             .children(detail_sections(s).into_iter().map(|(title, rows)| {

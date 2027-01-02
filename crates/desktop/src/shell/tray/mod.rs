@@ -45,8 +45,6 @@ pub const SHORTCUT: &str = "⌥⇧Space";
 /// A press of the icon also takes the keyboard from the panel, which closes it: a press this soon
 /// after is that same one.
 const SAME_PRESS: Duration = Duration::from_millis(250);
-/// The quota rings are read again when the panel opens, at most this often.
-const USAGE_AGE: Duration = Duration::from_secs(60);
 
 /// How closely the app follows the bots and their tasks for the menu bar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -76,8 +74,6 @@ enum Event {
     CameToFront,
     /// The icon got wider or narrower, or others beside it did.
     IconMoved,
-    #[cfg(target_os = "macos")]
-    ControlChanged,
 }
 
 /// The icon's menu, under a right click.
@@ -203,8 +199,6 @@ struct MenuBar {
     main_hidden: bool,
     events: UnboundedSender<Event>,
     icon: Option<StatusItem>,
-    #[cfg(target_os = "macos")]
-    wave: Option<gpui::Task<()>>,
     hot_key: Option<HotKey>,
     look: Option<Look>,
     unread: Unread,
@@ -213,7 +207,6 @@ struct MenuBar {
     closed_at: Option<Instant>,
     /// As `closed_at`, until a press of the icon has come after it.
     closed_by_press: Option<Instant>,
-    usage_read: Option<Instant>,
     /// Quit went to the main window, which asks about unsaved changes first.
     asked_to_quit: bool,
 }
@@ -260,8 +253,6 @@ pub fn init(app_state: Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
         main_hidden: false,
         events,
         icon: None,
-        #[cfg(target_os = "macos")]
-        wave: None,
         hot_key: None,
         look: None,
         unread: Unread::default(),
@@ -269,7 +260,6 @@ pub fn init(app_state: Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
         open: None,
         closed_at: None,
         closed_by_press: None,
-        usage_read: None,
         asked_to_quit: false,
     });
     cx.observe(&app_state, |_, cx| refresh_look(cx)).detach();
@@ -293,10 +283,6 @@ fn apply(cx: &mut App) {
     }
     if !prefs.icon {
         bar.icon = None;
-        #[cfg(target_os = "macos")]
-        {
-            bar.wave = None;
-        }
         bar.open = None;
     }
     if prefs.icon && prefs.shortcut {
@@ -324,17 +310,14 @@ fn glyphs(cx: &App) -> Vec<(Glyph, [Vec<u8>; 2])> {
     let renderer = cx.svg_renderer();
     [(false, false), (false, true), (true, false), (true, true)]
         .into_iter()
-        .flat_map(|(awake, unread)| {
-            (0..=if awake { 3 } else { 0 }).map(move |phase| (awake, unread, phase))
-        })
-        .filter_map(|(awake, unread, phase)| {
+        .filter_map(|(awake, unread)| {
             let face = if awake { Face::Awake } else { Face::Asleep };
-            let png = |scale| icon::frame(face, unread, phase, scale, &renderer);
+            let png = |scale| icon::frame(face, unread, 0, scale, &renderer);
             Some((
                 Glyph {
                     awake,
                     unread,
-                    phase,
+                    phase: 0,
                 },
                 [png(1)?, png(2)?],
             ))
@@ -475,35 +458,8 @@ fn in_app(action: &dyn Action, cx: &mut App) {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn control_changed(cx: &mut App) {
-    let active = native::controlling();
-    theme::sync_reduce_motion(cx);
-    let animate = active && theme::motion_allowed(cx);
-    let bar = cx.global_mut::<MenuBar>();
-    bar.wave = None;
-    let Some(icon) = &bar.icon else { return };
-    icon.set_phase(if active { 1 } else { 0 });
-    if animate {
-        let task = cx.spawn(async move |cx| {
-            for phase in [2, 3, 2, 1].into_iter().cycle() {
-                cx.background_executor().timer(theme::MOTION_PANEL).await;
-                cx.update(|cx| {
-                    if let Some(icon) = cx.try_global::<MenuBar>().and_then(|bar| bar.icon.as_ref())
-                    {
-                        icon.set_phase(phase);
-                    }
-                });
-            }
-        });
-        cx.global_mut::<MenuBar>().wave = Some(task);
-    }
-}
-
 fn answer(event: Event, cx: &mut AsyncApp) {
     match event {
-        #[cfg(target_os = "macos")]
-        Event::ControlChanged => cx.update(control_changed),
         Event::Pressed(at) => {
             let (open, closed_it) = cx.update(|cx| {
                 let bar = cx.global_mut::<MenuBar>();
@@ -603,9 +559,6 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
     let spot = at.or_else(|| bar.icon.as_ref()?.spot())?;
     let app_state = bar.app_state.clone();
     let events = bar.events.clone();
-    let stale = bar
-        .usage_read
-        .is_none_or(|read| read.elapsed() >= USAGE_AGE);
     if bar.panel.is_none() {
         let panel = make_panel(app_state.clone(), cx)?;
         cx.global_mut::<MenuBar>().panel = Some(panel);
@@ -613,16 +566,8 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
     app_state.update(cx, |state, cx| {
         state.menu_bar = Watch::Panel;
         state.refresh_agents(cx);
-        state.refresh_work(cx);
-        state.refresh_background_runs(cx);
-        if stale {
-            state.refresh_usage(cx);
-        }
     });
     let bar = cx.global_mut::<MenuBar>();
-    if stale {
-        bar.usage_read = Some(Instant::now());
-    }
     if let Some(icon) = &bar.icon {
         icon.set_open(true);
     }

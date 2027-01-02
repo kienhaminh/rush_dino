@@ -178,11 +178,8 @@ impl PinStore {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
-        std::fs::write(&self.path, json).map_err(|e| e.to_string())
+        crate::client::util::write_json_pretty_atomic(&self.path, &self.data)
+            .map_err(|e| e.to_string())
     }
 
     fn list(&self) -> &[BrowserPin] {

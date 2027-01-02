@@ -109,7 +109,7 @@ an incompatible foreign boundary.
 ## Finish the change
 
 - Keep dependency and feature changes scoped. Respect workspace versions,
-  pinned dependencies and Cargo locks. Check [repository invariants](../../../crates/common/tests/repo_rules.rs)
+  pinned dependencies and Cargo locks. Check [repository invariants](../../../crates/common/tests/integration/repo_rules.rs)
   when changing dependency boundaries, routes, storage or migrations.
 - Test observable behavior, including relevant failure and cancellation paths.
   Check ordering if serialized output or users depend on it. Measure before

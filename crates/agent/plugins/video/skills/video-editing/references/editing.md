@@ -1,4 +1,4 @@
-# Editing and verifying video in My Space
+# Editing and verifying video in Space
 
 Keep a short note of the requested outcome, source files, and target filename. Leave files untouched for review-only requests.
 

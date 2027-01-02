@@ -9,14 +9,11 @@ mod dev_tests;
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, Entity, Hsla, IntoElement, ParentElement as _, Styled as _, div, px,
-};
+use gpui::{Context, Entity, Hsla};
 
 use crate::client::ApiClient;
 use crate::state::AppState;
-use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
+use crate::theme::{RushTheme, TagTone};
 
 pub use view::open_trace;
 
@@ -101,15 +98,11 @@ pub(super) fn status_color(status: &str, rush: &RushTheme) -> Hsla {
     }
 }
 
-/// Small status pill (`ok`, `error`, `running`, or a failure class in the error tone).
-pub(super) fn pill(text: impl Into<gpui::SharedString>, color: Hsla) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .px(px(6.0))
-        .rounded(RADIUS_PILL)
-        .bg(color.opacity(0.14))
-        .type_size(TYPE_MICRO)
-        .text_color(color)
-        .child(text.into())
-        .into_any_element()
+pub(super) fn status_tone(status: &str) -> TagTone {
+    match status {
+        "ok" => TagTone::Success,
+        "error" => TagTone::Danger,
+        "running" => TagTone::Live,
+        _ => TagTone::Neutral,
+    }
 }

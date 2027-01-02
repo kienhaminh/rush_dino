@@ -89,8 +89,7 @@ impl EnterMotion {
             }
             TranscriptRow::MainAgentTurn { .. }
             | TranscriptRow::PeerBotReply { .. }
-            | TranscriptRow::FailedRun { .. }
-            | TranscriptRow::PendingInputRequest { .. } => Some(Self::Received),
+            | TranscriptRow::FailedRun { .. } => Some(Self::Received),
         }
     }
 
@@ -405,9 +404,11 @@ mod tests {
     }
 
     #[test]
-    fn entering_rows_marks_only_new_tail_keys_until_window_expires() {
-        let mut entering = EnteringRows::default();
+    fn entering_rows_tracks_tail_resync_prepend_and_optimistic_handoff() {
         let t0 = Instant::now();
+
+        // Only new tail keys enter, and expire after ROW_ENTER_WINDOW.
+        let mut entering = EnteringRows::default();
         entering.note_sync(
             &keys(&["day:Today", "user:1", "working"]),
             &keys(&["day:Today", "user:1", "agent:1"]),
@@ -416,47 +417,69 @@ mod tests {
         assert!(entering.is_entering("agent:1", t0));
         assert!(!entering.is_entering("user:1", t0));
         assert!(!entering.is_entering("agent:1", t0 + ROW_ENTER_WINDOW));
-    }
 
-    #[test]
-    fn entering_rows_skips_prepended_history_keys() {
-        let mut entering = EnteringRows::default();
-        let t0 = Instant::now();
-        entering.note_sync(
+        // Prepended history keys stay still.
+        let mut prepended = EnteringRows::default();
+        prepended.note_sync(
             &keys(&["user:5", "agent:5"]),
             &keys(&["user:4", "agent:4", "user:5", "agent:5"]),
             t0,
         );
-        assert!(!entering.is_entering("user:4", t0));
-        assert!(!entering.is_entering("agent:4", t0));
-    }
+        assert!(!prepended.is_entering("user:4", t0));
+        assert!(!prepended.is_entering("agent:4", t0));
 
-    #[test]
-    fn entering_rows_preserves_in_flight_entry_across_resync() {
-        let mut entering = EnteringRows::default();
-        let t0 = Instant::now();
-        entering.note_sync(&keys(&["a"]), &keys(&["a", "b"]), t0);
-        let first = entering.entry("b", t0).unwrap();
-        entering.note_sync(
+        // In-flight entries persist across resyncs.
+        let mut resync = EnteringRows::default();
+        resync.note_sync(&keys(&["a"]), &keys(&["a", "b"]), t0);
+        let first = resync.entry("b", t0).unwrap();
+        resync.note_sync(
             &keys(&["a"]),
             &keys(&["a", "b"]),
             t0 + Duration::from_millis(100),
         );
-        assert_eq!(entering.entry("b", t0), Some(first));
-        assert!(!entering.is_entering("b", t0 + ROW_ENTER_WINDOW));
+        assert_eq!(resync.entry("b", t0), Some(first));
+        assert!(!resync.is_entering("b", t0 + ROW_ENTER_WINDOW));
+
+        // Optimistic row replacement inherits mid-flight and skips after expiry.
+        let mut opt = EnteringRows::default();
+        opt.note_sync(
+            &keys(&["user:1"]),
+            &keys(&["user:1", "user:optimistic-1"]),
+            t0,
+        );
+        let opt_entry = opt.entry("user:optimistic-1", t0).unwrap();
+        let t1 = t0 + Duration::from_millis(40);
+        opt.note_sync(
+            &keys(&["user:1", "user:optimistic-1"]),
+            &keys(&["user:1", "user:2", "working"]),
+            t1,
+        );
+        assert_eq!(opt.entry("user:2", t1), Some(opt_entry));
+        assert!(opt.is_entering("working", t1));
+
+        let mut late = EnteringRows::default();
+        late.note_sync(
+            &keys(&["user:1"]),
+            &keys(&["user:1", "user:optimistic-2"]),
+            t0,
+        );
+        let t_late = t0 + ROW_ENTER_WINDOW;
+        late.note_sync(
+            &keys(&["user:1", "user:optimistic-2"]),
+            &keys(&["user:1", "user:3"]),
+            t_late,
+        );
+        assert_eq!(late.entry("user:3", t_late), None);
     }
 
     #[test]
-    fn enter_motion_sent_reaches_full_opacity_before_rise_ends() {
+    fn enter_motion_frames_and_samples_progress_monotonically_to_rest() {
         let (opacity, offset) = EnterMotion::Sent.frame(0.5);
         assert_eq!(opacity, 1.0);
         assert!(offset > 0.0);
         assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 6.0));
         assert_eq!(EnterMotion::Sent.frame(1.0), (1.0, 0.0));
-    }
 
-    #[test]
-    fn enter_motion_sample_progresses_monotonically_and_settles() {
         for motion in [EnterMotion::Sent, EnterMotion::Divider] {
             let sample = |ms| motion.sample(Duration::from_millis(ms));
             assert!(sample(33).0 < 0.07);
@@ -469,42 +492,5 @@ mod tests {
             }
             assert_eq!(previous, (1.0, 1.0, 0.0, true));
         }
-    }
-
-    #[test]
-    fn optimistic_row_replaced_by_server_id_inherits_mid_flight_and_skips_after_expiry() {
-        let mut entering = EnteringRows::default();
-        let t0 = Instant::now();
-        entering.note_sync(
-            &keys(&["user:1"]),
-            &keys(&["user:1", "user:optimistic-1"]),
-            t0,
-        );
-        let opt_entry = entering.entry("user:optimistic-1", t0).unwrap();
-
-        // Mid-animation replacement preserves the exact started_at and reveal_id without snapping.
-        let t1 = t0 + Duration::from_millis(40);
-        entering.note_sync(
-            &keys(&["user:1", "user:optimistic-1"]),
-            &keys(&["user:1", "user:2", "working"]),
-            t1,
-        );
-        assert_eq!(entering.entry("user:2", t1), Some(opt_entry));
-        assert!(entering.is_entering("working", t1));
-
-        // Replacement after ROW_ENTER_WINDOW does not re-enter.
-        let mut late_entering = EnteringRows::default();
-        late_entering.note_sync(
-            &keys(&["user:1"]),
-            &keys(&["user:1", "user:optimistic-2"]),
-            t0,
-        );
-        let t_late = t0 + ROW_ENTER_WINDOW;
-        late_entering.note_sync(
-            &keys(&["user:1", "user:optimistic-2"]),
-            &keys(&["user:1", "user:3"]),
-            t_late,
-        );
-        assert_eq!(late_entering.entry("user:3", t_late), None);
     }
 }

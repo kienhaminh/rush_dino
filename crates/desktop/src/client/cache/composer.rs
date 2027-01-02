@@ -8,9 +8,9 @@ use std::{
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use super::sources::{private_dir, private_dir_all, private_file, same_file, sync_dir};
+use super::sources::{private_dir, private_dir_all, private_file, same_file};
+use crate::client::util::{sha256_hex, sync_dir, write_json_durable};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComposerDraft {
@@ -112,9 +112,7 @@ impl ComposerDraftStore {
     }
 
     fn manifest(&self, key: &str) -> PathBuf {
-        self.root
-            .join("manifests")
-            .join(hex::encode(Sha256::digest(key.as_bytes())))
+        self.root.join("manifests").join(sha256_hex(key.as_bytes()))
     }
 
     fn prepare(&self) -> io::Result<()> {
@@ -195,19 +193,7 @@ impl ComposerDraftStore {
                 Err(err) => Err(err.into()),
             };
         }
-        let tmp = dir.join(format!(".{}", uuid::Uuid::new_v4()));
-        let result = (|| -> anyhow::Result<()> {
-            let mut file = private_file(&tmp)?;
-            file.write_all(&serde_json::to_vec(draft)?)?;
-            file.sync_all()?;
-            fs::rename(&tmp, self.manifest(key))?;
-            sync_dir(&dir)?;
-            Ok(())
-        })();
-        if tmp.exists() {
-            let _ = fs::remove_file(tmp);
-        }
-        result
+        write_json_durable(&self.manifest(key), draft)
     }
 
     /// Atomically retire only the state that was handed off to the durable outbox.

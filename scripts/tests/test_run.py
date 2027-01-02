@@ -38,6 +38,7 @@ class DevScriptTests(unittest.TestCase):
         self.env.pop('RUSHDINO_PORT', None)
         self.env.pop('RUSHDINO_SERVER_BIN', None)
         self.env.pop('RUSHDINO_DEV_ENV', None)
+        self.env.pop('RUSHDINO_HOME', None)
 
         self._write_stub(
             'curl',

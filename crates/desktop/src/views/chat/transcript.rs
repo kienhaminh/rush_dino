@@ -15,8 +15,7 @@ use gpui_component::{
 
 use crate::client::LiveStreamDraft;
 use crate::models::{
-    AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
-    turn_senders,
+    AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, TeamMessage, turn_senders,
 };
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::shell::window_drag;
@@ -32,7 +31,6 @@ use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_messages_into_turns, is_human, paginate_turns, visible_peer_chat_messages,
 };
-use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
     MESSAGE_AVATAR_SIZE, MESSAGE_GROUP_GAP, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow,
     ThreadSide, bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
@@ -132,11 +130,6 @@ pub(crate) enum TranscriptRow {
         error: Option<String>,
         extra_top: Pixels,
     },
-    PendingInputRequest {
-        request: Box<InputRequest>,
-        primary: bool,
-        extra_top: Pixels,
-    },
 }
 
 impl TranscriptRow {
@@ -147,8 +140,7 @@ impl TranscriptRow {
             | Self::MainAgentTurn { extra_top, .. }
             | Self::PeerOperatorMessage { extra_top, .. }
             | Self::PeerBotReply { extra_top, .. }
-            | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. } => *extra_top,
+            | Self::FailedRun { extra_top, .. } => *extra_top,
         }
     }
 
@@ -284,7 +276,6 @@ pub(crate) fn build_transcript_plan(
     direct_messages: &[TeamMessage],
     agents: &[AgentSummary],
     active_run: Option<&ConversationRun>,
-    pending_requests: &[InputRequest],
     visible_turn_limit: usize,
     bot_is_working: bool,
     developer_mode: bool,
@@ -296,7 +287,6 @@ pub(crate) fn build_transcript_plan(
         agents,
         active_run,
         None,
-        pending_requests,
         visible_turn_limit,
         bot_is_working,
         developer_mode,
@@ -313,7 +303,6 @@ pub(crate) fn build_transcript_plan_with_older(
     agents: &[AgentSummary],
     active_run: Option<&ConversationRun>,
     live_draft: Option<&LiveStreamDraft>,
-    pending_requests: &[InputRequest],
     visible_turn_limit: usize,
     bot_is_working: bool,
     developer_mode: bool,
@@ -323,7 +312,6 @@ pub(crate) fn build_transcript_plan_with_older(
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
-    let _has_pending_requests = !pending_requests.is_empty();
     let today = Local::now().date_naive();
 
     if active_bot.is_main {
@@ -600,14 +588,6 @@ pub(crate) fn build_transcript_plan_with_older(
             extra_top: SENDER_CHANGE_EXTRA,
         });
     }
-    for (ix, req) in pending_requests.iter().enumerate() {
-        keys.push(format!("req:{}", req.request_id));
-        rows.push(TranscriptRow::PendingInputRequest {
-            request: Box::new(req.clone()),
-            primary: ix == 0,
-            extra_top: SENDER_CHANGE_EXTRA,
-        });
-    }
 
     let mut hasher = DefaultHasher::new();
     if let Some(last) = rows.last() {
@@ -685,12 +665,6 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             id.hash(hasher);
             content_len.hash(hasher);
             compact.hash(hasher);
-        }
-        TranscriptRow::PendingInputRequest {
-            request, primary, ..
-        } => {
-            request.request_id.hash(hasher);
-            primary.hash(hasher);
         }
         _ => {}
     }
@@ -933,9 +907,6 @@ fn render_transcript_row(
             .into_any_element()
         }
         TranscriptRow::FailedRun { error, .. } => render_failed_run_notice(error.as_deref(), rush),
-        TranscriptRow::PendingInputRequest {
-            request, primary, ..
-        } => render_pending_input_request(view, request, *primary, rush, cx),
     };
 
     let top_pad = if ix == 0 {
@@ -1050,7 +1021,6 @@ pub(crate) fn is_provider_in_center(app_state: &crate::state::AppState) -> bool 
     }
     let bot_options = build_bot_options(&app_state.agents);
     let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref());
-    let pending_requests = app_state.selected_input_requests();
     if active_bot.is_main {
         let active_run = app_state
             .conversation_state
@@ -1061,7 +1031,7 @@ pub(crate) fn is_provider_in_center(app_state: &crate::state::AppState) -> bool 
             .live_draft
             .as_ref()
             .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
-        app_state.messages.is_empty() && pending_requests.is_empty() && !is_live && !has_live_draft
+        app_state.messages.is_empty() && !is_live && !has_live_draft
     } else {
         let active_agent = app_state
             .agents
@@ -1069,9 +1039,7 @@ pub(crate) fn is_provider_in_center(app_state: &crate::state::AppState) -> bool 
             .find(|a| a.matches_id(&active_bot.id));
         let bot_is_working =
             is_peer_working(&active_bot.id, active_agent, &app_state.direct_bot_messages);
-        visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty()
-            && pending_requests.is_empty()
-            && !bot_is_working
+        visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty() && !bot_is_working
     }
 }
 
@@ -1104,7 +1072,6 @@ pub fn render_transcript_area(
         active_run,
         bot_is_working,
         is_empty,
-        pending_requests,
         agents_snapshot,
     ) = {
         let app_state = view.app_state().read(cx);
@@ -1121,7 +1088,6 @@ pub fn render_transcript_area(
             .conversation_state
             .as_ref()
             .and_then(|s| s.active_run.clone());
-        let pending_requests = app_state.selected_input_requests().to_vec();
         let is_live =
             active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
         let has_live_draft = active_bot.is_main
@@ -1136,14 +1102,9 @@ pub fn render_transcript_area(
                 &app_state.direct_bot_messages,
             );
         let is_empty = if active_bot.is_main {
-            app_state.messages.is_empty()
-                && pending_requests.is_empty()
-                && !is_live
-                && !has_live_draft
+            app_state.messages.is_empty() && !is_live && !has_live_draft
         } else {
-            visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty()
-                && pending_requests.is_empty()
-                && !bot_is_working
+            visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty() && !bot_is_working
         };
         let key = TranscriptCacheKey {
             conversation_id: active_conversation_id,
@@ -1176,7 +1137,6 @@ pub fn render_transcript_area(
             active_run,
             bot_is_working,
             is_empty,
-            pending_requests,
             agents_snapshot,
         )
     };
@@ -1295,7 +1255,6 @@ pub fn render_transcript_area(
                 &agents,
                 active_run.as_ref(),
                 app_state.live_draft.as_ref(),
-                &pending_requests,
                 visible_turn_limit,
                 bot_is_working,
                 cache_key.developer_mode,

@@ -22,10 +22,21 @@ fn shared_http_client() -> &'static reqwest::Client {
 use anyhow::{Context, Result, bail};
 
 use crate::client::credential::Credential;
-use crate::client::pairing;
 #[cfg(any(not(target_os = "macos"), test))]
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
+
+const ACCESS_DENIED: &str =
+    "This server denied access to this desktop. Check the server address and credentials.";
+
+fn format_connection_error(base_url: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        format!("Could not reach {base_url}.")
+    } else {
+        format!("Could not reach {base_url}: {trimmed}")
+    }
+}
 
 /// The level of server data this desktop reads (checked against `/api/health`).
 pub const DESKTOP_API_LEVEL: u32 = 25;
@@ -437,7 +448,7 @@ impl BackendProcess {
                         format!("Server at {health_url} returned an unreadable health payload.");
                 }
                 Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
-                    bail!("{}", pairing::ACCESS_DENIED);
+                    bail!("{ACCESS_DENIED}");
                 }
                 Ok(resp) => {
                     last_err = format!(
@@ -446,16 +457,8 @@ impl BackendProcess {
                     );
                 }
                 Err(err) => {
-                    last_err = pairing::format_connection_error(
-                        base_url,
-                        &crate::client::tls::error_text(&err),
-                    );
-                    // A changed certificate does not get better by asking again.
-                    if crate::client::tls::is_certificate_changed(&crate::client::tls::error_text(
-                        &err,
-                    )) {
-                        break;
-                    }
+                    last_err =
+                        format_connection_error(base_url, &crate::client::tls::error_text(&err));
                 }
             }
             if attempt < 5 {
@@ -480,7 +483,7 @@ impl BackendProcess {
             .send()
             .await
             .map_err(|err| {
-                anyhow::anyhow!(pairing::format_connection_error(
+                anyhow::anyhow!(format_connection_error(
                     base_url,
                     &crate::client::tls::error_text(&err)
                 ))
@@ -504,7 +507,7 @@ impl BackendProcess {
         let body = resp.text().await.unwrap_or_default();
         bail!(
             "{}",
-            pairing::format_connection_error(
+            format_connection_error(
                 base_url,
                 &format!("HTTP {}: {}", status.as_u16(), body.trim())
             )
@@ -658,13 +661,12 @@ pub(super) fn local_home() -> Option<PathBuf> {
 
 #[cfg(any(target_os = "macos", test))]
 fn local_identity_for(home: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
     let canonical = home
         .canonicalize()
         .context("Could not verify the local RushDino home")?;
-    Ok(hex::encode(Sha256::digest(
+    Ok(crate::client::util::sha256_hex(
         canonical.as_os_str().as_encoded_bytes(),
-    )))
+    ))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -934,7 +936,6 @@ mod service_tests {
 
     #[tokio::test]
     async fn approved_local_connection_requires_signature_and_matching_home() {
-        use sha2::{Digest, Sha256};
         for (matching_home, use_hint, env_credential) in [
             (true, false, false),
             (false, false, false),
@@ -960,13 +961,13 @@ mod service_tests {
             if use_hint {
                 std::fs::write(home.path().join("config.toml"), "port = 1\n").unwrap();
             }
-            let home_id = hex::encode(Sha256::digest(
+            let home_id = crate::client::util::sha256_hex(
                 home.path()
                     .canonicalize()
                     .unwrap()
                     .as_os_str()
                     .as_encoded_bytes(),
-            ));
+            );
             let expected_home_id = home_id.clone();
             let server = tokio::spawn(async move {
                 for index in 0..3 {

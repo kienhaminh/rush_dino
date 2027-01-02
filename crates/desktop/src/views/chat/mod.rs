@@ -5,20 +5,15 @@ mod bot_editor;
 mod bot_form;
 mod bot_name;
 mod bubbles;
-mod cli_intent;
-pub(crate) mod client_request;
 mod helpers;
-mod input_requests;
 mod inspector;
 mod instructions;
 pub(crate) mod message_row;
 mod model_picker;
 mod motion;
-pub(crate) mod paused_run;
 pub(crate) mod presence;
 pub(crate) mod roster;
 pub mod routines;
-pub mod telegram;
 pub mod trace;
 mod transcript;
 mod turn_cards;
@@ -27,8 +22,7 @@ mod view;
 #[cfg(test)]
 mod chat_tests;
 
-pub(crate) use helpers::{format_day_label_with_today, is_human, renderable_message_markdown};
-pub(crate) use transcript::render_day_divider;
+pub(crate) use helpers::{is_human, renderable_message_markdown};
 pub(crate) use turn_cards::parse_operator_message;
 pub use view::ChatView;
 #[cfg(any(test, feature = "visual-snapshot"))]
@@ -51,29 +45,4 @@ pub fn fixture_reply(message: &crate::models::ChatMessage, cx: &gpui::App) -> gp
 #[cfg(feature = "visual-snapshot")]
 pub fn fixture_reply_markdown(message: &crate::models::ChatMessage) -> String {
     helpers::renderable_message_markdown(message)
-}
-
-/// Present a file-chat message with the same bubble, alignment and Markdown behavior as a direct chat.
-pub(crate) fn group_bubble(
-    id: &str,
-    body: &str,
-    is_user: bool,
-    rush: crate::theme::RushTheme,
-) -> gpui::AnyElement {
-    if is_user {
-        turn_cards::render_direct_operator_message(
-            format!("group-user-msg-{id}").into(),
-            body.to_owned().into(),
-            false,
-            rush,
-        )
-    } else {
-        turn_cards::render_direct_bot_reply(
-            format!("group-message-{id}").into(),
-            format!("group-copy-{id}").into(),
-            body.to_owned().into(),
-            rush,
-            turn_cards::build_markdown_style(&rush),
-        )
-    }
 }

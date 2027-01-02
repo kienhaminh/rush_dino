@@ -19,7 +19,6 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
 use super::header::{KindActions, notice_line};
 use super::{FilePage, piece_id, spawn_api};
-use crate::models::song::changes::{changes, place};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, action_icon, ghost_button,
@@ -113,41 +112,6 @@ impl SongState {
             .or(self.buffer.error.as_deref())
     }
 
-    pub(super) fn selection_label(&self) -> Option<String> {
-        let song = self.song.as_ref()?;
-        let mut context = Vec::new();
-        if let Some(section) = self
-            .section
-            .filter(|_| self.picked)
-            .and_then(|ix| song.sections.get(ix))
-        {
-            context.push(format!(
-                "{}, bars {}–{}",
-                section.name,
-                section.start_bar,
-                section
-                    .start_bar
-                    .saturating_add(section.bars.saturating_sub(1))
-            ));
-            if let Some(line) = self.line {
-                context.push(format!("lyric line {}", line + 1));
-            }
-        }
-        if let Some(track) = self.track.and_then(|ix| song.tracks.get(ix)) {
-            context.push(format!("{} track", part_label(&track.part)));
-        }
-        if let Some(note) = self.note.and_then(|ix| song.notes.get(ix)) {
-            context.push(format!(
-                "{} at bar {}, beat {}",
-                note.pitch.as_deref().unwrap_or("Rest"),
-                note.bar,
-                note.beat
-            ));
-        }
-        (!context.is_empty()).then(|| context.join(", "))
-    }
-
-    /// Keeps the section on screen, but nothing goes with a message.
     pub(super) fn unpick(&mut self) {
         self.picked = false;
         self.note = None;
@@ -230,7 +194,6 @@ impl FilePage {
                     state.buffer.reading = false;
                     return;
                 }
-                let mut changed = Vec::new();
                 match result {
                     Ok(content) => {
                         let file = content.file;
@@ -248,18 +211,12 @@ impl FilePage {
                         };
                         match song {
                             Ok(song) => {
-                                let edits = state
-                                    .song
-                                    .as_ref()
-                                    .map(|old| changes(old, &song))
-                                    .unwrap_or_default();
                                 if state.buffer.finish_read_ok(
                                     revision,
                                     file.modified_at,
                                     effective_reload,
                                 ) == ReadOutcome::Applied
                                 {
-                                    changed = edits;
                                     state.accept_remote(song);
                                 }
                             }
@@ -275,8 +232,6 @@ impl FilePage {
                     }
                     Err(err) => state.buffer.finish_read_err(err.message, false),
                 }
-                this.cursors
-                    .note_changes(&this.path, changed, std::time::Instant::now());
                 this.sync_selection(cx);
             },
         );
@@ -681,42 +636,5 @@ impl FilePage {
             .child(self.render_transport(song, rush, cx))
             .child(self.render_workbench(song, rush, width, cx))
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn chat_targets_the_selected_note_and_drops_stale_indices_after_a_team_edit() {
-        let mut score = Song::empty("Theme");
-        score.add_section().unwrap();
-        score.add_note(2, 3.5, 69).unwrap();
-        let mut state = SongState::default();
-        state.accept_remote(score.clone());
-        assert_eq!(
-            state.selection_label(),
-            None,
-            "nobody picked the first section"
-        );
-        state.picked = true;
-        state.track = Some(0);
-        state.note = Some(0);
-        let label = state.selection_label().unwrap();
-        assert!(
-            label.contains("bars 1–4")
-                && label.contains("Melody track")
-                && label.contains("A4 at bar 2, beat 3.5")
-        );
-        score.remove_note(0);
-        state.accept_remote(score);
-        assert_eq!(
-            state.selection_label().as_deref(),
-            Some("Section 1, bars 1–4")
-        );
-        state.unpick();
-        assert_eq!(state.selection_label(), None);
-        assert_eq!(state.section, Some(0), "the editor still shows it");
     }
 }

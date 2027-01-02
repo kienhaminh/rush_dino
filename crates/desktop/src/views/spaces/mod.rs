@@ -1,9 +1,8 @@
-//! Browse the personal folder on this computer.
+//! Browse the local Space folder (`~/.rushdino/space`) on this computer.
 
 mod file;
 mod folder_browser;
 mod load;
-mod panel;
 mod trail;
 
 pub(crate) use trail::{TRAIL_PAD_X, open_step, trail};
@@ -22,23 +21,20 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SyncStatus, TreeError,
-    presence_line, valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, TreeError, valid_entry_name,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, MenuItem};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, field_control, menu_label, secondary_button, toolbar_button, toolbar_group,
-    toolbar_primary, toolbar_search,
+    ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    field_control, menu_label, toolbar_button, toolbar_group, toolbar_primary, toolbar_search,
 };
-use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 use crate::views::file_page::{FilePage, FilePlace, FileRequest, Leave, LeaveNow};
 
-const MY_SPACE: &str = "My Space";
+const SPACE_NAME: &str = "Space";
 const ROOT: &str = "";
 /// Space between a column label and its list.
 const SECTION_GAP: f32 = 6.0;
@@ -60,22 +56,20 @@ pub struct SpacesView {
     target_folder: String,
     new_entry: Option<NewEntryDraft>,
     folder_scroll: gpui::ScrollHandle,
-    panel_scroll: gpui::ScrollHandle,
     folder_limit: usize,
     file_limit: usize,
     focus_handle: FocusHandle,
     /// The open file's page, in place of the folder. It stays while another section shows, with
     /// its unsaved edits.
     file: Option<(Entity<FilePage>, Subscription)>,
-    /// My Space was the section on screen at the last change of state.
+    /// Space was the section on screen at the last change of state.
     on_screen: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SpacesView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let library_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search My Space"));
+        let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Space"));
         let library_search_sub = cx.subscribe(&library_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -99,7 +93,6 @@ impl SpacesView {
             target_folder: ROOT.into(),
             new_entry: None,
             folder_scroll: gpui::ScrollHandle::new(),
-            panel_scroll: gpui::ScrollHandle::new(),
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
@@ -122,8 +115,7 @@ impl SpacesView {
             .trees
             .get(space_id)
             .and_then(Load::ready)
-            .and_then(|tree| tree.entries.iter().find(|entry| entry.path == ROOT))
-            .is_some_and(|entry| entry.local_available && !entry.needs_relink)
+            .is_some()
     }
 
     fn copy_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,14 +404,6 @@ impl SpacesView {
         let actions = h_flex()
             .gap_2()
             .child(
-                secondary_button("spaces-relink")
-                    .label("Reconnect My Space")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |state, cx| state.relink_personal_space(cx));
-                    })),
-            )
-            .child(
                 crate::theme::retry_button("spaces-retry").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.app_state
@@ -429,7 +413,7 @@ impl SpacesView {
             )
             .into_any_element();
         crate::theme::notice(
-            "My Space is unavailable",
+            "Space is unavailable",
             crate::theme::plain_reason(reason),
             Some(actions),
             rush,
@@ -573,9 +557,9 @@ fn trimmed_entry_name(raw: &str) -> Option<String> {
 
 fn display_local_path(path: &str) -> String {
     if path.is_empty() {
-        MY_SPACE.into()
+        SPACE_NAME.into()
     } else {
-        format!("{MY_SPACE}/{path}")
+        format!("{SPACE_NAME}/{path}")
     }
 }
 
@@ -684,17 +668,6 @@ fn skeleton_files(rush: &RushTheme, cx: &gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-/// What a bot at work in a file is doing, by the file's kind: "Designer is drawing".
-fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
-    use crate::models::spaces::FileKind;
-    match kind {
-        FileKind::Canvas | FileKind::Slides => "drawing",
-        FileKind::Video | FileKind::Table => "editing",
-        FileKind::Song | FileKind::Doc | FileKind::Text => "writing",
-        _ => "working",
-    }
-}
-
 impl Render for SpacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
@@ -733,10 +706,13 @@ impl Render for SpacesView {
                     .p(padding)
                     .into_any_element(),
                 None if state.spaces.loaded => self
-                    .unavailable("The server didn't return your personal folder.", &rush, cx)
+                    .unavailable(
+                        "Space folder could not be opened on this computer.",
+                        &rush,
+                        cx,
+                    )
                     .p(padding)
                     .into_any_element(),
-                // The personal folder's shape while the server is on its way.
                 None if state.awaiting_first_answer(state.spaces.loaded) => v_flex()
                     .px(padding)
                     .pt_2()
@@ -750,7 +726,7 @@ impl Render for SpacesView {
                     )
                     .child(skeleton_files(&rush, cx))
                     .into_any_element(),
-                None => crate::theme::loading_line("Opening My Space…", &rush)
+                None => crate::theme::loading_line("Opening Space…", &rush)
                     .size_full()
                     .justify_center()
                     .into_any_element(),
@@ -800,7 +776,7 @@ impl Render for SpacesView {
             .child(toolbar_group(
                 [
                     Some(
-                        header_icon_button("spaces-refresh", KitIcon::RotateCw, "Refresh My Space")
+                        header_icon_button("spaces-refresh", KitIcon::RotateCw, "Refresh Space")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_state
                                     .update(cx, |state, cx| state.refresh_spaces(cx));
@@ -814,7 +790,7 @@ impl Render for SpacesView {
         let content = v_flex()
             .size_full()
             .child(header)
-            .children(sync_recovery_banner(&self.app_state, padding, &rush, cx))
+            .children(space_error_banner(&self.app_state, padding, &rush, cx))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element();
         div()
@@ -827,20 +803,14 @@ impl Render for SpacesView {
     }
 }
 
-/// Recovery banner for space list or background sync errors.
-pub(crate) fn sync_recovery_banner<V: 'static>(
+/// Banner for local Space initialization errors.
+fn space_error_banner<V: 'static>(
     app: &Entity<AppState>,
     padding: gpui::Pixels,
     rush: &RushTheme,
     cx: &Context<V>,
 ) -> Option<gpui::Div> {
-    let spaces = &app.read(cx).spaces;
-    let (message, needs_relink) = match &spaces.sync_status {
-        SyncStatus::NeedsRelink { reason } => (reason.as_str(), true),
-        SyncStatus::Error { message } => (message.as_str(), false),
-        _ => (spaces.list_error.as_deref()?, true),
-    };
-    let relink = app.clone();
+    let message = app.read(cx).spaces.list_error.as_deref()?;
     let retry = app.clone();
     let row = h_flex()
         .w_full()
@@ -850,15 +820,6 @@ pub(crate) fn sync_recovery_banner<V: 'static>(
             &crate::theme::plain_reason(message),
             rush,
         )))
-        .when(needs_relink, |row| {
-            row.child(
-                secondary_button("spaces-list-relink")
-                    .label("Reconnect My Space")
-                    .on_click(move |_, _, cx| {
-                        relink.update(cx, |state, cx| state.relink_personal_space(cx));
-                    }),
-            )
-        })
         .child(
             crate::theme::retry_button("spaces-list-retry").on_click(move |_, _, cx| {
                 retry.update(cx, |state, cx| state.refresh_spaces(cx));
