@@ -126,7 +126,7 @@ Follow the pairing instructions printed in the terminal. This mode uses a separa
 | --- | --- |
 | Build the workspace or macOS desktop bundle | `./scripts/build.sh` · `./scripts/build.sh --app` |
 | Run server and desktop watchers separately | `./scripts/run.sh --server` · `./scripts/run.sh --desktop` |
-| Clean workspace build artifacts (keep third-party deps) | `./scripts/prune-target.sh` (`stale [days]` with `cargo-sweep`, or `--all`) |
+| Clean workspace build artifacts (keep third-party deps) | `./scripts/prune-target.sh` (`auto`, `stale [days]`, or `--all`) |
 | Preview the landing and docs site locally | `cd landing && bun run dev` |
 
 Dev, build, and check scripts enable `sccache` automatically when available (`SCCACHE_CACHE_SIZE=8G` by default).

@@ -201,4 +201,5 @@ if (( ${#failed[@]} > 0 )); then
   printf 'check: FAILED: %s\n' "${failed[*]}" >&2
   exit 1
 fi
+[[ -x "$root/scripts/prune-target.sh" ]] && "$root/scripts/prune-target.sh" auto --quiet || true
 echo "check: OK"

@@ -10,6 +10,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+auto_prune_target_bg() {
+  local scope="${1:-both}"
+  [[ -x "$ROOT/scripts/prune-target.sh" ]] || return 0
+  ("$ROOT/scripts/prune-target.sh" auto --quiet --target "$scope" >/dev/null 2>&1 </dev/null &)
+}
+
 stop_pid_file() {
   local pid_file="${1:-}"
   [[ -n "$pid_file" && -f "$pid_file" ]] || return 0
@@ -38,10 +44,10 @@ if [[ "${1:-}" == --launch-built-desktop ]]; then
   if [[ -n "${RUSHDINO_DESKTOP_PID_FILE:-}" ]]; then
     stop_pid_file "$RUSHDINO_DESKTOP_PID_FILE"
     desktop_log="${RUSHDINO_DESKTOP_LOG:-${TMPDIR:-/tmp}/rushdino-dev-desktop.log}"
-    python3 - "$RUSHDINO_DESKTOP_PID_FILE" "$desktop_log" "$@" <<'PY'
+    python3 - "$RUSHDINO_DESKTOP_PID_FILE" "$desktop_log" "$ROOT" "$@" <<'PY'
 import os, subprocess, sys
 
-pid_file, log_path, *cmd = sys.argv[1:]
+pid_file, log_path, root_dir, *cmd = sys.argv[1:]
 with open(log_path, "ab") as log_fh:
     proc = subprocess.Popen(
         cmd,
@@ -55,6 +61,16 @@ tmp = f"{pid_file}.tmp.{os.getpid()}"
 with open(tmp, "w", encoding="utf-8") as fh:
     fh.write(f"{proc.pid}\n")
 os.replace(tmp, pid_file)
+prune_script = os.path.join(root_dir, "scripts", "prune-target.sh")
+if os.access(prune_script, os.X_OK):
+    subprocess.Popen(
+        [prune_script, "auto", "--quiet", "--target", "desktop"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=True,
+    )
 PY
     exit 0
   fi
@@ -166,7 +182,7 @@ SERVER_SUBCMD="start --foreground"
 if [[ "$CLEAN_DB" == "1" ]]; then
   SERVER_SUBCMD="dev"
 fi
-SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"\$HOME\" && exec \"\$RUSHDINO_SERVER_BIN_PATH\" $SERVER_SUBCMD"
+SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && { [ ! -x \"$ROOT/scripts/prune-target.sh\" ] || (\"$ROOT/scripts/prune-target.sh\" auto --quiet --target root >/dev/null 2>&1 </dev/null &); } && cd \"\$HOME\" && exec \"\$RUSHDINO_SERVER_BIN_PATH\" $SERVER_SUBCMD"
 export RUSHDINO_SERVER_BIN_PATH="$ROOT/target/debug/rushdino"
 
 clean_dev_db() {
@@ -342,6 +358,7 @@ if [[ "$MODE" == "server" ]]; then
 
   echo "[run] Ensuring rushdino-cli is built…"
   (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
+  auto_prune_target_bg root
   if [[ "$PAIR_MODE" == "1" ]]; then
     RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     export RUSHDINO_HOME="$PAIR_HOME"
@@ -486,6 +503,7 @@ s.close()
   else
     echo "[run] Ensuring rushdino-cli is built…"
     (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
+    auto_prune_target_bg root
     if [[ "$PAIR_MODE" == "1" ]]; then
       env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     fi

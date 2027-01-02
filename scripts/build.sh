@@ -51,6 +51,8 @@ if [[ "$MODE" == "workspace" ]]; then
       cargo build --workspace
     fi
   fi
+  ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  [[ -x "$ROOT_DIR/scripts/prune-target.sh" ]] && "$ROOT_DIR/scripts/prune-target.sh" auto --quiet --target root || true
   exit 0
 fi
 
@@ -195,6 +197,7 @@ DESKTOP_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/$DESKTOP_BINARY_NAME"
 HELPER_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/rushdino-cef-helper"
 cargo_build --bin "$DESKTOP_BINARY_NAME" --bin rushdino-cef-helper
 cd "$ROOT_DIR"
+[[ -x "$ROOT_DIR/scripts/prune-target.sh" ]] && "$ROOT_DIR/scripts/prune-target.sh" auto --quiet --target desktop || true
 
 # Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"
