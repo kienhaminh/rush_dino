@@ -19,6 +19,7 @@ async fn open_pool_and_migrations_create_core_schema_idempotently() {
         "_sqlx_migrations",
         "bots",
         "dream_runs",
+        "idempotency_keys",
         "memories",
         "memories_fts",
         "messages",
@@ -137,5 +138,5 @@ async fn open_dev_recreates_database_on_migration_conflict() {
         .fetch_one(&reopened)
         .await
         .unwrap();
-    assert_eq!(migration_count, 2);
+    assert_eq!(migration_count, 3);
 }

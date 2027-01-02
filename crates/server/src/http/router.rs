@@ -1,26 +1,30 @@
 //! Axum router assembly: mounts all HTTP/SSE routes, CORS, and Operator HMAC authentication.
 use axum::{
-    Router, middleware,
+    Router,
+    http::HeaderName,
+    middleware,
     routing::{delete, get, post},
 };
 use tower_http::cors::{Any, CorsLayer};
 
 use super::{
-    auth,
+    auth, idempotency,
     routes::{
         bots, config, conversations, health, memory, oauth, openrouter, plugins, routines, runs,
         security, skills, stubs, tasks, traces,
     },
 };
-use crate::state::AppState;
+use crate::{constants::IDEMPOTENCY_REPLAYED_HEADER, state::AppState};
 
 /// Builds the authenticated Axum router for [`AppState`].
 pub fn build_router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_headers(Any)
+        .expose_headers([HeaderName::from_static(IDEMPOTENCY_REPLAYED_HEADER)]);
     let auth_state = state.auth.clone();
+    let idempotency_state = state.idempotency.clone();
 
     Router::new()
         // Health & host metadata
@@ -131,6 +135,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/logs", get(stubs::empty_items))
         .route("/api/providers/usage", get(stubs::empty_vec))
         .route("/api/providers/clis", get(stubs::empty_vec))
+        .layer(middleware::from_fn_with_state(
+            idempotency_state,
+            idempotency::middleware,
+        ))
         .layer(middleware::from_fn_with_state(auth_state, auth::middleware))
         .layer(cors)
         .with_state(state)

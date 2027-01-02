@@ -23,3 +23,7 @@ pub const MAX_CLOCK_SKEW_SECS: u64 = 60;
 pub const NONCE_TTL: Duration = Duration::from_secs(5 * 60);
 pub const MAX_NONCES: usize = 16_384;
 pub const MAX_DOCUMENT_PATH_LEN: usize = 1024;
+
+/// Shared HTTP header names for request idempotency across server, Desktop, and CLI.
+pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+pub const IDEMPOTENCY_REPLAYED_HEADER: &str = "idempotency-replayed";

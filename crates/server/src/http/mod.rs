@@ -1,5 +1,6 @@
-//! HTTP / SSE transport layer (Axum router, HMAC auth middleware, and route handlers).
+//! HTTP / SSE transport layer (Axum router, HMAC auth & idempotency middleware, and route handlers).
 pub mod auth;
+pub(crate) mod idempotency;
 pub(crate) mod router;
 pub(crate) mod routes;
 

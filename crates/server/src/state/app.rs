@@ -24,7 +24,7 @@ use super::provider::ProviderHub;
 use crate::{
     http::auth::{self, HmacAuth},
     runtime::{CacheScheduler, OAuthManager, OpenRouterAuth, RunBus, TaskDispatcher},
-    store::BotStore,
+    store::{BotStore, IdempotencyStore},
 };
 
 pub use crate::constants::DB_FILENAME;
@@ -36,6 +36,7 @@ pub struct AppState {
     pub dreams: DreamStore,
     pub dream_lock: Arc<AsyncMutex<()>>,
     pub bots: Arc<BotStore>,
+    pub idempotency: Arc<IdempotencyStore>,
     pub plugins: PluginManager,
     pub traces: TraceStore,
     pub routines: RoutineStore,
@@ -95,6 +96,7 @@ impl AppState {
         let memory = MemoryStore::from_pool(pool.clone()).await?;
         let dreams = DreamStore::from_pool(pool.clone()).await?;
         let bots = Arc::new(BotStore::new(pool.clone()).await?);
+        let idempotency = Arc::new(IdempotencyStore::new(pool.clone()));
         let traces = TraceStore::from_pool(pool.clone()).await?;
         let routines = RoutineStore::from_pool(pool.clone()).await?;
         let tasks = TaskStore::from_pool(pool.clone()).await?;
@@ -118,6 +120,7 @@ impl AppState {
             dreams,
             dream_lock: Arc::new(AsyncMutex::new(())),
             bots,
+            idempotency,
             plugins,
             traces,
             routines,
@@ -151,6 +154,7 @@ impl AppState {
         let memory = MemoryStore::from_pool(store.pool().clone()).await?;
         let dreams = DreamStore::from_pool(store.pool().clone()).await?;
         let bots = Arc::new(BotStore::new(store.pool().clone()).await?);
+        let idempotency = Arc::new(IdempotencyStore::new(store.pool().clone()));
         let traces = TraceStore::from_pool(store.pool().clone()).await?;
         let routines = RoutineStore::from_pool(store.pool().clone()).await?;
         let tasks = TaskStore::from_pool(store.pool().clone()).await?;
@@ -183,6 +187,7 @@ impl AppState {
             dreams,
             dream_lock: Arc::new(AsyncMutex::new(())),
             bots,
+            idempotency,
             plugins,
             traces,
             routines,

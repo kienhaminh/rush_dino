@@ -6,6 +6,42 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::sync::mpsc;
+use uuid::Uuid;
+
+const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
+const MAX_IDEMPOTENT_RETRIES: usize = 2;
+
+fn retry_backoff(attempt: usize) -> Duration {
+    #[cfg(test)]
+    {
+        let _ = attempt;
+        Duration::from_millis(1)
+    }
+    #[cfg(not(test))]
+    {
+        let ms = match attempt {
+            0 => 100,
+            _ => 250,
+        };
+        Duration::from_millis(ms)
+    }
+}
+
+fn is_mutating_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
+}
+
+fn should_retry_idempotent(err: &ApiError) -> bool {
+    match err.status_code {
+        None => err.retryable,
+        Some(502..=504) => true,
+        Some(409) => err.code.as_deref() == Some("idempotency_in_progress"),
+        _ => false,
+    }
+}
 
 use crate::client::credential::Credential;
 use crate::models::{
@@ -238,6 +274,7 @@ impl ApiClient {
                 Some(bytes),
                 "application/octet-stream",
                 Some(Duration::from_secs(120)),
+                None,
             )
             .await?;
         decode_json(&Method::PUT, path, &resp)
@@ -245,8 +282,15 @@ impl ApiClient {
 
     /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
     pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, ApiError> {
-        self.request_with(Method::GET, path, None, "application/json", Some(timeout))
-            .await
+        self.request_with(
+            Method::GET,
+            path,
+            None,
+            "application/json",
+            Some(timeout),
+            None,
+        )
+        .await
     }
 
     async fn request_with(
@@ -256,35 +300,71 @@ impl ApiClient {
         body: Option<Vec<u8>>,
         content_type: &'static str,
         timeout: Option<Duration>,
+        idempotency_key: Option<&str>,
     ) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}{}", self.base_url, path);
         let body_bytes = body.unwrap_or_default();
-        let auth = self.authorization(method.as_str(), path, &body_bytes);
+        let resolved_key = if is_mutating_method(&method) {
+            Some(
+                idempotency_key
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            )
+        } else {
+            None
+        };
+        let max_attempts = if resolved_key.is_some() {
+            1 + MAX_IDEMPOTENT_RETRIES
+        } else {
+            1
+        };
 
-        let mut req = self
-            .client
-            .request(method, &url)
-            .header("Authorization", auth);
-        if let Some(t) = timeout {
-            req = req.timeout(t);
+        for attempt in 0..max_attempts {
+            // Re-sign every attempt with a fresh HMAC nonce while reusing the same Idempotency-Key.
+            let auth = self.authorization(method.as_str(), path, &body_bytes);
+
+            let mut req = self
+                .client
+                .request(method.clone(), &url)
+                .header("Authorization", auth);
+            if let Some(key) = resolved_key.as_deref() {
+                req = req.header(IDEMPOTENCY_KEY_HEADER, key);
+            }
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            if !body_bytes.is_empty() {
+                req = req
+                    .header("Content-Type", content_type)
+                    .body(body_bytes.clone());
+            }
+
+            let err = match req.send().await {
+                Ok(response) => {
+                    let status = response.status();
+                    match response.bytes().await {
+                        Ok(data) if status.is_success() => return Ok(data.to_vec()),
+                        Ok(data) => ApiError::from_http_status(status.as_u16(), &data)
+                            .with_retryable(ApiError::parse_retryable(&data)),
+                        Err(e) => {
+                            ApiError::new(format!("Failed reading response body: {e}"), None, None)
+                                .with_retryable(true)
+                        }
+                    }
+                }
+                Err(e) => ApiError::request_failed(e),
+            };
+
+            if attempt + 1 < max_attempts && should_retry_idempotent(&err) {
+                tokio::time::sleep(retry_backoff(attempt)).await;
+                continue;
+            }
+            return Err(err);
         }
-        if !body_bytes.is_empty() {
-            req = req.header("Content-Type", content_type).body(body_bytes);
-        }
 
-        let response = req.send().await.map_err(ApiError::request_failed)?;
-        let status = response.status();
-        let data = response.bytes().await.map_err(|e| {
-            ApiError::new(format!("Failed reading response body: {e}"), None, None)
-                .with_retryable(true)
-        })?;
-
-        if !status.is_success() {
-            return Err(ApiError::from_http_status(status.as_u16(), &data)
-                .with_retryable(ApiError::parse_retryable(&data)));
-        }
-
-        Ok(data.to_vec())
+        unreachable!("request_with loop always returns on final attempt")
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
@@ -320,7 +400,8 @@ impl ApiClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<T, ApiError> {
-        self.send_json_with_timeout(method, path, body, None).await
+        self.send_json_with_options(method, path, body, None, None)
+            .await
     }
 
     async fn send_json_with_timeout<T: DeserializeOwned>(
@@ -330,12 +411,31 @@ impl ApiClient {
         body: Option<&Value>,
         timeout: Option<Duration>,
     ) -> Result<T, ApiError> {
+        self.send_json_with_options(method, path, body, timeout, None)
+            .await
+    }
+
+    async fn send_json_with_options<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+        idempotency_key: Option<&str>,
+    ) -> Result<T, ApiError> {
         let bytes = body
             .map(serde_json::to_vec)
             .transpose()
             .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
         let resp = self
-            .request_with(method.clone(), path, bytes, "application/json", timeout)
+            .request_with(
+                method.clone(),
+                path,
+                bytes,
+                "application/json",
+                timeout,
+                idempotency_key,
+            )
             .await?;
         decode_json(&method, path, &resp)
     }
@@ -409,9 +509,12 @@ impl ApiClient {
             "message": message,
             "requestId": request_id,
         });
-        self.post_json(
+        self.send_json_with_options(
+            Method::POST,
             &format!("/api/runs/{}/steer", Self::path_segment(run_id)),
             Some(&body),
+            None,
+            Some(request_id),
         )
         .await
     }
@@ -428,7 +531,14 @@ impl ApiClient {
             self.steer_run(&steer.run_id, message, request_id).await
         } else {
             let body = json!({ "message": message, "conversationId": conversation_id, "skillNames": skill_names, "requestId": request_id });
-            self.post_json("/api/runs", Some(&body)).await
+            self.send_json_with_options(
+                Method::POST,
+                "/api/runs",
+                Some(&body),
+                None,
+                Some(request_id),
+            )
+            .await
         }
     }
 
@@ -444,9 +554,12 @@ impl ApiClient {
         request_id: &str,
     ) -> Result<Value, ApiError> {
         let body = json!({"message": message, "requestId": request_id});
-        self.post_json(
+        self.send_json_with_options(
+            Method::POST,
             &format!("/api/bots/{}/messages", Self::path_segment(agent_id)),
             Some(&body),
+            None,
+            Some(request_id),
         )
         .await
     }
@@ -711,6 +824,14 @@ fn decode_json<T: DeserializeOwned>(
 
 #[cfg(test)]
 mod request_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use axum::{Router, http::HeaderMap, http::StatusCode, routing::post};
+    use tokio::sync::Mutex;
+
     use super::*;
 
     #[test]
@@ -724,6 +845,119 @@ mod request_tests {
             ApiError::from_http_status(502, b"Bad Gateway"),
             ApiError::new("Server returned HTTP 502", Some(502), None)
         );
+    }
+
+    #[tokio::test]
+    async fn mutating_requests_send_idempotency_key_and_retry_transient_failures_with_fresh_hmac() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(Mutex::new(Vec::<(Option<String>, Option<String>)>::new()));
+
+        let app = Router::new().route(
+            "/api/bots/coder/messages",
+            post({
+                let attempts = Arc::clone(&attempts);
+                let seen = Arc::clone(&seen);
+                move |headers: HeaderMap| {
+                    let attempts = Arc::clone(&attempts);
+                    let seen = Arc::clone(&seen);
+                    async move {
+                        let idx = attempts.fetch_add(1, Ordering::SeqCst);
+                        let key = headers
+                            .get("idempotency-key")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        let auth = headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        seen.lock().await.push((key, auth));
+                        match idx {
+                            0 => (
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                axum::Json(json!({ "error": "temporary overload" })),
+                            ),
+                            1 => (
+                                StatusCode::CONFLICT,
+                                axum::Json(json!({
+                                    "code": "idempotency_in_progress",
+                                    "error": "idempotency_in_progress: still running",
+                                    "retryable": true,
+                                })),
+                            ),
+                            _ => (StatusCode::OK, axum::Json(json!({ "ok": true }))),
+                        }
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let client = ApiClient::new(format!("http://{addr}"), secret).unwrap();
+        let res = client
+            .send_direct_message("coder", "hello", "req-fixed-123")
+            .await
+            .unwrap();
+        assert_eq!(res["ok"], true);
+
+        let recorded = seen.lock().await.clone();
+        assert_eq!(recorded.len(), 3);
+        for (key, _) in &recorded {
+            assert_eq!(key.as_deref(), Some("req-fixed-123"));
+        }
+        // Every retry must re-sign with a fresh HMAC nonce so NonceCache does not reject it.
+        assert_ne!(recorded[0].1, recorded[1].1);
+        assert_ne!(recorded[1].1, recorded[2].1);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn mutating_requests_do_not_retry_idempotency_key_conflict() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/api/tasks",
+            post({
+                let attempts = Arc::clone(&attempts);
+                move || {
+                    let attempts = Arc::clone(&attempts);
+                    async move {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::CONFLICT,
+                            axum::Json(json!({
+                                "code": "idempotency_key_conflict",
+                                "error": "idempotency_key_conflict: payload mismatch",
+                                "retryable": false,
+                            })),
+                        )
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let client = ApiClient::new(format!("http://{addr}"), secret).unwrap();
+        let err = client
+            .post_json::<Value>("/api/tasks", Some(&json!({ "title": "a" })))
+            .await
+            .unwrap_err();
+        assert_eq!(err.status_code, Some(409));
+        assert_eq!(err.code.as_deref(), Some("idempotency_key_conflict"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        server.abort();
     }
 }
 

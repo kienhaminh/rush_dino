@@ -2,7 +2,8 @@
 use std::time::Duration;
 
 pub use rushdino_common::constants::{
-    API_LEVEL, API_VERSION, DESKTOP_CONVERSATION_ID, MAIN_BOT_ID, MIN_CLIENT_API_VERSION,
+    API_LEVEL, API_VERSION, DESKTOP_CONVERSATION_ID, IDEMPOTENCY_KEY_HEADER,
+    IDEMPOTENCY_REPLAYED_HEADER, MAIN_BOT_ID, MIN_CLIENT_API_VERSION,
 };
 
 /// Default SQLite database file inside `~/.rushdino/`.
@@ -13,6 +14,14 @@ pub const DEFAULT_MAIN_NAME: &str = "Dino";
 pub const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Maximum HTTP request body size verified by the Operator HMAC middleware.
 pub const MAX_AUTH_BODY_BYTES: usize = 4 * 1024 * 1024;
+/// Retention window for completed HTTP `Idempotency-Key` records (24 hours).
+pub const IDEMPOTENCY_TTL_SECS: i64 = 24 * 60 * 60;
+/// Maximum time an `in_progress` idempotency lock is held before a crash-abandoned key is reclaimed.
+pub const IDEMPOTENCY_STALE_LOCK_SECS: i64 = 60;
+/// Maximum allowed length for an `Idempotency-Key` header value.
+pub const IDEMPOTENCY_MAX_KEY_LEN: usize = 128;
+/// Maximum response body size cached for idempotency replay (1 MiB).
+pub const IDEMPOTENCY_MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Default number of messages returned in a conversation snapshot.
 pub const DEFAULT_SNAPSHOT_LIMIT: i64 = 200;
 /// Keep-alive interval for conversation SSE streams.

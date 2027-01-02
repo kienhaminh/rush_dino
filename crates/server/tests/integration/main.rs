@@ -10,6 +10,7 @@ mod cache;
 mod common;
 mod conversations;
 mod dreams;
+mod idempotency;
 mod memory;
 mod plugins;
 mod providers;

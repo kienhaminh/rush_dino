@@ -4,6 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Server & Clients: Support persistent SQLite-backed `Idempotency-Key` deduplication on mutating HTTP endpoints with automatic bounded retries in Desktop and CLI so transient network/server errors never duplicate mutations.
 * Sandbox: Enforce a 3-zone machine-wide filesystem and egress-proxy sandbox with `[sandbox]` config overrides, automatic git-repo turn grants, git checkpoints for Undo Run, and Waiting for Approval actions (Allow Once, Allow Always, Deny) in Settings → Sandbox.
 * Desktop: Rename My Space to Space as a direct local workspace at `~/.rushdino/space`, wire Settings → Usage to live `/api/metrics`, and remove unbacked panels, legacy sub-crates, and background 404 pollers.
 * Team & Tasks: Delegate granular `<resource>:<action>` permissions across bots (`bots:create/update/delete/grant`, `tasks:create/assign/cancel`), coordinate parallel peers via self-picked tasks with `depends_on` ordering and `resources` locks, and remove legacy bot-to-bot mailbox/group chat overhead across server and Desktop.
